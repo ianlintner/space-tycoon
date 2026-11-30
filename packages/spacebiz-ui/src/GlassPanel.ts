@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
+import { markBoundsOwner, updateBoundsOwnerSize } from "./BoundsOwner.ts";
 
 const GLASS_TITLE_HEIGHT = 30;
 
@@ -30,6 +31,7 @@ export class GlassPanel extends Phaser.GameObjects.Container {
     const theme = getTheme();
     this.panelWidth = config.width;
     this.panelHeight = config.height;
+    markBoundsOwner(this, config.width, config.height);
 
     const baseAlpha = config.backgroundAlpha ?? 0.62;
     const bgAlpha =
@@ -101,6 +103,7 @@ export class GlassPanel extends Phaser.GameObjects.Container {
     super.setSize(width, height);
     this.panelWidth = width;
     this.panelHeight = height;
+    updateBoundsOwnerSize(this, width, height);
     this.bg.setSize(width, height);
     if (this.titleUnderline) {
       this.titleUnderline.setSize(width, 1);

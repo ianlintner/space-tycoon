@@ -31,8 +31,10 @@ import type { PortraitStatus, AdviserSnapshot } from "./tier2.ts";
 import type { TickerItem } from "../generation/news/types.ts";
 import { getGameOutcome as computeGameOutcome } from "../game/scoring/ScoreCalculator.ts";
 import type { GameOutcome } from "../game/scoring/ScoreCalculator.ts";
+import { queryTextOverflows } from "./textOverflowQuery.ts";
+import type { TextOverflow } from "./layoutBounds.ts";
 
-export const TEST_API_VERSION = "0.3.0";
+export const TEST_API_VERSION = "0.3.1";
 
 export interface SftTestAPI {
   readonly version: string;
@@ -65,6 +67,10 @@ export interface SftTestAPI {
       subtitle: string;
       playerRow: string | null;
     } | null;
+  };
+  /** Layout QA: visible text escaping the viewport or a panel bounds owner. */
+  layout: {
+    textOverflows: () => TextOverflow[];
   };
   /** Test-only: append a synthetic TurnResult so news pipeline has data. */
   _seedFakeTurnResult: () => number;
@@ -119,6 +125,7 @@ export function createTestAPI(game: Phaser.Game): SftTestAPI {
         "  __sft.getNewsItems()       → TickerItem[]",
         "  __sft.getAdviserState()    → { state, pending, current }",
         "  __sft.getGameOutcome()     → pure outcome + rendered headline/row",
+        "  __sft.layout.textOverflows() → text outside viewport or panel bounds",
         "",
         "Docs: docs/qa/console-api.md",
       ];
@@ -158,5 +165,8 @@ export function createTestAPI(game: Phaser.Game): SftTestAPI {
       };
     },
     _seedFakeTurnResult: seedFakeTurnResult,
+    layout: {
+      textOverflows: () => queryTextOverflows(game),
+    },
   };
 }
