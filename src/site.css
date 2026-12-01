@@ -23,6 +23,7 @@
   --radius-sm: 12px;
   --max-width: 100%;
   --nav-height: 42px;
+  --main-pad-top: 0.75rem;
   font-family:
     Inter,
     ui-sans-serif,
@@ -303,7 +304,7 @@ canvas {
 .site-main {
   width: min(calc(100% - 1rem), var(--max-width));
   margin: 0 auto;
-  padding: 0.75rem 0 4rem;
+  padding: var(--main-pad-top) 0 4rem;
 }
 
 .section {
@@ -616,8 +617,11 @@ canvas {
 
 .game-frame--hero {
   /* Fill the full viewport below the nav — no bottom gap */
-  height: calc(100vh - var(--nav-height));
-  height: calc(100dvh - var(--nav-height));
+  /* Nav bar + .site-main's top padding (0.75rem; 0.5rem under 900px) —
+     otherwise the frame's bottom edge, and the in-game ticker, fall below the
+     fold. */
+  height: calc(100vh - var(--nav-height) - var(--main-pad-top));
+  height: calc(100dvh - var(--nav-height) - var(--main-pad-top));
   min-height: 360px;
 }
 
@@ -1537,7 +1541,8 @@ details[open] summary::after {
 
   .site-main {
     width: min(calc(100% - 0.5rem), var(--max-width));
-    padding-top: 0.5rem;
+    --main-pad-top: 0.5rem;
+    padding-top: var(--main-pad-top);
   }
 
   .section,

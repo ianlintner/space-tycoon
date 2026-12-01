@@ -201,6 +201,8 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.buildSidebar(state, L);
     this.buildLayerToggleRow(state, theme, L);
     this.toolbar = new MapLayerToolbar(this);
+    this.toolbar.reposition(L);
+    this.syncLabelAvoidance();
     this.installLayerController();
 
     attachReflowHandler(this, () => this.relayout());
@@ -522,6 +524,13 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.view3D?.setHubLevel(state.stationHub?.level ?? 1);
   }
 
+  /** Tell the map view which overlay chrome its labels must stay clear of. */
+  private syncLabelAvoidance(): void {
+    this.view3D?.setReservedRects(
+      this.toolbar ? [this.toolbar.getBounds()] : [],
+    );
+  }
+
   private computeVizRect(L: ReturnType<typeof getLayout>): {
     x: number;
     y: number;
@@ -550,6 +559,7 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.view3D?.setViewport(this.vizRect);
     this.view3D?.setSize(L.gameWidth, L.gameHeight);
     this.toolbar?.reposition(L);
+    this.syncLabelAvoidance();
 
     // HUD overlay strip.
     const hudLabelTop = L.contentTop + 10;

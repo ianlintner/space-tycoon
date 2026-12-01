@@ -50,6 +50,17 @@ export class MapLayerToolbar {
     this.build();
   }
 
+  /** Screen rect covered by the icon column (for map-label avoidance). */
+  getBounds(): { x0: number; y0: number; x1: number; y1: number } {
+    const n = this.buttons.length;
+    return {
+      x0: this.rightEdge - BTN_SIZE - 4,
+      y0: this.topY - 4,
+      x1: this.rightEdge + 4,
+      y1: this.topY + n * (BTN_SIZE + BTN_GAP) + 4,
+    };
+  }
+
   reposition(L: LayoutMetrics): void {
     this.rightEdge = L.mainContentLeft + L.mainContentWidth - 4;
     this.topY = L.contentTop + TOOLBAR_TOP_OFFSET;
