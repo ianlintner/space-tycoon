@@ -160,7 +160,10 @@ export interface SemanticActions {
    * to GameOverScene. Used by e2e visual specs — bypasses the normal
    * end-of-game animation so the screenshot is stable.
    */
-  forceGameOver: (reason?: "completed" | "bankruptcy") => void;
+  forceGameOver: (
+    reason?: "completed" | "bankruptcy",
+    opts?: { keepAdviserSecret?: boolean },
+  ) => void;
   /**
    * Run the AI sandbox synchronously to completion and switch directly to
    * SimPlaybackScene with a frozen tween scale so the playback animation
@@ -302,7 +305,10 @@ export function makeSemanticActions(): SemanticActions {
       });
       return event.id;
     },
-    forceGameOver: (reason: "completed" | "bankruptcy" = "completed") => {
+    forceGameOver: (
+      reason: "completed" | "bankruptcy" = "completed",
+      opts: { keepAdviserSecret?: boolean } = {},
+    ) => {
       const game = getGame();
       const state = gameStore.getState();
       const partial: Partial<GameState> = {
@@ -316,9 +322,12 @@ export function makeSemanticActions(): SemanticActions {
         // can outlive a SCENE.start() boundary in QA flows that re-enter
         // GameOverScene at multiple viewports. Pretending the secret is
         // already revealed gives a stable, repeatable screenshot.
-        adviser: state.adviser
-          ? { ...state.adviser, secretRevealed: true }
-          : state.adviser,
+        // `keepAdviserSecret` leaves it unrevealed so layout QA can exercise
+        // the Rex panel.
+        adviser:
+          state.adviser && !opts.keepAdviserSecret
+            ? { ...state.adviser, secretRevealed: true }
+            : state.adviser,
       };
       gameStore.update(partial);
 

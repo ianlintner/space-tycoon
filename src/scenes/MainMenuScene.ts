@@ -96,7 +96,7 @@ export class MainMenuScene extends Phaser.Scene {
     });
 
     // Bottom command dock — flat scrim with a hairline accent edge.
-    this.dockBg = this.add.rectangle(0, 0, 10, 10, 0x05101a, 0.62).setOrigin(0);
+    this.dockBg = this.add.rectangle(0, 0, 10, 10, 0x05101a, 0.8).setOrigin(0);
     this.dockAccent = this.add
       .rectangle(0, 0, 10, 1, theme.colors.accent, 0.55)
       .setOrigin(0);
@@ -105,12 +105,11 @@ export class MainMenuScene extends Phaser.Scene {
     this.deckText = this.add
       .text(0, 0, "COMMAND DECK", {
         fontFamily: "monospace",
-        fontSize: "10px",
-        color: "#7eb8d4",
+        fontSize: `${theme.fonts.caption.size}px`,
+        color: "#b4dcee",
         letterSpacing: 4,
       })
       .setOrigin(0, 0)
-      .setAlpha(0.85)
       .setResolution(textDpr);
 
     this.promptText = this.add
@@ -137,13 +136,12 @@ export class MainMenuScene extends Phaser.Scene {
     this.statusText = this.add
       .text(0, 0, statusString, {
         fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#a8c4d4",
+        fontSize: `${theme.fonts.body.size}px`,
+        color: "#dcecf4",
         letterSpacing: 1,
         wordWrap: { width: 760 - 56 },
       })
       .setOrigin(0, 0)
-      .setAlpha(0.85)
       .setResolution(textDpr);
 
     this.newGameButton = new Button(this, {
@@ -242,7 +240,7 @@ export class MainMenuScene extends Phaser.Scene {
     const panelW = 820;
     const panelH = 200;
     const panelX = cx - panelW / 2;
-    const panelY = L.gameHeight - panelH - 22;
+    const panelY = L.gameHeight - panelH - getTheme().spacing.xl - 16;
     const btnHeight = 52;
     const btnGap = 18;
     const extraBtns = this.canResumeSandbox ? 1 : 0;
@@ -259,8 +257,8 @@ export class MainMenuScene extends Phaser.Scene {
     this.dockAccent.setSize(panelW, 1);
 
     this.deckText.setPosition(textLeftX, panelY + 18);
-    this.promptText.setPosition(textLeftX, panelY + 36);
-    this.statusText.setPosition(textLeftX, panelY + 70);
+    this.promptText.setPosition(textLeftX, panelY + 38);
+    this.statusText.setPosition(textLeftX, panelY + 72);
 
     this.newGameButton.setPosition(btnStartX, btnY);
     this.newGameButton.setSize(btnWidth, btnHeight);

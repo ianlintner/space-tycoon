@@ -72,9 +72,10 @@ export class TechCurrentResearchCard extends Phaser.GameObjects.Container {
     this.add(this.metaText);
 
     this.emptyText = scene.add.text(10, 30, "", {
-      fontSize: "11px",
-      fontFamily: theme.fonts.body.family,
+      fontSize: `${theme.fonts.caption.size}px`,
+      fontFamily: theme.fonts.caption.family,
       color: colorToString(theme.colors.textDim),
+      wordWrap: { width: this.cardWidth - 20 },
     });
     this.add(this.emptyText);
 
@@ -136,6 +137,7 @@ export class TechCurrentResearchCard extends Phaser.GameObjects.Container {
   resize(width: number): this {
     this.cardWidth = width;
     this.progressTrack.setSize(width - 20, 6);
+    this.emptyText.setWordWrapWidth(width - 20);
     this.redrawBg();
     return this;
   }

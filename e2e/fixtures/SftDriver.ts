@@ -171,7 +171,10 @@ export type ActionProxy = {
   seed: (n: number) => Promise<void>;
   getSeed: () => Promise<number>;
   triggerDilemma: (templateId?: string) => Promise<string>;
-  forceGameOver: (reason?: "completed" | "bankruptcy") => Promise<void>;
+  forceGameOver: (
+    reason?: "completed" | "bankruptcy",
+    opts?: { keepAdviserSecret?: boolean },
+  ) => Promise<void>;
   startSandboxPlayback: (opts?: SandboxRunOptions) => Promise<unknown>;
   startSandboxSummary: (opts?: SandboxRunOptions) => Promise<unknown>;
 };
