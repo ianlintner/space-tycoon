@@ -3,6 +3,11 @@ import { DEPTH_MODAL } from "./DepthLayers.ts";
 
 export interface SceneUiLayerOptions {
   key?: string;
+  /**
+   * Scene that must be active for this layer's copy to make sense. Purely
+   * descriptive for read-only QA introspection; it does not change UI behaviour.
+   */
+  targetScene?: string;
 }
 
 export interface SceneUiOverlayOptions {
@@ -13,6 +18,35 @@ export interface SceneUiOverlayOptions {
   activationDelayMs?: number;
 }
 
+/** Cached director instances for read-only QA introspection. */
+const directors = new Set<SceneUiDirector>();
+
+type GameObjectWithText = Phaser.GameObjects.GameObject & {
+  text?: string;
+};
+
+/** Read-only snapshot of one open UI layer, including its visible copy. */
+export interface UiLayerInfo {
+  scene: string;
+  key: string | null;
+  texts: string[];
+  targetScene?: string;
+}
+
+/**
+ * UI layers currently open in active scenes, across all live scenes. Used by
+ * the testing facade's `__sft.modalStack()`; it does not mutate or close
+ * anything. Sleeping/hidden scenes are omitted, matching `__sft.list()`.
+ */
+export function listOpenUiLayers(): UiLayerInfo[] {
+  const out: UiLayerInfo[] = [];
+  for (const director of directors) {
+    if (!director.isSceneActive()) continue;
+    for (const layer of director.openLayersSnapshot()) out.push(layer);
+  }
+  return out;
+}
+
 export class SceneUiDirector {
   private keyedLayers = new Map<string, SceneUiLayer>();
   private anonymousLayers = new Set<SceneUiLayer>();
@@ -21,15 +55,16 @@ export class SceneUiDirector {
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
     this.scene.events.once("shutdown", () => this.destroy());
+    directors.add(this);
   }
 
   openLayer(options: SceneUiLayerOptions = {}): SceneUiLayer {
-    const { key } = options;
+    const { key, targetScene } = options;
     if (key) {
       this.keyedLayers.get(key)?.destroy();
     }
 
-    const layer = new SceneUiLayer(this.scene, this, key);
+    const layer = new SceneUiLayer(this.scene, this, key, targetScene);
     if (key) {
       this.keyedLayers.set(key, layer);
     } else {
@@ -52,6 +87,19 @@ export class SceneUiDirector {
     return this.keyedLayers.size > 0 || this.anonymousLayers.size > 0;
   }
 
+  /** Mirrors the QA widget registry's active-scene filter for modal reports. */
+  isSceneActive(): boolean {
+    const sys = this.scene.sys;
+    return Boolean(sys && (sys.isActive() || sys.isVisible()));
+  }
+
+  /** Read-only snapshot of every open layer, for QA modal-stack assertions. */
+  openLayersSnapshot(): UiLayerInfo[] {
+    return [...this.keyedLayers.values(), ...this.anonymousLayers.values()].map(
+      (layer) => layer.describe(this.scene.scene?.key ?? "UnknownScene"),
+    );
+  }
+
   closeAll(): void {
     const layers = [
       ...this.keyedLayers.values(),
@@ -63,6 +111,7 @@ export class SceneUiDirector {
   }
 
   destroy(): void {
+    directors.delete(this);
     this.closeAll();
     this.keyedLayers.clear();
     this.anonymousLayers.clear();
@@ -85,17 +134,39 @@ export class SceneUiLayer {
   private destroyCallbacks: (() => void)[] = [];
   private isDestroyed = false;
   public readonly key?: string;
+  public readonly targetScene?: string;
   private scene: Phaser.Scene;
   private director: SceneUiDirector;
 
-  constructor(scene: Phaser.Scene, director: SceneUiDirector, key?: string) {
+  constructor(
+    scene: Phaser.Scene,
+    director: SceneUiDirector,
+    key?: string,
+    targetScene?: string,
+  ) {
     this.scene = scene;
     this.director = director;
     this.key = key;
+    this.targetScene = targetScene;
   }
 
   onDestroy(callback: () => void): void {
     this.destroyCallbacks.push(callback);
+  }
+
+  /** Read-only text snapshot of tracked, visible Text objects in this layer. */
+  describe(sceneKey: string): UiLayerInfo {
+    const texts: string[] = [];
+    for (const object of this.objects) {
+      const candidate = object as GameObjectWithText;
+      if (typeof candidate.text !== "string") continue;
+      if ("visible" in candidate && candidate.visible === false) continue;
+      const trimmed = candidate.text.trim();
+      if (trimmed) texts.push(trimmed);
+    }
+    const info: UiLayerInfo = { scene: sceneKey, key: this.key ?? null, texts };
+    if (this.targetScene) info.targetScene = this.targetScene;
+    return info;
   }
 
   track<T extends Phaser.GameObjects.GameObject>(object: T): T {

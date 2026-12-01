@@ -944,7 +944,10 @@ export class GameHUDScene extends Phaser.Scene {
           routesScene?.switchToActiveRoutesTab();
         },
       });
-      this.time.delayedCall(900, () => this.tutorialRunner?.start());
+      // Start synchronously: a scene-clock delay here is stretched by Phaser's
+      // out-of-focus delta clamp on loaded CI runners, so the intro modal can
+      // miss a wall-clock-bounded pointer-driven QA flow entirely.
+      this.tutorialRunner.start();
     }
   }
 

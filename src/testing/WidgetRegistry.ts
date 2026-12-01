@@ -3,7 +3,7 @@ import type {
   WidgetRegistration,
   WidgetHookFn,
 } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
-import type { TestIdEntry } from "./types.ts";
+import type { TestIdEntry, ModalLayerInfo } from "./types.ts";
 
 interface Entry {
   id: string;
@@ -64,10 +64,33 @@ export class WidgetRegistry {
           scene: scene.scene.key,
           enabled: reg.isEnabled(),
           visible: reg.isVisible(),
+          bounds: reg.getBounds?.(),
         };
         if (!filter || matchesFilter(item, filter)) {
           out.push(item);
         }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Base package `Modal` dialogs do not go through SceneUiDirector. Their
+   * visible `modal-ok` widget is the reliable read-only signal that such a
+   * dialog is open, so expose them in the QA modal stack too.
+   */
+  listOpenModals(): ModalLayerInfo[] {
+    const out: ModalLayerInfo[] = [];
+    for (const [scene, entries] of this.byScene) {
+      if (!isSceneActive(scene)) continue;
+      for (const entry of entries) {
+        const reg = entry.registration;
+        if (reg.kind !== "modal-ok" || !reg.isVisible()) continue;
+        out.push({
+          scene: scene.scene.key,
+          key: `modal:${entry.id.replace(/-ok(?:-\d+)?$/, "")}`,
+          texts: [reg.label],
+        });
       }
     }
     return out;

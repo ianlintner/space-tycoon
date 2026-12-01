@@ -10,7 +10,7 @@ import {
   type MockScene,
   type MockRectangle,
 } from "./_phaserMock.ts";
-import { SceneUiDirector } from "../../SceneUiDirector.ts";
+import { SceneUiDirector, listOpenUiLayers } from "../../SceneUiDirector.ts";
 import { DEPTH_MODAL } from "../../DepthLayers.ts";
 
 // The mock objects don't satisfy the full Phaser.GameObjects.GameObject type at
@@ -178,6 +178,34 @@ describe("SceneUiDirector", () => {
     expect((b as unknown as { isDestroyed: boolean }).isDestroyed).toBe(true);
   });
 
+  it("describes a tutorial layer's target scene for QA context checks", () => {
+    const dir = new SceneUiDirector(scene as never);
+    dir.openLayer({ key: "communication", targetScene: "RoutesScene" });
+    expect(listOpenUiLayers()).toContainEqual({
+      scene: "UnknownScene",
+      key: "communication",
+      texts: [],
+      targetScene: "RoutesScene",
+    });
+    dir.destroy();
+  });
+
+  it("omits layers owned by inactive scenes, matching __sft.list()", () => {
+    const activeScene = createMockScene();
+    const sleepingScene = createMockScene();
+    sleepingScene.sys.isActive = () => false;
+    sleepingScene.sys.isVisible = () => false;
+    const active = new SceneUiDirector(activeScene as never);
+    const sleeping = new SceneUiDirector(sleepingScene as never);
+    active.openLayer({ key: "active-layer" });
+    sleeping.openLayer({ key: "sleeping-layer" });
+    const keys = listOpenUiLayers().map((entry) => entry.key);
+    expect(keys).toContain("active-layer");
+    expect(keys).not.toContain("sleeping-layer");
+    active.destroy();
+    sleeping.destroy();
+  });
+
   it("scene shutdown destroys the director and all open layers", () => {
     const dir = new SceneUiDirector(scene as never);
     const a = dir.openLayer({ key: "a" });
@@ -186,5 +214,22 @@ describe("SceneUiDirector", () => {
     // Confirm the director also clears its internal maps by opening a new layer.
     const fresh = dir.openLayer({ key: "a" });
     expect(fresh).not.toBe(a);
+    dir.destroy();
+  });
+
+  it("describes open layers for the QA modal stack and forgets them on destroy", () => {
+    const dir = new SceneUiDirector(scene as never);
+    const layer = dir.openLayer({ key: "qa-stack" });
+    const text = scene.add.text(0, 0, "Rex: hello", {});
+    layer.track(asGo(text));
+    expect(listOpenUiLayers()).toContainEqual({
+      scene: "UnknownScene",
+      key: "qa-stack",
+      texts: ["Rex: hello"],
+    });
+    dir.destroy();
+    expect(listOpenUiLayers().some((entry) => entry.key === "qa-stack")).toBe(
+      false,
+    );
   });
 });

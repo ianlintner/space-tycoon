@@ -35,6 +35,45 @@ with `testId` on the `ButtonConfig`.
 Modals register three ids per instance using `ModalConfig.testId` as prefix:
 `${prefix}-ok`, `${prefix}-cancel`, `${prefix}-close` (default prefix `modal`).
 
+## Pointer-safe QA inspection
+
+`__sft.list(filter?)` entries carry an optional `bounds` field — the widget's
+live Phaser hit-zone in screen coordinates (`{ x, y, width, height }`). Tests that
+drive the game with real mouse input should click the centre of these bounds
+instead of calling `__sft.click`, which bypasses Phaser's input overlay:
+
+```js
+const btn = __sft.list("btn-end-turn")[0];
+if (btn?.bounds) console.log(btn.bounds.x + btn.bounds.width / 2);
+```
+
+Dialogue panels register their text hit zone as `dialogue-skip`: clicking its
+bounds with a real mouse finishes the typewriter and reveals the choice
+buttons, so pointer-driven tests never have to wait on a game-clock timer.
+
+`__sft.modalStack()` is a read-only view of the UI layers currently open in
+active scenes (the same scene filter as `__sft.list()`):
+
+```js
+__sft.modalStack();
+// [{ scene: "GameHUDScene", key: "communication", texts: ["Rex: …"],
+//     targetScene: "RoutesScene" }]
+```
+
+- `key` is the layer key passed to `openLayer` (`"communication"`, `"dialogue"`, …)
+  or `null` for an anonymous layer. Base `Modal`/`ConfirmDialog` dialogs, which
+  do not go through `SceneUiDirector`, appear as `modal:<testId-prefix>` based
+  on their visible `modal-ok` widget.
+- `texts` contains the trimmed copy of visible `Text` objects tracked by that
+  layer, so tests can assert both modal count and context.
+- `targetScene` is present when the layer was tagged with the scene its copy
+  belongs to (tutorial Rex dialogs tag `"GameHUDScene"` or `"RoutesScene"`).
+- `currentScene().modalStack` remains the compact `string[]` view of layer keys.
+- The query never closes, reorders or creates layers.
+- `bounds` values are computed from each widget's world transform: they are
+  screen coordinates for the default camera and canvas fit, but a scene with
+  camera zoom/scroll must convert them before driving a pointer.
+
 ## Logging
 
 Channel-based logging with runtime filtering:

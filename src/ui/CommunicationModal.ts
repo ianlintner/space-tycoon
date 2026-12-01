@@ -6,6 +6,7 @@ import {
   Label,
   DEPTH_MODAL,
   getTheme,
+  registerWidget,
 } from "@spacebiz/ui";
 import type { SceneUiDirector, SceneUiLayer } from "@spacebiz/ui";
 import {
@@ -26,6 +27,11 @@ export interface CommunicationDialogue {
   onDismiss?: () => void;
   /** When provided, renders these buttons instead of "Continue ▶". */
   choices?: Array<{ label: string; onClick: () => void }>;
+  /**
+   * Scene this dialogue belongs to; exposed read-only on `__sft.modalStack()`
+   * so pointer-driven QA can assert the modal matches the active scene.
+   */
+  targetScene?: string;
 }
 
 export function openCommunicationModal(
@@ -33,7 +39,10 @@ export function openCommunicationModal(
   ui: SceneUiDirector,
   dialogue: CommunicationDialogue,
 ): void {
-  const layer = ui.openLayer({ key: "communication" });
+  const layer = ui.openLayer({
+    key: "communication",
+    targetScene: dialogue.targetScene,
+  });
   const theme = getTheme();
 
   const overlay = layer.createOverlay({
@@ -197,6 +206,22 @@ class CommunicationPanel {
       .setInteractive();
     textHitZone.on("pointerdown", () => this.skipTypewriter());
     this.layer.track(textHitZone);
+    // Read-only QA hook: pointer-driven tests click this real hit zone to
+    // finish the typewriter instead of racing a game-clock timer.
+    const unregisterSkip = registerWidget({
+      testId: "dialogue-skip",
+      kind: "button",
+      label: "Skip dialogue text",
+      scene: this.scene,
+      invoke: () => this.skipTypewriter(),
+      isEnabled: () => true,
+      isVisible: () => textHitZone.active,
+      getBounds: () => {
+        const b = textHitZone.getBounds();
+        return { x: b.x, y: b.y, width: b.width, height: b.height };
+      },
+    });
+    textHitZone.once("destroy", () => unregisterSkip?.());
 
     // ── Action buttons ───────────────────────────────────────────────────
 

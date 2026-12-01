@@ -86,7 +86,17 @@ export { FloatingText } from "./FloatingText.ts";
 export type { FloatingTextConfig } from "./FloatingText.ts";
 
 // Scene utilities
-export { SceneUiDirector, SceneUiLayer } from "./SceneUiDirector.ts";
+export {
+  SceneUiDirector,
+  SceneUiLayer,
+  listOpenUiLayers,
+} from "./SceneUiDirector.ts";
+export type { UiLayerInfo } from "./SceneUiDirector.ts";
+
+// Read-only QA registration used by pointer-driven drivers to discover real
+// hit-zone bounds (e.g. the dialogue typewriter skip area).
+export { registerWidget } from "./WidgetHooks.ts";
+export type { WidgetRegistration, WidgetBounds } from "./WidgetHooks.ts";
 
 // Composite widgets
 export { StatRow } from "./StatRow.ts";

@@ -4,6 +4,7 @@ import type {
   SceneInfo,
   TestIdEntry,
   ClickResult,
+  ModalLayerInfo,
 } from "./types.ts";
 import { widgetRegistry } from "./WidgetRegistry.ts";
 import {
@@ -19,7 +20,11 @@ import { logController } from "./log.ts";
 import type { LogController } from "./log.ts";
 import { invariants } from "./Invariants.ts";
 import type { InvariantController } from "./Invariants.ts";
-import { snapshot as takeSnapshot, getSceneInfo } from "./snapshot.ts";
+import {
+  snapshot as takeSnapshot,
+  getSceneInfo,
+  getModalLayers,
+} from "./snapshot.ts";
 import { gameStore } from "../data/GameStore.ts";
 import {
   getPortrait,
@@ -34,13 +39,15 @@ import type { GameOutcome } from "../game/scoring/ScoreCalculator.ts";
 import { queryTextOverflows } from "./textOverflowQuery.ts";
 import type { TextOverflow } from "./layoutBounds.ts";
 
-export const TEST_API_VERSION = "0.3.1";
+export const TEST_API_VERSION = "0.4.0";
 
 export interface SftTestAPI {
   readonly version: string;
   help: () => string;
   list: (filter?: string) => TestIdEntry[];
   currentScene: () => SceneInfo;
+  /** Read-only: open modal/dialogue layers with their owning scene and copy. */
+  modalStack: () => ModalLayerInfo[];
   click: (testId: string) => ClickResult;
   clickIfPresent: (testId: string) => ClickResult | null;
   goToScene: (key: string, data?: object) => void;
@@ -88,6 +95,7 @@ export function createTestAPI(game: Phaser.Game): SftTestAPI {
         "Discovery:",
         "  __sft.list(filter?)       → widgets in active scenes",
         "  __sft.currentScene()      → { active[], modalStack[] }",
+        "  __sft.modalStack()        → [{ scene, key, texts[], targetScene? }] (read-only)",
         "  __sft.snapshot()          → { version, turn, seed, state, scene }",
         "",
         "Interaction:",
@@ -135,6 +143,7 @@ export function createTestAPI(game: Phaser.Game): SftTestAPI {
     },
     list: (filter) => widgetRegistry.list(filter),
     currentScene: () => getSceneInfo(game),
+    modalStack: () => getModalLayers(),
     click,
     clickIfPresent,
     goToScene,

@@ -4,6 +4,7 @@ import type {
   TestIdEntry,
   ClickResult,
   SceneInfo,
+  ModalLayerInfo,
   LogEntry,
   InvariantViolation,
 } from "../../src/testing/types.ts";
@@ -52,6 +53,11 @@ export class SftDriver {
 
   currentScene(): Promise<SceneInfo> {
     return this.page.evaluate(() => window.__sft!.currentScene());
+  }
+
+  /** Read-only stack of open modal/dialogue layers, with their visible copy. */
+  modalStack(): Promise<ModalLayerInfo[]> {
+    return this.page.evaluate(() => window.__sft!.modalStack());
   }
 
   click(testId: string): Promise<ClickResult> {
