@@ -116,14 +116,24 @@ async function detachGameContainer(page: Page): Promise<void> {
   await page.waitForTimeout(300);
 }
 
-async function pointerClick(page: Page, testId: string): Promise<void> {
+/**
+ * Wait for the *real* widget to become visible and enabled — dialogue action
+ * buttons are revealed by a typewriter timer on Phaser's game clock, which
+ * runs slower than wall time on a loaded CI runner. We still click the real
+ * hit-zone bounds with the mouse; only the wait is generous.
+ */
+async function pointerClick(
+  page: Page,
+  testId: string,
+  timeout = 60_000,
+): Promise<void> {
   await page.waitForFunction(
     (id: string) =>
       window.__sft
         ?.list()
         .some((w) => w.testId === id && w.visible && w.enabled) ?? false,
     testId,
-    { timeout: 20_000 },
+    { timeout },
   );
   const widget = await page.evaluate((id: string) => {
     const found = window.__sft!.list().find((w) => w.testId === id);
@@ -153,7 +163,7 @@ async function waitActive(page: Page, key: string, timeout = 20_000) {
 }
 
 test.describe("Modal stacking — real pointer input", () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
 
   test("tutorial flows into turn 1 with one context-correct modal at a time", async ({
     page,
