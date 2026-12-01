@@ -190,7 +190,9 @@ async function waitActive(page: Page, key: string, timeout = 40_000) {
  * scene clock (tens of seconds of wall time on a loaded CI runner) before it
  * hands off to TurnReportScene. Press the real "Skip" button instead of
  * racing that clock; if playback already finished, TurnReportScene is simply
- * active and nothing needs clicking.
+ * active and nothing needs clicking. Skip hands off to TurnReportScene
+ * directly (SimPlaybackScene no longer routes it through the scene clock), so
+ * the final wait is on that real hand-off.
  */
 async function finishTurnPlayback(page: Page): Promise<void> {
   await page.waitForFunction(
@@ -232,7 +234,8 @@ test.describe("Modal stacking — real pointer input", () => {
     await page.waitForFunction(
       () => window.__sft?.currentScene().active.includes("MainMenuScene"),
       undefined,
-      { timeout: 30_000 },
+      // Boot is asset-bound; under a throttled CPU it can exceed 30s.
+      { timeout: 90_000 },
     );
     await detachGameContainer(page);
 
