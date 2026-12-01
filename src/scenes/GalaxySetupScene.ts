@@ -9,7 +9,8 @@ import {
   getLayout,
   attachReflowHandler,
 } from "../ui/index.ts";
-import { applyClippingMask } from "@spacebiz/ui";
+import { applyClippingMask, fitTextWithEllipsis } from "@spacebiz/ui";
+import { planetTypeName } from "../data/planetNames.ts";
 import { gameStore } from "../data/GameStore.ts";
 import { createNewGame } from "../game/NewGameSetup.ts";
 import type { GameState, StarSystem, GalaxyShape } from "../data/types.ts";
@@ -80,6 +81,8 @@ export class GalaxySetupScene extends Phaser.Scene {
   private nameLabel!: Label;
   private cardObjects: Phaser.GameObjects.GameObject[] = [];
   private systemCards: GlassPanel[] = [];
+  private selectionBorders: Phaser.GameObjects.Rectangle[] = [];
+  private selectionBadges: Label[] = [];
   private startingOptions: StarSystem[] = [];
   private currentState!: GameState;
   private portraitImage: Phaser.GameObjects.Image | null = null;
@@ -543,7 +546,7 @@ export class GalaxySetupScene extends Phaser.Scene {
       (totalPresetW - presetGap * (presetBtnCount - 1)) / presetBtnCount,
     );
 
-    PRESET_OPTIONS.forEach((_, idx) => {
+    PRESET_OPTIONS.forEach(({ description }, idx) => {
       const btnX = fieldX + idx * (presetBtnW + presetGap);
       const btn = this.presetButtons[idx];
       if (btn) {
@@ -552,6 +555,17 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       const desc = this.presetDescriptions[idx];
       if (desc) {
+        // Real glyph measurement keeps "25 quarters" inside its own column
+        // instead of running into the neighbouring preset caption.
+        desc.setText(
+          fitTextWithEllipsis(
+            this,
+            description,
+            Math.max(24, presetBtnW - 4),
+            theme.fonts.caption.family,
+            theme.fonts.caption.size,
+          ),
+        );
         desc.setPosition(btnX + presetBtnW / 2, rowY + presetBtnH + 6);
       }
     });
@@ -691,6 +705,8 @@ export class GalaxySetupScene extends Phaser.Scene {
     }
     this.cardObjects = [];
     this.systemCards = [];
+    this.selectionBorders = [];
+    this.selectionBadges = [];
 
     if (this.startingOptions.length === 0) return;
 
@@ -725,8 +741,10 @@ export class GalaxySetupScene extends Phaser.Scene {
       this.cardObjects.push(panel);
       this.systemCards.push(panel);
 
-      // Planet count
+      // Info row: planet count on the left, explicit SELECTED badge on the right.
       const infoX = cardX + theme.spacing.md;
+      const infoRight = cardX + cardW - theme.spacing.md;
+      const textMaxW = infoRight - infoX;
       const infoY = cardsY + 30 + theme.spacing.md; // 30 = GlassPanel GLASS_TITLE_HEIGHT
 
       const countLabel = new Label(this, {
@@ -737,23 +755,58 @@ export class GalaxySetupScene extends Phaser.Scene {
       });
       this.cardObjects.push(countLabel);
 
-      // Planet type list
-      let listY = infoY + 28;
-      const lineH = 18;
+      const badge = new Label(this, {
+        x: infoRight,
+        y: infoY + 2,
+        text: "SELECTED",
+        style: "caption",
+        color: theme.colors.accent,
+      }).setOrigin(1, 0);
+      this.cardObjects.push(badge);
+      this.selectionBadges.push(badge);
+
+      // Use the roomy card for a real system summary instead of dead space.
+      const sectorName =
+        this.currentState.galaxy.sectors.find((s) => s.id === system.sectorId)
+          ?.name ?? "Uncharted";
+      const sectorLabel = new Label(this, {
+        x: infoX,
+        y: infoY + 22,
+        text: `Sector: ${sectorName}`,
+        style: "caption",
+        color: theme.colors.textDim,
+      });
+      sectorLabel.setText(
+        fitTextWithEllipsis(
+          this,
+          sectorLabel.text,
+          textMaxW,
+          theme.fonts.caption.family,
+          theme.fonts.caption.size,
+        ),
+      );
+      this.cardObjects.push(sectorLabel);
+
+      // Planet type list — measured with real glyph widths, never char counts.
+      let listY = infoY + 44;
+      const lineH = 17;
       const availH = cardH - (listY - cardsY) - theme.spacing.sm;
-      const maxPlanetsShown = Math.floor(availH / lineH);
-      const planetsToShow = systemPlanets.slice(0, maxPlanetsShown);
-      const nameMaxW = cardW - theme.spacing.md * 2 - theme.spacing.sm;
+      const lineCount = Math.max(0, Math.floor(availH / lineH));
+      const hasMore = systemPlanets.length > lineCount;
+      const planetsToShow = systemPlanets.slice(
+        0,
+        hasMore ? Math.max(0, lineCount - 1) : lineCount,
+      );
       for (const planet of planetsToShow) {
-        // Truncate long names so they don't word-wrap
-        let displayName = `${planet.name} (${planet.type})`;
-        const approxCharW = 6.5; // caption font ~6.5px per char
-        const maxChars = Math.floor(nameMaxW / approxCharW);
-        if (displayName.length > maxChars) {
-          displayName = displayName.slice(0, maxChars - 1) + "…";
-        }
+        const displayName = fitTextWithEllipsis(
+          this,
+          `${planet.name} (${planetTypeName(planet.type)})`,
+          textMaxW,
+          theme.fonts.caption.family,
+          theme.fonts.caption.size,
+        );
         const pLabel = new Label(this, {
-          x: infoX + theme.spacing.sm,
+          x: infoX,
           y: listY,
           text: displayName,
           style: "caption",
@@ -761,16 +814,31 @@ export class GalaxySetupScene extends Phaser.Scene {
         this.cardObjects.push(pLabel);
         listY += lineH;
       }
-      if (systemPlanets.length > maxPlanetsShown) {
+      if (hasMore) {
         const moreLabel = new Label(this, {
-          x: infoX + theme.spacing.sm,
+          x: infoX,
           y: listY,
-          text: `+${systemPlanets.length - maxPlanetsShown} more...`,
+          text: `+${systemPlanets.length - planetsToShow.length} more`,
           style: "caption",
           color: theme.colors.textDim,
         });
         this.cardObjects.push(moreLabel);
       }
+
+      // Visible selection border — the GlassPanel alpha change alone was too
+      // subtle to read in a screenshot.
+      const border = this.add
+        .rectangle(
+          cardX + cardW / 2,
+          cardsY + cardH / 2,
+          cardW,
+          cardH,
+          0x000000,
+          0,
+        )
+        .setStrokeStyle(2, theme.colors.accent, 0.18);
+      this.cardObjects.push(border);
+      this.selectionBorders.push(border);
 
       // Transparent clickable overlay
       const hitRect = this.add
@@ -803,9 +871,21 @@ export class GalaxySetupScene extends Phaser.Scene {
   }
 
   private updateSelectionHighlight(): void {
-    // Use panel.setActive for selection highlight instead of manual graphics
+    const theme = getTheme();
+    // Use panel.setActive for the subtle background shift, plus an explicit
+    // border + badge so the selected starting system is obvious at a glance.
     this.systemCards.forEach((panel, index) => {
       panel.setActive(index === this.selectedSystemIndex);
+    });
+    this.selectionBorders.forEach((border, index) => {
+      border.setStrokeStyle(
+        2,
+        theme.colors.accent,
+        index === this.selectedSystemIndex ? 1 : 0.18,
+      );
+    });
+    this.selectionBadges.forEach((badge, index) => {
+      badge.setVisible(index === this.selectedSystemIndex);
     });
   }
 }

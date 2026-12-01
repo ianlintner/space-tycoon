@@ -85,6 +85,40 @@ const b = await __sft.snapshot();
 // deep-equal(a, b)
 ```
 
+## Layout bounds
+
+`__sft.layout.textOverflows()` walks the active scenes' display lists and
+returns every **visible** `Phaser.GameObjects.Text` (including `Label`, which
+extends `Text`) whose world bounds escape either:
+
+- the camera viewport (`ownerKind: "viewport"`), or
+- its nearest panel bounds owner (`ownerKind: "panel"`).
+
+```js
+__sft.layout.textOverflows();
+// [{
+//   scene: "GalaxySetupScene",
+//   text: "Helios Major-4094 (Tech World)",   // first 40 chars
+//   bounds: { x: 298.5, y: 434, width: 211, height: 14 },
+//   ownerKind: "panel",
+//   ownerBounds: { x: 274.5, y: 360, width: 233, height: 220 },
+// }]
+```
+
+**Bounds-owner rule.** `Panel` and `GlassPanel` mark themselves at construction
+with their _declared_ width/height (`markBoundsOwner()` in
+`@spacebiz/ui/BoundsOwner.ts`); `setSize()` updates the marker. For a text
+inside such a container, the nearest marked ancestor is the owner. For legacy
+scene-level text, the smallest marked panel whose rectangle contains the text
+centre is used instead. The declared size — never `Container.getBounds()` — is
+load-bearing: `getBounds()` expands to fit an overflowing child and would hide
+the defect. One pixel of slack absorbs font-metric rounding.
+
+**Opt-out.** Intentionally scrolling or masked text must call
+`allowTextOverflow(text)` from `@spacebiz/ui` with a comment explaining why.
+Opt-out is never implicit. The query is used by `e2e/layout-bounds.spec.ts` at
+1280x720; later ST-LOOK tickets add scenes there as one-line entries.
+
 ## Consumption paths
 
 ### Claude-in-Chrome or devtools

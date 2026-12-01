@@ -30,10 +30,14 @@ test.describe("Resume from autosave", () => {
     page,
     sft,
   }) => {
-    test.setTimeout(240_000);
+    // Software-WebGL CI runners have measured 5-8x slower than a dev machine
+    // (scene hand-off @38s vs @6s), so give the full multi-turn flow headroom.
+    test.setTimeout(360_000);
     await page.setViewportSize({ width: 1280, height: 720 });
 
-    const waitRegistered = (id: string, timeout = 30_000) =>
+    // Dialogue registration is the slowest step on software-WebGL CI; the
+    // 30s default flaked at 5-8x runner slowdown while local boot took ~6s.
+    const waitRegistered = (id: string, timeout = 60_000) =>
       page.waitForFunction(
         (i) =>
           (window as unknown as QAWindow).__sft
@@ -83,7 +87,7 @@ test.describe("Resume from autosave", () => {
     // 3. Rex intro + tutorial.
     await waitRegistered("btn-let-s-go");
     await skipTypewriter();
-    await waitWidget("btn-let-s-go", 15_000);
+    await waitWidget("btn-let-s-go", 30_000);
     await sft.click("btn-let-s-go");
     const tutorialDeadline = Date.now() + 60_000;
     while (Date.now() < tutorialDeadline) {
@@ -196,7 +200,7 @@ test.describe("Resume from autosave", () => {
     // 6. Reload → Continue must be enabled.
     await page.reload();
     await sft.ready();
-    await waitWidget("btn-continue", 60_000);
+    await waitWidget("btn-continue", 90_000);
     const cont = (await sft.list()).find((w) => w.testId === "btn-continue");
     expect(cont?.enabled, "autosave enables Continue after reload").toBe(true);
 

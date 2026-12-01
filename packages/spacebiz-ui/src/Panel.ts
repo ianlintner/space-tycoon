@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
+import { markBoundsOwner, updateBoundsOwnerSize } from "./BoundsOwner.ts";
 
 export interface PanelConfig {
   x: number;
@@ -29,6 +30,7 @@ export class Panel extends Phaser.GameObjects.Container {
     const theme = getTheme();
     this.panelWidth = config.width;
     this.panelHeight = config.height;
+    markBoundsOwner(this, config.width, config.height);
 
     const showGlow = config.showGlow ?? true;
 
@@ -181,6 +183,7 @@ export class Panel extends Phaser.GameObjects.Container {
     super.setSize(width, height);
     this.panelWidth = width;
     this.panelHeight = height;
+    updateBoundsOwnerSize(this, width, height);
     this.redraw();
     return this;
   }

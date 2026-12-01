@@ -47,6 +47,7 @@ const PLANET_FAMILY_PROFILES: Record<
   },
 };
 import { CargoType, PlanetType } from "./data/types.ts";
+import { PLANET_TYPE_NAMES } from "./data/planetNames.ts";
 
 export interface HeroMetric {
   label: string;
@@ -104,13 +105,7 @@ const LABELS: Record<string, string> = {
   [CargoType.Luxury]: "Luxury Goods",
   [CargoType.Hazmat]: "Hazmat",
   [CargoType.Medical]: "Medical Supplies",
-  [PlanetType.Agricultural]: "Agricultural",
-  [PlanetType.Mining]: "Mining",
-  [PlanetType.TechWorld]: "Tech World",
-  [PlanetType.Manufacturing]: "Manufacturing",
-  [PlanetType.LuxuryWorld]: "Luxury World",
-  [PlanetType.CoreWorld]: "Core World",
-  [PlanetType.Frontier]: "Frontier",
+  ...PLANET_TYPE_NAMES,
 };
 
 function formatCurrency(value: number): string {

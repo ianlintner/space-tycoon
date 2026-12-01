@@ -31,7 +31,7 @@ test.describe("Full loop", () => {
     page,
     sft,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(420_000);
     await page.setViewportSize({ width: 1280, height: 720 });
 
     const startedAt = Date.now();
@@ -60,7 +60,9 @@ test.describe("Full loop", () => {
         state(): unknown;
       };
     };
-    const waitRegistered = (id: string, timeout = 30_000) =>
+    // Software-WebGL CI runners measured 5-8x slower than a dev machine; the
+    // 30s dialogue-registration default flaked there while local boot took ~6s.
+    const waitRegistered = (id: string, timeout = 60_000) =>
       page.waitForFunction(
         (i) =>
           (window as unknown as QAWindow).__sft
@@ -127,7 +129,7 @@ test.describe("Full loop", () => {
         introState.adviser?.tutorialComplete,
       "tutorial still eligible",
     ).toBeFalsy();
-    await openDialogue("btn-let-s-go", 30_000);
+    await openDialogue("btn-let-s-go", 90_000);
     await sft.click("btn-let-s-go");
     mark("rex-intro-dismissed");
     const tutorialDeadline = Date.now() + 60_000;

@@ -13,6 +13,7 @@ import type {
 } from "../../src/testing/tier2.ts";
 import type { SftTestAPI } from "../../src/testing/TestAPI.ts";
 import type { TickerItem } from "../../src/generation/news/types.ts";
+import type { TextOverflow } from "../../src/testing/layoutBounds.ts";
 
 /**
  * Typed wrapper around `window.__sft` exposed over `page.evaluate`. The browser
@@ -120,6 +121,11 @@ export class SftDriver {
 
   getGameOutcome(): Promise<ReturnType<SftTestAPI["getGameOutcome"]>> {
     return this.page.evaluate(() => window.__sft!.getGameOutcome());
+  }
+
+  /** Visible text escaping the viewport or its nearest panel bounds owner. */
+  textOverflows(): Promise<TextOverflow[]> {
+    return this.page.evaluate(() => window.__sft!.layout.textOverflows());
   }
 
   /** Typed proxy for `__sft.actions.*`. */
