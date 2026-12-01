@@ -47,6 +47,8 @@ const RESOLUTIONS: Resolution[] = [
   { label: "1920x1200", width: 1920, height: 1200 }, // 16:10
   { label: "2560x1440", width: 2560, height: 1440 }, // QHD 16:9
   { label: "3440x1440", width: 3440, height: 1440 }, // 21:9 ultra-wide
+  { label: "390x844", width: 390, height: 844 }, // phone portrait (prompt)
+  { label: "844x390", width: 844, height: 390 }, // phone landscape
 ];
 
 /**
@@ -176,6 +178,36 @@ async function bootstrapStartedGame(
 test.describe("Fluid layout visual QA", () => {
   test.beforeAll(() => {
     if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
+  });
+
+  test("phone sizes: portrait prompt and landscape canvas fill", async ({
+    page,
+    sft,
+  }) => {
+    test.setTimeout(120_000);
+    await sft.ready();
+
+    // Portrait: the site chrome stays readable, but the game strip is covered
+    // by an actionable rotate/full-screen prompt.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settleResize(page);
+    const prompt = page.locator("[data-phone-prompt]");
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText(
+      "Rotate your phone or tap Full Screen to play",
+    );
+    await expect(prompt.locator("[data-phone-fullscreen]")).toBeVisible();
+    await expect(page.locator(".hero-copy h1")).toBeVisible();
+
+    // Landscape: no prompt, and the canvas fills the available height.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await settleResize(page);
+    await expect(prompt).toBeHidden();
+    const canvas = page.locator("#game-container canvas");
+    const box = await canvas.boundingBox();
+    const viewportHeight = await page.evaluate(() => window.innerHeight);
+    expect(box, "canvas has a bounding box at 844x390").not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(viewportHeight * 0.9);
   });
 
   test("captures in-game scenes at every HD resolution", async ({
