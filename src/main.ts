@@ -41,11 +41,11 @@ import { CEO_PORTRAITS } from "./data/portraits.ts";
 import { EMPIRE_LEADER_PORTRAITS } from "./data/empireLeaderPortraits.ts";
 import { writeDraft } from "./game/SaveManager.ts";
 import { gameStore } from "./data/GameStore.ts";
-
-interface NavItem {
-  id: string;
-  label: string;
-}
+import {
+  currentQaMode,
+  isDevOrDebug,
+  visibleNavItems,
+} from "./site/siteChrome.ts";
 
 interface BuildInfo {
   buildNumber: string;
@@ -56,15 +56,12 @@ interface BuildInfo {
 
 declare const __SFT_BUILD_INFO__: BuildInfo;
 
-const NAV_ITEMS: NavItem[] = [
-  { id: "overview", label: "Overview" },
-  { id: "command-deck", label: "Command Deck" },
-  { id: "manual", label: "Manual" },
-  { id: "wiki", label: "Wiki" },
-  { id: "portrait-qa", label: "Portrait QA" },
-  { id: "help", label: "Help" },
-  { id: "ai-disclosure", label: "AI & Credits" },
-];
+// One decision, shared by the QA console install and every piece of site
+// chrome: dev builds and ?debug=1 opt-ins see the QA nav, the build chip and
+// the QA console. The small footer build link stays for everyone.
+const QA_MODE = currentQaMode();
+const SHOW_DEV_CHROME = isDevOrDebug(QA_MODE);
+const NAV_ITEMS = visibleNavItems(SHOW_DEV_CHROME);
 
 let activeGame: Phaser.Game | null = null;
 const BUILD_INFO = __SFT_BUILD_INFO__;
@@ -264,6 +261,39 @@ function renderQaLinks(): string {
     .join("");
 }
 
+/** Portrait QA section and its quick link are dev-only on the site shell. */
+function renderPortraitQaSection(): string {
+  if (!SHOW_DEV_CHROME) {
+    return "";
+  }
+  return `
+        <section id="portrait-qa" class="section panel-surface">
+          <div class="section-head">
+            <div>
+              <span class="kicker">Portrait QA</span>
+              <h2>Compact galleries for fast art review.</h2>
+            </div>
+          </div>
+
+          <div class="qa-grid">
+            ${renderQaLinks()}
+          </div>
+        </section>
+`;
+}
+
+function renderPortraitQaQuickLink(): string {
+  if (!SHOW_DEV_CHROME) {
+    return "";
+  }
+  return `
+                <a class="quick-link" href="#portrait-qa">
+                  <strong>Portrait QA</strong>
+                  <span>Compact art galleries.</span>
+                </a>
+`;
+}
+
 function renderSite(): void {
   const app = document.querySelector<HTMLDivElement>("#app");
   if (!app) {
@@ -314,7 +344,7 @@ function renderSite(): void {
                     <span>Bridge View</span>
                   </div>
                   <div class="game-frame__status">
-                    ${renderBuildLink("build-chip")}
+                    ${SHOW_DEV_CHROME ? renderBuildLink("build-chip") : ""}
                     <span class="launch-state">Ready for Launch</span>
                     <button class="game-frame__control" type="button" data-fullscreen-toggle aria-pressed="false">Full Screen</button>
                   </div>
@@ -460,18 +490,7 @@ function renderSite(): void {
           </div>
         </section>
 
-        <section id="portrait-qa" class="section panel-surface">
-          <div class="section-head">
-            <div>
-              <span class="kicker">Portrait QA</span>
-              <h2>Compact galleries for fast art review.</h2>
-            </div>
-          </div>
-
-          <div class="qa-grid">
-            ${renderQaLinks()}
-          </div>
-        </section>
+${renderPortraitQaSection()}
 
         <section id="help" class="section panel-surface">
           <div class="section-head">
@@ -519,10 +538,7 @@ function renderSite(): void {
                   <strong>Manual</strong>
                   <span>Loop, hulls, cheat sheets.</span>
                 </a>
-                <a class="quick-link" href="#portrait-qa">
-                  <strong>Portrait QA</strong>
-                  <span>Compact art galleries.</span>
-                </a>
+${renderPortraitQaQuickLink()}
               </div>
             </div>
           </div>
@@ -865,21 +881,11 @@ function mountGame(): void {
     resizeGameToViewport();
   });
 
-  // QA testing façade (`window.__sft`).
-  //
-  // DEV builds always install it. Prod builds install only when `?debug=1` is
-  // in the URL — keeps the testing chunk out of normal prod page loads while
-  // still shipping it in `dist/` for ops/QA opt-in use.
-  const qaOptIn =
-    typeof location !== "undefined" &&
-    new URLSearchParams(location.search).get("debug") === "1";
-  const sftMode: "dev" | "debug" | null = import.meta.env.DEV
-    ? "dev"
-    : qaOptIn
-      ? "debug"
-      : null;
-  if (sftMode && activeGame) {
-    installTestAPI(activeGame, sftMode);
+  // QA testing façade (`window.__sft`). DEV builds always install it; prod
+  // builds install only with `?debug=1`. The same helper drives the nav and
+  // build chip above, so dev chrome and the QA console can never disagree.
+  if (QA_MODE && activeGame) {
+    installTestAPI(activeGame, QA_MODE);
   }
 
   // Track resizes via a ResizeObserver on the canvas parent. This is more
