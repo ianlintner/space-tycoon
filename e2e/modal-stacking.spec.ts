@@ -69,9 +69,10 @@ async function expectSingleValidModal(
 }
 
 /**
- * Tutorial dialogue callbacks run on Phaser's game clock (delayedCall), which
- * falls behind wall-clock time on a loaded CI runner. Poll for the expected
- * target scene instead of sleeping a fixed number of milliseconds.
+ * Modal layers are registered asynchronously (scene start, overlay creation),
+ * so poll for the expected target scene instead of sleeping a fixed number of
+ * milliseconds. Tutorial dialogues now open synchronously with the pointer
+ * action that triggers them; this poll only bridges the registration frame.
  */
 async function waitForModalTarget(
   page: Page,
@@ -185,6 +186,9 @@ async function waitActive(page: Page, key: string, timeout = 20_000) {
 }
 
 test.describe("Modal stacking — real pointer input", () => {
+  // Tutorial dialogs now open synchronously with the pointer action that
+  // triggers them. They used to be gated by Phaser scene-clock delays, which
+  // stretch to tens of wall-clock seconds when the CI page is out of focus.
   test.setTimeout(180_000);
 
   test("tutorial flows into turn 1 with one context-correct modal at a time", async ({

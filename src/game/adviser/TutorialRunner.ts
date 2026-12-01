@@ -72,20 +72,20 @@ export class TutorialRunner {
   private runRoutesTutorial(): void {
     this.callbacks.navigateTo("RoutesScene");
     this.callbacks.showNamedHighlight("routesNav");
-
-    this.scene.time.delayedCall(1250, () => {
-      this.callbacks.hideHighlight();
-      this.callbacks.showNamedHighlight("routeFirstRow");
-      this.awaitingRoutePick = false;
-      this.rexDialogue({
-        mood: "standby",
-        targetScene: "RoutesScene",
-        text: ROUTE_PICK_PROMPT,
-        choices: [
-          { label: "I'll pick one", onClick: () => this.beginRoutePick() },
-          { label: "Do it for me", onClick: () => this.createTutorialRoute() },
-        ],
-      });
+    // Open the dialogue synchronously. A scene-clock delay here strands the
+    // modal on a loaded runner: Phaser clamps delta to 16.67ms/frame while the
+    // page is out of focus, so 1250ms of game time becomes ~75s of wall time.
+    this.callbacks.hideHighlight();
+    this.callbacks.showNamedHighlight("routeFirstRow");
+    this.awaitingRoutePick = false;
+    this.rexDialogue({
+      mood: "standby",
+      targetScene: "RoutesScene",
+      text: ROUTE_PICK_PROMPT,
+      choices: [
+        { label: "I'll pick one", onClick: () => this.beginRoutePick() },
+        { label: "Do it for me", onClick: () => this.createTutorialRoute() },
+      ],
     });
   }
 
@@ -99,11 +99,9 @@ export class TutorialRunner {
     if (!this.awaitingRoutePick) return;
     this.awaitingRoutePick = false;
     this.callbacks.hideHighlight();
-    this.scene.time.delayedCall(600, () => {
-      this.showFinalModal(
-        "Route opened! Capacity is drawn from your global fleet pools. Hit the End Turn button to run the simulation and see how you stack up against the rivals.",
-      );
-    });
+    this.showFinalModal(
+      "Route opened! Capacity is drawn from your global fleet pools. Hit the End Turn button to run the simulation and see how you stack up against the rivals.",
+    );
   }
 
   private createTutorialRoute(): void {
@@ -120,11 +118,9 @@ export class TutorialRunner {
     );
 
     if (opportunities.length === 0) {
-      this.scene.time.delayedCall(100, () => {
-        this.showFinalModal(
-          "No routes are available yet — that can happen when all empires are still locked. Once diplomatic access opens up, come back here and tap any row to open your first route.",
-        );
-      });
+      this.showFinalModal(
+        "No routes are available yet — that can happen when all empires are still locked. Once diplomatic access opens up, come back here and tap any row to open your first route.",
+      );
       return;
     }
 
@@ -166,12 +162,9 @@ export class TutorialRunner {
     });
 
     this.callbacks.showActiveRoutes();
-
-    this.scene.time.delayedCall(1100, () => {
-      this.showFinalModal(
-        `Route opened: ${opp.originName} → ${opp.destinationName} (${opp.bestCargoType}). Capacity is drawn from your global fleet pools. Hit the End Turn button to run the simulation!`,
-      );
-    });
+    this.showFinalModal(
+      `Route opened: ${opp.originName} → ${opp.destinationName} (${opp.bestCargoType}). Capacity is drawn from your global fleet pools. Hit the End Turn button to run the simulation!`,
+    );
   }
 
   private showFinalModal(text: string): void {
