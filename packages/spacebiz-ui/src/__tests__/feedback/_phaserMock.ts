@@ -339,6 +339,8 @@ export class MockTimerEvent {
 export class MockScene {
   cameras: { main: { width: number; height: number; zoom: number } };
   scale: { width: number; height: number };
+  /** Mirrors the slice of Phaser.Scene.Systems used by QA scene filters. */
+  sys: { isActive: () => boolean; isVisible: () => boolean };
   textures: {
     exists: (k: string) => boolean;
     add: (k: string) => void;
@@ -399,6 +401,7 @@ export class MockScene {
   constructor(width = 800, height = 600) {
     this.cameras = { main: { width, height, zoom: 1 } };
     this.scale = { width, height };
+    this.sys = { isActive: () => true, isVisible: () => true };
 
     const textureSet = new Set<string>();
     this.textures = {

@@ -2,7 +2,10 @@ import { test, expect } from "./fixtures/sft.ts";
 import type { Page, TestInfo } from "@playwright/test";
 import * as path from "node:path";
 import type { ModalLayerInfo } from "../src/testing/types.ts";
-import { assertModalContext } from "../src/testing/modalContext.ts";
+import {
+  assertModalContext,
+  hasModalTargeting,
+} from "../src/testing/modalContext.ts";
 
 /**
  * Reproduce-first guard for ST-LOOK's modal-stacking audit finding.
@@ -63,6 +66,33 @@ async function expectSingleValidModal(
     () => assertModalContext(info.stack, info.active, expectedTargetScene),
     `${label}: active ${JSON.stringify(info.active)}; open modal layers ${JSON.stringify(info.stack)}`,
   ).not.toThrow();
+}
+
+/**
+ * Tutorial dialogue callbacks run on Phaser's game clock (delayedCall), which
+ * falls behind wall-clock time on a loaded CI runner. Poll for the expected
+ * target scene instead of sleeping a fixed number of milliseconds.
+ */
+async function waitForModalTarget(
+  page: Page,
+  targetScene: string,
+  timeout = 25_000,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => hasModalTargeting((await stackInfo(page)).stack, targetScene),
+      {
+        timeout,
+        message: `a modal targeting ${targetScene} should open`,
+      },
+    )
+    .toBe(true);
+}
+
+async function waitForEmptyStack(page: Page, timeout = 10_000): Promise<void> {
+  await expect
+    .poll(async () => (await stackInfo(page)).stack.length, { timeout })
+    .toBe(0);
 }
 
 /** Phaser owns the viewport so widget bounds map 1:1 to mouse coordinates. */
@@ -144,18 +174,14 @@ test.describe("Modal stacking — real pointer input", () => {
     await pointerClick(page, "btn-launch");
     await waitActive(page, "GameHUDScene", 40_000);
     // The tutorial dialogue is wired up asynchronously after scene creation.
-    await expect
-      .poll(async () => (await stackInfo(page)).stack.length, {
-        timeout: 15_000,
-      })
-      .toBe(1);
+    await waitForModalTarget(page, "GameHUDScene");
     await expectSingleValidModal(page, "after launch", "GameHUDScene");
 
     // Rex's intro choice navigates to Routes itself; the follow-up Rex
     // dialogue appears in the HUD layer a moment later.
     await pointerClick(page, "btn-let-s-go");
     await waitActive(page, "RoutesScene");
-    await page.waitForTimeout(1600);
+    await waitForModalTarget(page, "RoutesScene");
     await expectSingleValidModal(page, "routes tutorial", "RoutesScene");
     await page.screenshot({
       path: capturePath(
@@ -167,15 +193,15 @@ test.describe("Modal stacking — real pointer input", () => {
     // The player accepts the suggested route through the real button; the
     // closing "End Turn" tutorial dialogue must be the only modal on screen.
     await pointerClick(page, "btn-do-it-for-me");
-    await page.waitForTimeout(1400);
+    await waitForModalTarget(page, "GameHUDScene");
     await expectSingleValidModal(page, "route created", "GameHUDScene");
     await pointerClick(page, "btn-continue");
-    await page.waitForTimeout(400);
+    await waitForEmptyStack(page);
     await expectSingleValidModal(page, "tutorial completed");
 
     await pointerClick(page, "btn-end-turn");
     await waitActive(page, "TurnReportScene", 40_000);
-    await page.waitForTimeout(800);
+    await waitForEmptyStack(page);
     await expectSingleValidModal(page, "turn report");
     await page.screenshot({
       path: capturePath(

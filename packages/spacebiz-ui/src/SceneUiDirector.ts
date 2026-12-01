@@ -34,12 +34,14 @@ export interface UiLayerInfo {
 }
 
 /**
- * All UI layers currently open, across all live scenes. Used by the testing
- * facade's `__sft.modalStack()`; it does not mutate or close anything.
+ * UI layers currently open in active scenes, across all live scenes. Used by
+ * the testing facade's `__sft.modalStack()`; it does not mutate or close
+ * anything. Sleeping/hidden scenes are omitted, matching `__sft.list()`.
  */
 export function listOpenUiLayers(): UiLayerInfo[] {
   const out: UiLayerInfo[] = [];
   for (const director of directors) {
+    if (!director.isSceneActive()) continue;
     for (const layer of director.openLayersSnapshot()) out.push(layer);
   }
   return out;
@@ -83,6 +85,12 @@ export class SceneUiDirector {
   /** Returns true if any keyed or anonymous layer is currently open. */
   hasAnyLayer(): boolean {
     return this.keyedLayers.size > 0 || this.anonymousLayers.size > 0;
+  }
+
+  /** Mirrors the QA widget registry's active-scene filter for modal reports. */
+  isSceneActive(): boolean {
+    const sys = this.scene.sys;
+    return Boolean(sys && (sys.isActive() || sys.isVisible()));
   }
 
   /** Read-only snapshot of every open layer, for QA modal-stack assertions. */

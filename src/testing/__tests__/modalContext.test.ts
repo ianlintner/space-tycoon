@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertModalContext } from "../modalContext.ts";
+import { assertModalContext, hasModalTargeting } from "../modalContext.ts";
 import type { ModalLayerInfo } from "../types.ts";
 
 function layer(
@@ -43,5 +43,23 @@ describe("assertModalContext", () => {
     expect(() =>
       assertModalContext([layer(), layer()], ["GameHUDScene"]),
     ).toThrow(/at most 1 modal layer/);
+  });
+});
+
+describe("hasModalTargeting", () => {
+  it("is false while the asynchronous tutorial dialogue has not opened", () => {
+    expect(hasModalTargeting([], "RoutesScene")).toBe(false);
+    expect(hasModalTargeting([layer("GameHUDScene")], "RoutesScene")).toBe(
+      false,
+    );
+  });
+
+  it("is true once a modal with the expected target scene is open", () => {
+    expect(
+      hasModalTargeting(
+        [layer("GameHUDScene"), layer("RoutesScene")],
+        "RoutesScene",
+      ),
+    ).toBe(true);
   });
 });

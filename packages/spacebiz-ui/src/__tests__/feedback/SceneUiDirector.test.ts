@@ -190,6 +190,22 @@ describe("SceneUiDirector", () => {
     dir.destroy();
   });
 
+  it("omits layers owned by inactive scenes, matching __sft.list()", () => {
+    const activeScene = createMockScene();
+    const sleepingScene = createMockScene();
+    sleepingScene.sys.isActive = () => false;
+    sleepingScene.sys.isVisible = () => false;
+    const active = new SceneUiDirector(activeScene as never);
+    const sleeping = new SceneUiDirector(sleepingScene as never);
+    active.openLayer({ key: "active-layer" });
+    sleeping.openLayer({ key: "sleeping-layer" });
+    const keys = listOpenUiLayers().map((entry) => entry.key);
+    expect(keys).toContain("active-layer");
+    expect(keys).not.toContain("sleeping-layer");
+    active.destroy();
+    sleeping.destroy();
+  });
+
   it("scene shutdown destroys the director and all open layers", () => {
     const dir = new SceneUiDirector(scene as never);
     const a = dir.openLayer({ key: "a" });

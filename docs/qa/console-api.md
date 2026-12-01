@@ -47,7 +47,8 @@ const btn = __sft.list("btn-end-turn")[0];
 if (btn?.bounds) console.log(btn.bounds.x + btn.bounds.width / 2);
 ```
 
-`__sft.modalStack()` is a read-only view of the UI layers currently open:
+`__sft.modalStack()` is a read-only view of the UI layers currently open in
+active scenes (the same scene filter as `__sft.list()`):
 
 ```js
 __sft.modalStack();

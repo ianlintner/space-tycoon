@@ -1,6 +1,18 @@
 import type { ModalLayerInfo } from "./types.ts";
 
 /**
+ * Pollable predicate for e2e waits: a tutorial dialogue opens on Phaser's
+ * game clock, which can lag wall-clock time under CI load. Never use a fixed
+ * `waitForTimeout` for these dialogs.
+ */
+export function hasModalTargeting(
+  layers: readonly ModalLayerInfo[],
+  targetScene: string,
+): boolean {
+  return layers.some((layer) => layer.targetScene === targetScene);
+}
+
+/**
  * QA guard for pointer-driven modal tests: at most one dialog may be open,
  * and any dialog tagged with a target scene must belong to a scene that is
  * currently active. `expectedTargetScene` makes the check fail loudly when the
