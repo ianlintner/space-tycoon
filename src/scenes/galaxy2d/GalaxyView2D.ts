@@ -30,6 +30,12 @@ import {
   softCapSize,
 } from "./projection.ts";
 import type { ProjectedScreen, Vec3, ViewportRect } from "./types.ts";
+import {
+  EMPIRE_LABEL_ALPHA,
+  EMPIRE_LABEL_STROKE,
+  EMPIRE_LABEL_STROKE_WIDTH,
+  empireLabelFill,
+} from "./empireLabelStyle.ts";
 
 // Phaser-only galaxy renderer — coordinator layer.
 // Math sub-modules: Camera3D + projection.ts (parity-tested to 0.01px vs Three.js).
@@ -706,8 +712,23 @@ export class GalaxyView2D {
         1.6,
       );
       label.setScale(empireLabelScale);
-      label.setPosition(proj.x, proj.y);
-      label.setAlpha(empireAlpha);
+      // Keep edge labels fully inside the map viewport: a projected centroid
+      // near the border would otherwise clip half the name at 1366x768.
+      const halfWidth = (label.width * empireLabelScale) / 2;
+      const halfHeight = (label.height * empireLabelScale) / 2;
+      const inset = 2;
+      const labelX = Phaser.Math.Clamp(
+        proj.x,
+        this.viewport.x + halfWidth + inset,
+        this.viewport.x + this.viewport.w - halfWidth - inset,
+      );
+      const labelY = Phaser.Math.Clamp(
+        proj.y,
+        this.viewport.y + halfHeight + inset,
+        this.viewport.y + this.viewport.h - halfHeight - inset,
+      );
+      label.setPosition(labelX, labelY);
+      label.setAlpha(empireAlpha * EMPIRE_LABEL_ALPHA);
       label.setVisible(empireAlpha > 0.01);
     }
 
@@ -1628,20 +1649,15 @@ export class GalaxyView2D {
 
     for (const emp of empires) {
       if (!this.empireCentroids.has(emp.id)) continue;
-      // Dim the empire color by 30% so the label isn't too bright/saturated.
-      const r = Math.floor(((emp.color >> 16) & 0xff) * 0.7);
-      const g = Math.floor(((emp.color >> 8) & 0xff) * 0.7);
-      const b = Math.floor((emp.color & 0xff) * 0.7);
-      const dimColor = ((r << 16) | (g << 8) | b).toString(16).padStart(6, "0");
       const text = this.scene.add.text(0, 0, emp.name.toUpperCase(), {
         fontSize: "14px",
         fontFamily: "monospace",
-        color: "#" + dimColor,
-        stroke: "#000000",
-        strokeThickness: 3,
+        color: empireLabelFill(emp.color),
+        stroke: EMPIRE_LABEL_STROKE,
+        strokeThickness: EMPIRE_LABEL_STROKE_WIDTH,
       });
       text.setOrigin(0.5, 0.5);
-      text.setAlpha(0.4);
+      text.setAlpha(EMPIRE_LABEL_ALPHA);
       text.setDepth(EMPIRE_LABEL_DEPTH);
       text.setVisible(false);
       this.galaxyContainer.add(text);

@@ -58,12 +58,27 @@ describe("GalaxySidebarPanel", () => {
     const panel = mounted.component;
     panel.setSidebarData(makeData());
 
-    // The container holds: bg + title + 4 stat labels + empires header
-    // + (1 swatch + 1 text) per visible empire row.
+    // The container holds: bg + title + 4 stat labels + player name line
+    // + empires header + (1 swatch + 1 text + 1 stats) per visible empire row.
     const childCount = panel.list.length;
-    // 1 (bg) + 1 (title) + 4 (stats) + 1 (empires header) = 7 chrome
-    // 3 empires * 3 row objects (swatch + nameText + statsText) = 9 dynamic
-    expect(childCount).toBe(7 + 9);
+    // 1 (bg) + 1 (title) + 4 (stats) + 1 (player name) + 1 (header) = 8 chrome
+    // 3 empires * 3 row objects = 9 dynamic
+    expect(childCount).toBe(8 + 9);
+  }, 15000);
+
+  it("renders a long player empire name in full, without char-count truncation", async () => {
+    mounted = await mountComponent(
+      (scene) =>
+        new GalaxySidebarPanel(scene, { x: 0, y: 0, width: 240, height: 600 }),
+    );
+    const name = "The United Drift Confederacy of Outer Systems";
+    mounted.component.setSidebarData(makeData({ playerEmpireName: name }));
+    const rendered = mounted.component.list
+      .filter((o) => "text" in o && typeof o.text === "string")
+      .map((o) => (o as unknown as { text: string }).text)
+      .join("\n");
+    expect(rendered.replace(/\n/g, " ")).toContain(name);
+    expect(rendered).not.toContain("…");
   }, 15000);
 
   it("setSize re-flows the row clamp so a small height shows fewer rows", async () => {
@@ -110,8 +125,8 @@ describe("GalaxySidebarPanel", () => {
     const afterCount = panel.list.length;
 
     expect(afterCount).toBeLessThan(beforeCount);
-    // 7 chrome + 3 dynamic for the single row (swatch + nameText + statsText) = 10
-    expect(afterCount).toBe(10);
+    // 8 chrome + 3 dynamic for the single row = 11
+    expect(afterCount).toBe(11);
   }, 15000);
 
   it("setSize updates the background rectangle dimensions", async () => {
