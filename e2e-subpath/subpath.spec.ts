@@ -5,6 +5,33 @@ import { test, expect } from "@playwright/test";
 // /portraits/...) would escape the prefix and 404 here, failing CI.
 const PREFIX = "/space-tycoon/";
 
+test("production build hides dev chrome by default", async ({ page }) => {
+  await page.goto(PREFIX);
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30_000 });
+
+  await expect(page.locator('[data-section-link="portrait-qa"]')).toHaveCount(
+    0,
+  );
+  await expect(page.locator('a[href="#portrait-qa"]')).toHaveCount(0);
+  await expect(page.locator("#portrait-qa")).toHaveCount(0);
+  await expect(page.locator(".build-chip")).toHaveCount(0);
+
+  // The small footer build link stays in production: it is informative, not QA.
+  await expect(page.locator(".footer-build-link")).toHaveCount(1);
+  await expect(page.getByText(/Twenty quarters/i)).toHaveCount(0);
+});
+
+test("?debug=1 restores dev chrome in a production build", async ({ page }) => {
+  await page.goto(`${PREFIX}?debug=1`);
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30_000 });
+
+  await expect(page.locator('[data-section-link="portrait-qa"]')).toBeVisible();
+  await expect(page.locator('a[href="#portrait-qa"]')).toHaveCount(2);
+  await expect(page.locator("#portrait-qa")).toBeAttached();
+  await expect(page.locator(".build-chip")).toBeVisible();
+  await expect(page.evaluate(() => "__sft" in window)).resolves.toBe(true);
+});
+
 test("game boots under the /space-tycoon/ subpath with no escaped requests", async ({
   page,
 }) => {
