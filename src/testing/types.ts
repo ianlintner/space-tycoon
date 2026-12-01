@@ -1,5 +1,8 @@
 import type { GameState } from "../data/types.ts";
-import type { WidgetKind } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
+import type {
+  WidgetKind,
+  WidgetBounds,
+} from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export const LOG_LEVELS: readonly LogLevel[] = [
@@ -24,6 +27,18 @@ export interface TestIdEntry {
   scene: string;
   enabled: boolean;
   visible: boolean;
+  /** Live Phaser hit-zone in screen coordinates, for pointer-driven QA. */
+  bounds?: WidgetBounds;
+}
+
+/**
+ * Read-only description of a currently open UI layer (modal / dialogue).
+ * `key` is the layer key passed to openLayer (e.g. "adviser" or "dialogue").
+ */
+export interface ModalLayerInfo {
+  scene: string;
+  key: string | null;
+  texts: string[];
 }
 
 export interface SceneInfo {

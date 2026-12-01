@@ -35,6 +35,32 @@ with `testId` on the `ButtonConfig`.
 Modals register three ids per instance using `ModalConfig.testId` as prefix:
 `${prefix}-ok`, `${prefix}-cancel`, `${prefix}-close` (default prefix `modal`).
 
+## Pointer-safe QA inspection
+
+`__sft.list(filter?)` entries carry an optional `bounds` field — the widget's
+live Phaser hit-zone in screen coordinates (`{ x, y, width, height }`). Tests that
+drive the game with real mouse input should click the centre of these bounds
+instead of calling `__sft.click`, which bypasses Phaser's input overlay:
+
+```js
+const btn = __sft.list("btn-end-turn")[0];
+if (btn?.bounds) console.log(btn.bounds.x + btn.bounds.width / 2);
+```
+
+`__sft.modalStack()` is a read-only view of the UI layers currently open:
+
+```js
+__sft.modalStack();
+// [{ scene: "GameHUDScene", key: "adviser", texts: ["Rex: …"] }]
+```
+
+- `key` is the layer key passed to `openLayer` (`"adviser"`, `"dialogue"`, …)
+  or `null` for an anonymous layer.
+- `texts` contains the trimmed copy of visible `Text` objects tracked by that
+  layer, so tests can assert both modal count and context.
+- `currentScene().modalStack` remains the compact `string[]` view of layer keys.
+- The query never closes, reorders or creates layers.
+
 ## Logging
 
 Channel-based logging with runtime filtering:

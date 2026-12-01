@@ -86,7 +86,12 @@ export { FloatingText } from "./FloatingText.ts";
 export type { FloatingTextConfig } from "./FloatingText.ts";
 
 // Scene utilities
-export { SceneUiDirector, SceneUiLayer } from "./SceneUiDirector.ts";
+export {
+  SceneUiDirector,
+  SceneUiLayer,
+  listOpenUiLayers,
+} from "./SceneUiDirector.ts";
+export type { UiLayerInfo } from "./SceneUiDirector.ts";
 
 // Composite widgets
 export { StatRow } from "./StatRow.ts";

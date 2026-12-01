@@ -73,6 +73,29 @@ describe("WidgetRegistry", () => {
     expect(called).toBe(1);
   });
 
+  it("exposes the widget's live hit-zone bounds in list()", () => {
+    const scene = makeScene("FooScene");
+    let x = 10;
+    reg.hook({
+      testId: "btn-move",
+      kind: "button",
+      label: "Move",
+      scene,
+      invoke: () => {},
+      isEnabled: () => true,
+      isVisible: () => true,
+      getBounds: () => ({ x, y: 20, width: 100, height: 30 }),
+    });
+    expect(reg.list()[0].bounds).toEqual({
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 30,
+    });
+    x = 42;
+    expect(reg.list()[0].bounds?.x).toBe(42);
+  });
+
   it("disambiguates duplicate testIds with numeric suffix", () => {
     const scene = makeScene("FooScene");
     const common = {

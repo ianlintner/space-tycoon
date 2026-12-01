@@ -1,0 +1,194 @@
+import { test, expect } from "./fixtures/sft.ts";
+import type { Page } from "@playwright/test";
+import * as path from "node:path";
+import { TUTORIAL_STEPS } from "../src/game/adviser/TutorialDefinitions.ts";
+
+/**
+ * Reproduce-first guard for ST-LOOK's modal-stacking audit finding.
+ *
+ * Every interaction here is a real `page.mouse.click` at the widget's Phaser
+ * hit-zone centre. `__sft` is used read-only (list/currentScene/modalStack/
+ * state) and never to invoke a widget: the audit driver's `__sft.click`
+ * bypassed Phaser's input overlay, which is exactly the artefact under test.
+ */
+
+const VIEWPORT = { width: 1280, height: 720 };
+const SEED = 20261130;
+const ARTIFACT_DIR =
+  process.env.SFT_LOOK_ARTIFACT_DIR ??
+  path.join(process.cwd(), "docs", "pr-screenshots", "st-look-4");
+const CAPTURE_PHASE = process.env.SFT_LOOK_CAPTURE_PHASE ?? "before";
+
+interface WidgetBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface ModalLayer {
+  scene: string;
+  key: string | null;
+  texts: string[];
+}
+
+interface StackInfo {
+  active: string[];
+  stack: ModalLayer[];
+  tutorialStepIndex: number;
+  tutorialComplete: boolean;
+}
+
+async function stackInfo(page: Page): Promise<StackInfo> {
+  return page.evaluate(() => {
+    const sft = window.__sft!;
+    const scene = sft.currentScene();
+    const adviser = sft.state().adviser;
+    return {
+      active: scene.active,
+      stack: sft.modalStack(),
+      tutorialStepIndex: adviser?.tutorialStepIndex ?? 0,
+      tutorialComplete: Boolean(adviser?.tutorialComplete),
+    };
+  });
+}
+
+/** Fail with the full read-only state if the wrong modal context is visible. */
+async function expectSingleValidModal(
+  page: Page,
+  label: string,
+): Promise<void> {
+  const info = await stackInfo(page);
+  expect(
+    info.stack.length,
+    `${label}: open modal layers ${JSON.stringify(info.stack)}`,
+  ).toBeLessThanOrEqual(1);
+
+  const layer = info.stack[0];
+  const step = TUTORIAL_STEPS[info.tutorialStepIndex];
+  if (layer?.key === "adviser" && step?.targetScene) {
+    expect(
+      info.active.includes(step.targetScene),
+      `${label}: tutorial step ${step.id} targets ${step.targetScene} but active scenes are ${JSON.stringify(info.active)}; modal texts ${JSON.stringify(layer.texts)}`,
+    ).toBe(true);
+  }
+}
+
+/** Phaser owns the viewport so widget bounds map 1:1 to mouse coordinates. */
+async function detachGameContainer(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const container = document.getElementById("game-container");
+    if (!container) return;
+    if (container.dataset.modalStackDetached === "1") return;
+    Array.from(document.body.children).forEach((el) => {
+      if (el.id !== "game-container" && el !== container.parentElement) {
+        (el as HTMLElement).style.display = "none";
+      }
+    });
+    document.body.appendChild(container);
+    container.style.cssText =
+      "position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 99999 !important; margin: 0 !important; padding: 0 !important; border: 0 !important;";
+    document.documentElement.style.cssText = "margin: 0; padding: 0;";
+    document.body.style.cssText = "margin: 0; padding: 0; overflow: hidden;";
+    container.dataset.modalStackDetached = "1";
+  });
+  await page.waitForTimeout(300);
+}
+
+async function pointerClick(page: Page, testId: string): Promise<void> {
+  await page.waitForFunction(
+    (id: string) =>
+      window.__sft
+        ?.list()
+        .some((w) => w.testId === id && w.visible && w.enabled) ?? false,
+    testId,
+    { timeout: 20_000 },
+  );
+  const widget = await page.evaluate((id: string) => {
+    const found = window.__sft!.list().find((w) => w.testId === id);
+    return found
+      ? { testId: found.testId, bounds: found.bounds ?? null }
+      : null;
+  }, testId);
+  expect(widget, `widget ${testId} must be present`).not.toBeNull();
+  const bounds = widget!.bounds as WidgetBounds | null;
+  expect(
+    bounds,
+    `__sft.list(${testId}) must expose hit-zone bounds for pointer clicks`,
+  ).not.toBeNull();
+  await page.mouse.click(
+    bounds!.x + bounds!.width / 2,
+    bounds!.y + bounds!.height / 2,
+  );
+}
+
+async function waitActive(page: Page, key: string, timeout = 20_000) {
+  await page.waitForFunction(
+    (sceneKey: string) =>
+      window.__sft?.currentScene().active.includes(sceneKey) ?? false,
+    key,
+    { timeout },
+  );
+}
+
+test.describe("Modal stacking — real pointer input", () => {
+  test.setTimeout(120_000);
+
+  test("tutorial flows into turn 1 with one context-correct modal at a time", async ({
+    page,
+    sft,
+  }) => {
+    await page.setViewportSize(VIEWPORT);
+    await sft.ready();
+    await sft.seed(SEED);
+    await page.waitForFunction(
+      () => window.__sft?.currentScene().active.includes("MainMenuScene"),
+      undefined,
+      { timeout: 30_000 },
+    );
+    await detachGameContainer(page);
+
+    await pointerClick(page, "btn-new-game");
+    await pointerClick(page, "btn-standard");
+    await pointerClick(page, "btn-launch");
+    await waitActive(page, "GameHUDScene", 40_000);
+    await expectSingleValidModal(page, "after launch");
+
+    // Rex's intro choice navigates to Routes itself; the follow-up Rex
+    // dialogue appears in the HUD layer a moment later.
+    await pointerClick(page, "btn-let-s-go");
+    await waitActive(page, "RoutesScene");
+    await page.waitForTimeout(1600);
+    await expectSingleValidModal(page, "routes tutorial");
+    await page.screenshot({
+      path: path.join(
+        ARTIFACT_DIR,
+        `st-look-4-routes-tutorial-1280-${CAPTURE_PHASE}.png`,
+      ),
+    });
+
+    // The player accepts the suggested route through the real button; the
+    // closing "End Turn" tutorial dialogue must be the only modal on screen.
+    await pointerClick(page, "btn-do-it-for-me");
+    await page.waitForTimeout(1400);
+    await expectSingleValidModal(page, "route created");
+    await pointerClick(page, "btn-continue");
+    await page.waitForTimeout(400);
+    await expectSingleValidModal(page, "tutorial completed");
+
+    await pointerClick(page, "btn-end-turn");
+    await waitActive(page, "TurnReportScene", 40_000);
+    await page.waitForTimeout(800);
+    await expectSingleValidModal(page, "turn report");
+    await page.screenshot({
+      path: path.join(
+        ARTIFACT_DIR,
+        `st-look-4-turn-report-1280-${CAPTURE_PHASE}.png`,
+      ),
+    });
+
+    const finalInfo = await stackInfo(page);
+    expect(finalInfo.tutorialComplete).toBe(true);
+    expect(finalInfo.stack).toEqual([]);
+  });
+});

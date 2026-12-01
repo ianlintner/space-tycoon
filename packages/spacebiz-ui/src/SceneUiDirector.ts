@@ -13,6 +13,32 @@ export interface SceneUiOverlayOptions {
   activationDelayMs?: number;
 }
 
+/** Cached director instances for read-only QA introspection. */
+const directors = new Set<SceneUiDirector>();
+
+type GameObjectWithText = Phaser.GameObjects.GameObject & {
+  text?: string;
+};
+
+/** Read-only snapshot of one open UI layer, including its visible copy. */
+export interface UiLayerInfo {
+  scene: string;
+  key: string | null;
+  texts: string[];
+}
+
+/**
+ * All UI layers currently open, across all live scenes. Used by the testing
+ * facade's `__sft.modalStack()`; it does not mutate or close anything.
+ */
+export function listOpenUiLayers(): UiLayerInfo[] {
+  const out: UiLayerInfo[] = [];
+  for (const director of directors) {
+    for (const layer of director.openLayersSnapshot()) out.push(layer);
+  }
+  return out;
+}
+
 export class SceneUiDirector {
   private keyedLayers = new Map<string, SceneUiLayer>();
   private anonymousLayers = new Set<SceneUiLayer>();
@@ -21,6 +47,7 @@ export class SceneUiDirector {
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
     this.scene.events.once("shutdown", () => this.destroy());
+    directors.add(this);
   }
 
   openLayer(options: SceneUiLayerOptions = {}): SceneUiLayer {
@@ -52,6 +79,13 @@ export class SceneUiDirector {
     return this.keyedLayers.size > 0 || this.anonymousLayers.size > 0;
   }
 
+  /** Read-only snapshot of every open layer, for QA modal-stack assertions. */
+  openLayersSnapshot(): UiLayerInfo[] {
+    return [...this.keyedLayers.values(), ...this.anonymousLayers.values()].map(
+      (layer) => layer.describe(this.scene.scene?.key ?? "UnknownScene"),
+    );
+  }
+
   closeAll(): void {
     const layers = [
       ...this.keyedLayers.values(),
@@ -63,6 +97,7 @@ export class SceneUiDirector {
   }
 
   destroy(): void {
+    directors.delete(this);
     this.closeAll();
     this.keyedLayers.clear();
     this.anonymousLayers.clear();
@@ -96,6 +131,19 @@ export class SceneUiLayer {
 
   onDestroy(callback: () => void): void {
     this.destroyCallbacks.push(callback);
+  }
+
+  /** Read-only text snapshot of tracked, visible Text objects in this layer. */
+  describe(sceneKey: string): UiLayerInfo {
+    const texts: string[] = [];
+    for (const object of this.objects) {
+      const candidate = object as GameObjectWithText;
+      if (typeof candidate.text !== "string") continue;
+      if ("visible" in candidate && candidate.visible === false) continue;
+      const trimmed = candidate.text.trim();
+      if (trimmed) texts.push(trimmed);
+    }
+    return { scene: sceneKey, key: this.key ?? null, texts };
   }
 
   track<T extends Phaser.GameObjects.GameObject>(object: T): T {

@@ -169,6 +169,15 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
       },
       isEnabled: () => !this.isDisabled,
       isVisible: () => this.visible,
+      getBounds: () => {
+        const m = this.getWorldTransformMatrix();
+        return {
+          x: m.tx,
+          y: m.ty,
+          width: this.widthPx,
+          height: this.heightPx,
+        };
+      },
     });
     if (unregister) {
       this.once("destroy", unregister);

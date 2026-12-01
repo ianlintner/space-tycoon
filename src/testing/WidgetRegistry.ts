@@ -64,6 +64,7 @@ export class WidgetRegistry {
           scene: scene.scene.key,
           enabled: reg.isEnabled(),
           visible: reg.isVisible(),
+          bounds: reg.getBounds?.(),
         };
         if (!filter || matchesFilter(item, filter)) {
           out.push(item);

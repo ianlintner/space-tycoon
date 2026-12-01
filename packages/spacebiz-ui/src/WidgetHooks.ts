@@ -7,6 +7,14 @@ export type WidgetKind =
   | "modal-close"
   | "tab";
 
+/** Screen-space hit zone of a widget, used by pointer-driven QA drivers. */
+export interface WidgetBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface WidgetRegistration {
   testId: string;
   kind: WidgetKind;
@@ -15,6 +23,8 @@ export interface WidgetRegistration {
   invoke: () => void;
   isEnabled: () => boolean;
   isVisible: () => boolean;
+  /** Optional: live hit-zone bounds for real pointer clicks. Read-only QA. */
+  getBounds?: () => WidgetBounds;
 }
 
 export type WidgetHookFn = (reg: WidgetRegistration) => () => void;
