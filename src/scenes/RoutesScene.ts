@@ -5,8 +5,10 @@ import { canSwitchToActiveRoutesTab } from "./routesTabGuards.ts";
 import type { DistanceBand, RouteScopeBand } from "./routesFinderFilters.ts";
 import { CargoType } from "../data/types.ts";
 import type { CargoType as CargoTypeValue } from "../data/types.ts";
+import { fitEmpireName, interEmpireLabel } from "../ui/empireLabels.ts";
 import {
   getTheme,
+  measureText,
   colorToString,
   Button,
   DataTable,
@@ -97,6 +99,16 @@ function trendArrow(trend: "rising" | "stable" | "falling"): string {
   return "\u25C6";
 }
 
+/** Route-finder Empire column bounds (px). Max fits a 24-character name. */
+const EMPIRE_COL_MIN_W = 60;
+const EMPIRE_COL_MAX_W = 200;
+/** Combined width of every finder column except Empire. */
+const FINDER_OTHER_COLS_W = 514;
+/** Empire filter dropdown: wide enough for a 24-character name + arrow. */
+const EMPIRE_DROPDOWN_W = 215;
+/** Cell padding inside the Empire column. */
+const EMPIRE_COL_SLACK = 16;
+
 export class RoutesScene extends Phaser.Scene {
   // ── Active Routes tab state ──
   private selectedRouteId: string | null = null;
@@ -122,6 +134,9 @@ export class RoutesScene extends Phaser.Scene {
   private finderDistanceBand: DistanceBand = null;
   private finderScopeBand: RouteScopeBand = null;
   private finderEmpireFilter: string | null = null;
+  /** Width of the finder table's Empire column (grows with the panel). */
+  private finderEmpireColW = EMPIRE_COL_MIN_W;
+  private empireFitCache = new Map<string, boolean>();
   /** Free-text system name filter. Empty string disables. Matched as a
    *  case-insensitive substring against both endpoint system names. */
   private finderSystemQuery = "";
@@ -356,7 +371,7 @@ export class RoutesScene extends Phaser.Scene {
     const empires = initState.galaxy.empires ?? [];
     const empireOptions = [
       { label: "All Empires", value: "" },
-      ...empires.map((e) => ({ label: e.name.slice(0, 14), value: e.id })),
+      ...empires.map((e) => ({ label: e.name, value: e.id })),
     ];
     const defaultEmpireIdx = Math.max(
       0,
@@ -367,7 +382,7 @@ export class RoutesScene extends Phaser.Scene {
     const empireDropdown = new Dropdown(this, {
       x: contentInnerX + 145 + dropGap,
       y: filterY + dropH + 4,
-      width: 160,
+      width: EMPIRE_DROPDOWN_W,
       height: dropH,
       fontSize: 11,
       options: empireOptions,
@@ -385,7 +400,7 @@ export class RoutesScene extends Phaser.Scene {
     // The same suggestion list also offers click-to-jump for fast picking
     // when the player remembers a name but not its empire.
     const systemSearch = new AutocompleteInput(this, {
-      x: contentInnerX + 145 + dropGap + 160 + dropGap,
+      x: contentInnerX + 145 + dropGap + EMPIRE_DROPDOWN_W + dropGap,
       y: filterY + dropH + 4,
       width: 180,
       height: dropH,
@@ -447,6 +462,15 @@ export class RoutesScene extends Phaser.Scene {
     // keeps its suggestion list above the table cells.
     finderContent.bringToTop(systemSearch);
 
+    // The Empire column takes whatever width the other columns leave over
+    // (up to a full 24-character name) so names are shown whole, not sliced.
+    this.finderEmpireColW = Math.max(
+      EMPIRE_COL_MIN_W,
+      Math.min(
+        EMPIRE_COL_MAX_W,
+        contentInnerW - (FINDER_OTHER_COLS_W + EMPIRE_COL_SLACK),
+      ),
+    );
     this.finderTable = new DataTable(this, {
       x: 0,
       y: 0,
@@ -465,7 +489,7 @@ export class RoutesScene extends Phaser.Scene {
         {
           key: "empire",
           label: "Empire",
-          width: 60,
+          width: this.finderEmpireColW,
           sortable: true,
         },
         {
@@ -1021,10 +1045,22 @@ export class RoutesScene extends Phaser.Scene {
       );
       const isInterEmpire =
         originEmpire && destEmpire && originEmpire.id !== destEmpire.id;
+      const bodyFont = getTheme().fonts.body;
+      const empireFits = (text: string) => {
+        const key = `${text}|${this.finderEmpireColW}`;
+        let fits = this.empireFitCache.get(key);
+        if (fits === undefined) {
+          fits =
+            measureText(this, text, bodyFont.family, bodyFont.size).width <=
+            this.finderEmpireColW - EMPIRE_COL_SLACK;
+          this.empireFitCache.set(key, fits);
+        }
+        return fits;
+      };
       const empireLabel = isInterEmpire
-        ? `${originEmpire.name.slice(0, 3)}\u2192${destEmpire.name.slice(0, 3)}`
+        ? interEmpireLabel(originEmpire.name, destEmpire.name)
         : originEmpire
-          ? originEmpire.name.slice(0, 7)
+          ? fitEmpireName(originEmpire.name, empireFits)
           : "\u2014";
       const empireColor = isInterEmpire
         ? destEmpire.color

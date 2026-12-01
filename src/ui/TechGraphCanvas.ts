@@ -2,6 +2,12 @@ import * as Phaser from "phaser";
 import type { Technology } from "../data/types.ts";
 import { TECH_GRAPH } from "../data/constants.ts";
 import {
+  TECH_NODE_H,
+  TECH_NODE_W,
+  layoutTechNodes,
+  type TechNodePoint,
+} from "./techGraphLayout.ts";
+import {
   allowTextOverflow,
   applyClippingMask,
   getTheme,
@@ -35,9 +41,8 @@ export interface TechGraphCanvasConfig {
 
 // Node cards are sized so their label can render at the theme caption size
 // (13px) at the initial 1.0 zoom: 3 wrapped lines of 13px mono fit in the card.
-const RING_SPACING = 150;
-const NODE_W = 100;
-const NODE_H = 80;
+const NODE_W = TECH_NODE_W;
+const NODE_H = TECH_NODE_H;
 const HALF_W = NODE_W / 2;
 const HALF_H = NODE_H / 2;
 /** Extra margin (halo stroke) that must also be inside the view to show a node. */
@@ -65,6 +70,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
   private graphGroup: Phaser.GameObjects.Container;
   private edgeGfx: Phaser.GameObjects.Graphics;
   private nodeViews = new Map<string, NodeView>();
+  private layout: Map<string, TechNodePoint> = layoutTechNodes(TECH_GRAPH);
   private panX = 0;
   private panY = 0;
   private zoom = INITIAL_ZOOM;
@@ -149,22 +155,15 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
     this.clipMask.setPosition(matrix.tx, matrix.ty);
   }
 
-  private polarToXY(angle: number, radius: number): { x: number; y: number } {
-    const rad = (angle * Math.PI) / 180;
-    return {
-      x: Math.cos(rad) * radius * RING_SPACING,
-      y: Math.sin(rad) * radius * RING_SPACING,
-    };
+  private nodeXY(techId: string): { x: number; y: number } {
+    return this.layout.get(techId) ?? { x: 0, y: 0 };
   }
 
   private buildNodes(): void {
     const theme = getTheme();
 
     for (const tech of TECH_GRAPH) {
-      const { x, y } = this.polarToXY(
-        tech.position.angle,
-        tech.position.radius,
-      );
+      const { x, y } = this.nodeXY(tech.id);
 
       // Glow layer (drawn first, behind everything; additive blend).
       const glow = this.scene.add.graphics();
@@ -189,6 +188,12 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
           align: "center",
         })
         .setOrigin(0.5, 0);
+      // A single long word ("Intelligence") can be wider than the wrap width
+      // — shrink the name to fit its card rather than spilling over the edge.
+      const maxNameW = NODE_W - 6;
+      if (nameText.width > maxNameW) {
+        nameText.setScale(maxNameW / nameText.width);
+      }
       // The graph viewport is masked and pannable, so off-screen node text is
       // intentionally outside the panel; nodes straddling the view edge are
       // culled by cullNodes() instead.
@@ -224,20 +229,14 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
     this.edgeGfx.clear();
     const drawn = new Set<string>();
     for (const tech of TECH_GRAPH) {
-      const { x: x1, y: y1 } = this.polarToXY(
-        tech.position.angle,
-        tech.position.radius,
-      );
+      const { x: x1, y: y1 } = this.nodeXY(tech.id);
       for (const neighborId of tech.edges) {
         const edgeKey = [tech.id, neighborId].sort().join("|");
         if (drawn.has(edgeKey)) continue;
         drawn.add(edgeKey);
         const neighbor = TECH_GRAPH.find((n) => n.id === neighborId);
         if (!neighbor) continue;
-        const { x: x2, y: y2 } = this.polarToXY(
-          neighbor.position.angle,
-          neighbor.position.radius,
-        );
+        const { x: x2, y: y2 } = this.nodeXY(neighbor.id);
         const aDone = state.completedTechIds.includes(tech.id);
         const bDone = state.completedTechIds.includes(neighborId);
         const bothDone = aDone && bDone;

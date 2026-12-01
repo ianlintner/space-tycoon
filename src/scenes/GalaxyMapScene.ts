@@ -201,6 +201,8 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.buildSidebar(state, L);
     this.buildLayerToggleRow(state, theme, L);
     this.toolbar = new MapLayerToolbar(this);
+    this.toolbar.reposition(L);
+    this.syncLabelAvoidance();
     this.installLayerController();
 
     attachReflowHandler(this, () => this.relayout());
@@ -522,6 +524,28 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.view3D?.setHubLevel(state.stationHub?.level ?? 1);
   }
 
+  /** Tell the map view which overlay chrome its labels must stay clear of. */
+  private syncLabelAvoidance(): void {
+    // The label declutterer only knows about the toolbar; any other visible
+    // overlay text (sidebar rows, HUD hint/backdrops, nav field) can collide
+    // with a projected system label too. Reserve every visible chrome rect.
+    const rects: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    if (this.toolbar) rects.push(this.toolbar.getBounds());
+    const reserve = (
+      obj: { visible?: boolean; getBounds(): Phaser.Geom.Rectangle } | null,
+    ) => {
+      if (!obj || obj.visible === false) return;
+      const b = obj.getBounds();
+      rects.push({ x0: b.x, y0: b.y, x1: b.right, y1: b.bottom });
+    };
+    reserve(this.sidebar);
+    reserve(this.hudBackdropLeft);
+    reserve(this.hudBackdropRight);
+    reserve(this.hudHintText);
+    reserve(this.navDropdown);
+    this.view3D?.setReservedRects(rects);
+  }
+
   private computeVizRect(L: ReturnType<typeof getLayout>): {
     x: number;
     y: number;
@@ -605,6 +629,10 @@ export class GalaxyMapScene extends Phaser.Scene {
       this.sidebar.setSize(L.sidebarWidth, L.contentHeight);
       this.sidebar.setSidebarData(this.gatherSidebarData(gameStore.getState()));
     }
+
+    // Reserved rects come from the *post-resize* chrome bounds, so recompute
+    // only after every overlay above has moved.
+    this.syncLabelAvoidance();
   }
 
   private buildHud(

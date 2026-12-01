@@ -18,7 +18,59 @@ const SEED = 2026;
 
 type Page = import("@playwright/test").Page;
 
+/**
+ * Wait until every visible Phaser Text has stopped changing (typewriter lines,
+ * tickers' initial fill), so a capture never freezes a half-typed sentence
+ * like "…among 4 compan".
+ */
+async function waitForTextSettled(page: Page, quietMs = 900) {
+  const snapshot = () =>
+    page.evaluate(() => {
+      const game = (
+        window as unknown as {
+          __SFT_GAME?: {
+            scene: {
+              getScenes(active: boolean): {
+                children: { list: unknown[] };
+              }[];
+            };
+          };
+        }
+      ).__SFT_GAME;
+      if (!game) return "";
+      const out: string[] = [];
+      const visit = (o: unknown) => {
+        const t = o as {
+          type?: string;
+          text?: string;
+          visible?: boolean;
+          list?: unknown[];
+        };
+        if (t.visible === false) return;
+        if (t.type === "Text" && t.text) out.push(t.text);
+        if (t.list) t.list.forEach(visit);
+      };
+      for (const s of game.scene.getScenes(true))
+        s.children.list.forEach(visit);
+      return out.join("\u0000");
+    });
+  let last = await snapshot();
+  let stableSince = Date.now();
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(150);
+    const now = await snapshot();
+    if (now !== last) {
+      last = now;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= quietMs) {
+      return;
+    }
+  }
+}
+
 async function capture(page: Page, name: string) {
+  await waitForTextSettled(page);
   const file = path.join(ARTIFACT_DIR, `${name}.png`);
   await page.screenshot({ path: file });
   console.log(`capture ${name} → ${file}`);

@@ -36,7 +36,8 @@ export interface GalaxySidebarPanelConfig {
 }
 
 const HEADER_OFFSET_Y = 12;
-const STATS_OFFSET_Y = 38;
+/** Gap between the measured heading height and the first stat line. */
+const STATS_GAP_AFTER_TITLE = 8;
 const STAT_LINE_HEIGHT = 16;
 const STATS_TO_EMPIRES_GAP = 8;
 const EMPIRES_HEADER_TO_ROWS_GAP = 20;
@@ -62,6 +63,8 @@ const SWATCH_SIZE = 10;
 export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   private panelWidth: number;
   private panelHeight: number;
+  /** Derived from the heading's measured height so font metrics cannot clip it. */
+  private readonly statsOffsetY: number;
   private currentData: GalaxySidebarData | null = null;
 
   private bg: Phaser.GameObjects.Rectangle;
@@ -98,13 +101,17 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
       },
     );
     this.add(this.titleText);
+    // Heading height varies with the platform's font metrics (28px locally,
+    // 30px in CI) — measure it instead of assuming a fixed stats offset.
+    this.statsOffsetY =
+      HEADER_OFFSET_Y + this.titleText.height + STATS_GAP_AFTER_TITLE;
 
     // Stat label slots are kept fixed so setSidebarData() can call setText()
     // instead of recreating them on every state tick.
     for (let i = 0; i < 4; i++) {
       const t = scene.add.text(
         SWATCH_X,
-        STATS_OFFSET_Y + i * STAT_LINE_HEIGHT,
+        this.statsOffsetY + i * STAT_LINE_HEIGHT,
         "",
         {
           fontSize: `${theme.fonts.caption.size}px`,
@@ -120,7 +127,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     // "Player Empire:" caption so long generated names are never truncated.
     this.playerEmpireText = scene.add.text(
       SWATCH_X,
-      STATS_OFFSET_Y + 4 * STAT_LINE_HEIGHT,
+      this.statsOffsetY + 4 * STAT_LINE_HEIGHT,
       "",
       {
         fontSize: `${theme.fonts.caption.size}px`,
@@ -199,7 +206,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
 
   private empiresHeaderY(): number {
     return (
-      STATS_OFFSET_Y +
+      this.statsOffsetY +
       this.statLabels.length * STAT_LINE_HEIGHT +
       this.playerEmpireText.height +
       STATS_TO_EMPIRES_GAP

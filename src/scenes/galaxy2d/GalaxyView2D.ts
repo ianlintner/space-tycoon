@@ -161,6 +161,14 @@ export interface HQMarker3D {
   isPlayer: boolean;
 }
 
+/** Axis-aligned screen rect used to keep map labels from overprinting. */
+interface LabelRect {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
 interface HyperlaneSegment {
   ax: number;
   ay: number;
@@ -444,6 +452,15 @@ export class GalaxyView2D {
 
   // ── Real implementations ────────────────────────────────────────────────
 
+  /** Screen rects of overlay chrome (toolbars) that map labels must avoid. */
+  private reservedRects: LabelRect[] = [];
+
+  setReservedRects(
+    rects: readonly { x0: number; y0: number; x1: number; y1: number }[],
+  ): void {
+    this.reservedRects = rects.map((r) => ({ ...r }));
+  }
+
   setViewport(rect: ViewportRect): void {
     if (this.destroyed) return;
     this.viewport = { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
@@ -664,7 +681,10 @@ export class GalaxyView2D {
       }
     }
 
+    this.declutterSystemLabels();
+
     // Empire labels — projected at empire centroid, depth-sorted behind stars.
+    let empireObstacles: LabelRect[] | null = null;
     for (const [empireId, label] of this.empireLabels) {
       if (!this.empireLabelsVisible) {
         label.setVisible(false);
@@ -727,7 +747,25 @@ export class GalaxyView2D {
         this.viewport.y + halfHeight + inset,
         this.viewport.y + this.viewport.h - halfHeight - inset,
       );
-      label.setPosition(labelX, labelY);
+      // Slide the name clear of any system label (or earlier empire name) it
+      // would otherwise print on top of.
+      const placedY = this.findClearEmpireLabelY(
+        labelX,
+        labelY,
+        halfWidth,
+        halfHeight,
+        empireObstacles ??
+          (empireObstacles = this.collectVisibleSystemLabelRects()),
+      );
+      label.setPosition(labelX, placedY);
+      if (empireAlpha > 0.01) {
+        empireObstacles.push({
+          x0: labelX - halfWidth,
+          x1: labelX + halfWidth,
+          y0: placedY - halfHeight,
+          y1: placedY + halfHeight,
+        });
+      }
       label.setAlpha(empireAlpha * EMPIRE_LABEL_ALPHA);
       label.setVisible(empireAlpha > 0.01);
     }
@@ -1639,6 +1677,94 @@ export class GalaxyView2D {
       if (!empireId) continue;
       label.setColor(this.computeSystemLabelColor(empireId));
     }
+  }
+
+  /**
+   * Greedy label declutter: walk the visible system labels front-to-back
+   * (lowest on screen first, which reads as nearest) and hide any whose box
+   * would overprint one already kept. Hidden labels return as soon as zooming
+   * or panning separates them, so no name is lost for good.
+   */
+  private declutterSystemLabels(): void {
+    const pad = 2;
+    const kept: LabelRect[] = [...this.reservedRects];
+    const visible: Phaser.GameObjects.Text[] = [];
+    for (const label of this.systemLabels.values()) {
+      if (label.visible) visible.push(label);
+    }
+    visible.sort((a, b) => b.y - a.y);
+    for (const label of visible) {
+      const w = label.width * label.scaleX;
+      const h = label.height * label.scaleY;
+      const rect: LabelRect = {
+        x0: label.x - w / 2 - pad,
+        x1: label.x + w / 2 + pad,
+        y0: label.y - h - pad,
+        y1: label.y + pad,
+      };
+      const hit = kept.some(
+        (o) =>
+          rect.x0 < o.x1 && o.x0 < rect.x1 && rect.y0 < o.y1 && o.y0 < rect.y1,
+      );
+      if (hit) {
+        label.setVisible(false);
+      } else {
+        kept.push(rect);
+      }
+    }
+  }
+
+  /** Screen rects of every system label currently drawn. */
+  private collectVisibleSystemLabelRects(): LabelRect[] {
+    const rects: LabelRect[] = [...this.reservedRects];
+    for (const label of this.systemLabels.values()) {
+      if (!label.visible || label.alpha <= 0.05) continue;
+      const w = label.width * label.scaleX;
+      const h = label.height * label.scaleY;
+      // System labels use origin (0.5, 1): bottom-centre anchored.
+      rects.push({
+        x0: label.x - w / 2,
+        x1: label.x + w / 2,
+        y0: label.y - h,
+        y1: label.y,
+      });
+    }
+    return rects;
+  }
+
+  /**
+   * First vertical position (preferring the original, then alternating
+   * up/down in steps) where an empire name's box touches no obstacle and
+   * stays inside the viewport. Falls back to the original when boxed in.
+   */
+  private findClearEmpireLabelY(
+    x: number,
+    y: number,
+    halfW: number,
+    halfH: number,
+    obstacles: readonly LabelRect[],
+  ): number {
+    const clear = (cy: number): boolean => {
+      const x0 = x - halfW;
+      const x1 = x + halfW;
+      const y0 = cy - halfH;
+      const y1 = cy + halfH;
+      return !obstacles.some(
+        (o) => x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1,
+      );
+    };
+    if (clear(y)) return y;
+    const minY = this.viewport.y + halfH + 2;
+    const maxY = this.viewport.y + this.viewport.h - halfH - 2;
+    const step = 4;
+    for (let k = 1; k <= 120; k++) {
+      for (const dir of [-1, 1]) {
+        const cy = y + dir * k * step;
+        if (cy < minY || cy > maxY) continue;
+        if (clear(cy)) return cy;
+      }
+    }
+    return y;
   }
 
   private rebuildEmpireLabels(empires: Empire[]): void {

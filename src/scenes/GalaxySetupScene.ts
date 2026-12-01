@@ -776,49 +776,41 @@ export class GalaxySetupScene extends Phaser.Scene {
         style: "caption",
         color: theme.colors.textDim,
       });
-      sectorLabel.setText(
-        fitTextWithEllipsis(
-          this,
-          sectorLabel.text,
-          textMaxW,
-          theme.fonts.caption.family,
-          theme.fonts.caption.size,
-        ),
-      );
+      // Long sector names wrap onto a second line rather than ending in an
+      // ellipsis; the planet list below starts under whatever height results.
+      sectorLabel.setWordWrapWidth(textMaxW, true);
       this.cardObjects.push(sectorLabel);
 
       // Planet type list — measured with real glyph widths, never char counts.
-      let listY = infoY + 44;
+      let listY = Math.max(infoY + 44, infoY + 22 + sectorLabel.height + 4);
       const lineH = 17;
-      const availH = cardH - (listY - cardsY) - theme.spacing.sm;
-      const lineCount = Math.max(0, Math.floor(availH / lineH));
-      const hasMore = systemPlanets.length > lineCount;
-      const planetsToShow = systemPlanets.slice(
-        0,
-        hasMore ? Math.max(0, lineCount - 1) : lineCount,
-      );
-      for (const planet of planetsToShow) {
-        const displayName = fitTextWithEllipsis(
-          this,
-          `${planet.name} (${planetTypeName(planet.type)})`,
-          textMaxW,
-          theme.fonts.caption.family,
-          theme.fonts.caption.size,
-        );
+      const listBottom = cardsY + cardH - theme.spacing.sm;
+      // Entries wrap rather than ellipsise; each is placed only if it (plus a
+      // "+N more" line when planets remain) still fits inside the card.
+      let shown = 0;
+      for (let i = 0; i < systemPlanets.length; i++) {
+        const planet = systemPlanets[i];
+        const reserve = i < systemPlanets.length - 1 ? lineH : 0;
         const pLabel = new Label(this, {
           x: infoX,
           y: listY,
-          text: displayName,
+          text: `${planet.name} (${planetTypeName(planet.type)})`,
           style: "caption",
         });
+        pLabel.setWordWrapWidth(textMaxW, true);
+        if (listY + pLabel.height + reserve > listBottom) {
+          pLabel.destroy();
+          break;
+        }
         this.cardObjects.push(pLabel);
-        listY += lineH;
+        listY += Math.max(lineH, pLabel.height + 2);
+        shown++;
       }
-      if (hasMore) {
+      if (shown < systemPlanets.length) {
         const moreLabel = new Label(this, {
           x: infoX,
           y: listY,
-          text: `+${systemPlanets.length - planetsToShow.length} more`,
+          text: `+${systemPlanets.length - shown} more`,
           style: "caption",
           color: theme.colors.textDim,
         });
