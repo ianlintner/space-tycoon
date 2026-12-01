@@ -14,8 +14,8 @@ import * as path from "node:path";
  * for the reflow to settle.
  *
  * Coverage is split into two tests:
- *   1. "in-game scenes" — bootstraps a game once, then loops every resolution
- *      × scene combination. Includes scenes that need init data (planetId,
+ *   1. "in-game scenes" — one test per resolution; each bootstraps a game,
+ *      then loops every scene. Includes scenes that need init data (planetId,
  *      systemId, AI sandbox config).
  *   2. "pre-game scenes" — captures the menus that only render before a game
  *      is started (MainMenu, GalaxySetup, SandboxSetup). Re-uses the same
@@ -210,43 +210,43 @@ test.describe("Fluid layout visual QA", () => {
     expect(box!.height).toBeGreaterThanOrEqual(viewportHeight * 0.9);
   });
 
-  test("captures in-game scenes at every HD resolution", async ({
-    page,
-    sft,
-  }) => {
-    test.setTimeout(720_000);
+  // One test per resolution (instead of one 7x13 mega-loop) so a slow CI
+  // runner only has to fit ~13 scene captures into each test's budget, a
+  // failure names the resolution, and the two shards' workers can balance them.
+  for (const res of RESOLUTIONS) {
+    test(`captures in-game scenes at ${res.label}`, async ({ page, sft }) => {
+      test.setTimeout(300_000);
 
-    // Bootstrap a started game once. Subsequent scene switches reuse it so we
-    // don't pay the new-game wizard cost per resolution.
-    await sft.seed(2026);
-    await sft.actions.newGame(2026);
+      // Bootstrap a started game once per resolution; scene switches then
+      // reuse it so we don't pay the new-game wizard cost per scene.
+      await sft.seed(2026);
+      await sft.actions.newGame(2026);
 
-    await sft.readyWithWidgets();
-    const launched = await sft.clickIfPresent("btn-launch");
-    if (!launched) {
-      console.warn("btn-launch not found at startup");
-    }
-    await page.waitForTimeout(800);
+      await sft.readyWithWidgets();
+      const launched = await sft.clickIfPresent("btn-launch");
+      if (!launched) {
+        console.warn("btn-launch not found at startup");
+      }
+      await page.waitForTimeout(800);
 
-    // Play one turn so scenes that read history (Finance, Competition,
-    // TurnReport) have something to render.
-    await sft.readyWithWidgets();
-    await page.evaluate(() => {
-      const game = window.__SFT_GAME;
-      if (!game) return;
-      const hud = game.scene.getScene("GameHUDScene") as
-        | (Phaser.Scene & { handleEndTurn?: () => void })
-        | null;
-      hud?.handleEndTurn?.();
-    });
-    await page.waitForTimeout(1500);
-    await sft.actions.closeModal();
-    await page.waitForTimeout(300);
+      // Play one turn so scenes that read history (Finance, Competition,
+      // TurnReport) have something to render.
+      await sft.readyWithWidgets();
+      await page.evaluate(() => {
+        const game = window.__SFT_GAME;
+        if (!game) return;
+        const hud = game.scene.getScene("GameHUDScene") as
+          | (Phaser.Scene & { handleEndTurn?: () => void })
+          | null;
+        hud?.handleEndTurn?.();
+      });
+      await page.waitForTimeout(1500);
+      await sft.actions.closeModal();
+      await page.waitForTimeout(300);
 
-    await detachGameContainer(page);
-    const gameContainer = page.locator("#game-container");
+      await detachGameContainer(page);
+      const gameContainer = page.locator("#game-container");
 
-    for (const res of RESOLUTIONS) {
       await page.setViewportSize({ width: res.width, height: res.height });
       await settleResize(page);
 
@@ -269,10 +269,12 @@ test.describe("Fluid layout visual QA", () => {
           path: screenshotPath(res.label, spec.key),
         });
       }
-    }
 
-    console.log(`✅ Fluid-layout in-game screenshots saved → ${OUT_DIR}`);
-  });
+      console.log(
+        `✅ Fluid-layout in-game screenshots (${res.label}) saved → ${OUT_DIR}`,
+      );
+    });
+  }
 
   test("captures pre-game menu scenes at every HD resolution", async ({
     page,

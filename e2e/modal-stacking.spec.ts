@@ -176,13 +176,44 @@ async function pointerClick(
   );
 }
 
-async function waitActive(page: Page, key: string, timeout = 20_000) {
+async function waitActive(page: Page, key: string, timeout = 40_000) {
   await page.waitForFunction(
     (sceneKey: string) =>
       window.__sft?.currentScene().active.includes(sceneKey) ?? false,
     key,
     { timeout },
   );
+}
+
+/**
+ * End Turn opens SimPlaybackScene, whose animation is paced by the Phaser
+ * scene clock (tens of seconds of wall time on a loaded CI runner) before it
+ * hands off to TurnReportScene. Press the real "Skip" button instead of
+ * racing that clock; if playback already finished, TurnReportScene is simply
+ * active and nothing needs clicking.
+ */
+async function finishTurnPlayback(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const sft = window.__sft;
+      if (!sft) return false;
+      if (sft.currentScene().active.includes("TurnReportScene")) return true;
+      return sft
+        .list()
+        .some((w) => w.testId === "btn-skip" && w.visible && w.enabled);
+    },
+    undefined,
+    { timeout: 60_000 },
+  );
+  if (!(await stackInfo(page)).active.includes("TurnReportScene")) {
+    await pointerClick(page, "btn-skip", 10_000).catch(async (err) => {
+      // Playback may have completed between the check and the click.
+      if (!(await stackInfo(page)).active.includes("TurnReportScene")) {
+        throw err;
+      }
+    });
+  }
+  await waitActive(page, "TurnReportScene");
 }
 
 test.describe("Modal stacking — real pointer input", () => {
@@ -241,7 +272,7 @@ test.describe("Modal stacking — real pointer input", () => {
     await expectSingleValidModal(page, "tutorial completed");
 
     await pointerClick(page, "btn-end-turn");
-    await waitActive(page, "TurnReportScene", 40_000);
+    await finishTurnPlayback(page);
     await expectStableCleanStack(page, "turn report");
     await expectSingleValidModal(page, "turn report");
     await page.screenshot({
