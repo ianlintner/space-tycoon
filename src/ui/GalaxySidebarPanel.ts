@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { getTheme, colorToString } from "@spacebiz/ui";
+import { wrapPlayerEmpireName } from "./playerEmpireLabel.ts";
 
 /**
  * Per-empire row data consumed by {@link GalaxySidebarPanel}. The host scene
@@ -66,6 +67,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   private bg: Phaser.GameObjects.Rectangle;
   private titleText: Phaser.GameObjects.Text;
   private statLabels: Phaser.GameObjects.Text[] = [];
+  private playerEmpireText: Phaser.GameObjects.Text;
   private empiresHeader: Phaser.GameObjects.Text;
 
   // Replaced wholesale by renderEmpireRows() — sized by data length and
@@ -114,6 +116,20 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
       this.add(t);
     }
 
+    // The player's empire name gets its own measured/wrapped line below the
+    // "Player Empire:" caption so long generated names are never truncated.
+    this.playerEmpireText = scene.add.text(
+      SWATCH_X,
+      STATS_OFFSET_Y + 4 * STAT_LINE_HEIGHT,
+      "",
+      {
+        fontSize: `${theme.fonts.caption.size}px`,
+        fontFamily: theme.fonts.caption.family,
+        color: colorToString(theme.colors.text),
+      },
+    );
+    this.add(this.playerEmpireText);
+
     this.empiresHeader = scene.add.text(
       SWATCH_X,
       this.empiresHeaderY(),
@@ -135,10 +151,11 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     this.panelHeight = height;
     this.bg.setSize(width, height);
     this.empiresHeader.setPosition(SWATCH_X, this.empiresHeaderY());
-    // Re-flow the empire roster against the new height (per-row count is
-    // height-clamped so resizing can show or hide rows).
+    // Re-flow the roster against the new bounds (per-row count is
+    // height-clamped so resizing can show or hide rows), and re-measure the
+    // wrapped empire name against the new width.
     if (this.currentData) {
-      this.renderEmpireRows(this.currentData);
+      this.setSidebarData(this.currentData);
     }
     return this;
   }
@@ -147,26 +164,35 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   setSidebarData(data: GalaxySidebarData): this {
     this.currentData = data;
     const theme = getTheme();
-    const charWidth = theme.fonts.caption.size * 0.6;
-    const availW = this.panelWidth - SWATCH_X - 8;
-    const prefix = "Player Empire: ";
-    const maxNameChars = Math.max(
-      4,
-      Math.floor(availW / charWidth) - prefix.length,
+    const maxNameWidth = this.panelWidth - SWATCH_X - 8;
+
+    // Wrap with real glyph metrics from a scratch Text object; no char-count
+    // estimate, no dropped characters from generated empire names.
+    const probe = this.scene.add.text(0, 0, "", {
+      fontSize: `${theme.fonts.caption.size}px`,
+      fontFamily: theme.fonts.caption.family,
+    });
+    const wrappedName = wrapPlayerEmpireName(
+      data.playerEmpireName,
+      maxNameWidth,
+      (text: string) => {
+        probe.setText(text);
+        return probe.width;
+      },
     );
-    const empName =
-      data.playerEmpireName.length > maxNameChars
-        ? data.playerEmpireName.slice(0, maxNameChars - 1) + "…"
-        : data.playerEmpireName;
+    probe.destroy();
+    this.playerEmpireText.setText(wrappedName);
+
     const stats = [
       `Systems: ${data.systemCount}`,
       `Empires: ${data.empireCount}`,
       `Hyperlanes: ${data.hyperlaneCount}`,
-      `${prefix}${empName}`,
+      "Player Empire:",
     ];
     for (let i = 0; i < this.statLabels.length; i++) {
       this.statLabels[i].setText(stats[i] ?? "");
     }
+    this.empiresHeader.setPosition(SWATCH_X, this.empiresHeaderY());
     this.renderEmpireRows(data);
     return this;
   }
@@ -175,6 +201,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     return (
       STATS_OFFSET_Y +
       this.statLabels.length * STAT_LINE_HEIGHT +
+      this.playerEmpireText.height +
       STATS_TO_EMPIRES_GAP
     );
   }

@@ -1,5 +1,5 @@
 import * as Phaser from "phaser";
-import { getTheme, colorToString } from "@spacebiz/ui";
+import { getTheme, colorToString, allowTextOverflow } from "@spacebiz/ui";
 import type { TickerItem } from "../../../../src/generation/news/types.ts";
 import { CATEGORY_META } from "../../../../src/generation/news/categories.ts";
 
@@ -251,6 +251,10 @@ export class HorizontalNewsTicker {
     );
     this.marqueeText.setOrigin(0, 0.5);
     this.marqueeText.setDepth(300);
+    // Masked marquee: the Text object is intentionally wider than the strip
+    // and scrolls through a filter mask, so its bounds legitimately escape
+    // the viewport. Opt out explicitly rather than shrinking the headline.
+    allowTextOverflow(this.marqueeText);
 
     // Compute per-item pixel offsets using temp off-screen Text for accurate measurement.
     this.itemOffsets = buildItemOffsets(items, (s: string) => {

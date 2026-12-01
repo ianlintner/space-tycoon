@@ -674,13 +674,14 @@ export class GalaxyMapScene extends Phaser.Scene {
       .text(
         L.mainContentLeft + L.mainContentWidth - 16,
         hudLabelTop,
-        "Scroll to zoom · Drag to pan · Hold a star to start a route\nClick a star to view its system · Lines = active trade routes",
+        "Scroll zoom · drag pan · hold to route\nClick a star · lines = routes",
         {
           fontSize: `${theme.fonts.caption.size}px`,
           fontFamily: theme.fonts.caption.family,
           color: colorToString(theme.colors.textDim),
           align: "right",
-          fixedWidth: 260,
+          fixedWidth: 360,
+          wordWrap: { width: 360, useAdvancedWrap: true },
           stroke: "#000000",
           strokeThickness: 2,
         },

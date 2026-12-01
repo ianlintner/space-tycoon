@@ -712,7 +712,10 @@ export class GameHUDScene extends Phaser.Scene {
 
     // ── Floating Status / End Turn ───────────────────────────
     const bottomBarY = L.hudBottomBarTop;
-    const promptY = L.hudTopBarHeight + 14;
+    // The map scene owns the two-line hint block from contentTop+10 to about
+    // contentTop+40. Park the action chip below it (measured line height +
+    // gutter) instead of dropping it into the same top-right corner.
+    const promptY = L.contentTop + 56;
 
     this.bottomBarBg = this.add
       .nineslice(
@@ -1148,7 +1151,8 @@ export class GameHUDScene extends Phaser.Scene {
     this.bottomBarBg.setPosition(0, bottomBarY);
     this.bottomBarBg.setSize(L.gameWidth, 1);
 
-    const promptY = L.hudTopBarHeight + 14;
+    // Keep the prompt below the galaxy map's two-line hint block on resize.
+    const promptY = L.contentTop + 56;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
     this.actionPromptBg.setPosition(

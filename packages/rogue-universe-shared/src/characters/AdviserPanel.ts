@@ -438,7 +438,18 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
 
     // Always visible — starts in closed position
     this.setAlpha(1);
+    // Only the tab is visible while the drawer is closed; the body text is
+    // parked just outside the canvas and must not be measured as visible UI.
+    this.setBodyVisible(false);
     scene.add.existing(this);
+  }
+
+  /** Show/hide the drawer's text body (the tab stays visible either way). */
+  private setBodyVisible(visible: boolean): void {
+    this.nameLabel.setVisible(visible);
+    this.msgLabel.setVisible(visible);
+    // Nav visibility is owned by updateNav(); only force-hide it on close.
+    if (!visible) this.navLabel?.setVisible(false);
   }
 
   // ── Tab drawing helper ─────────────────────────
@@ -701,6 +712,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
       this.slideTween.stop();
       this.slideTween = null;
     }
+    this.setBodyVisible(true);
     this.slideTween = this.scene.tweens.add({
       targets: this,
       x: this.openX,
@@ -720,6 +732,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
       duration: SLIDE_DURATION * 0.7,
       ease: "Cubic.easeIn",
       onComplete: () => {
+        this.setBodyVisible(false);
         onComplete?.();
       },
     });
