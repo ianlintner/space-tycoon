@@ -89,12 +89,6 @@ async function waitForModalTarget(
     .toBe(true);
 }
 
-async function waitForEmptyStack(page: Page, timeout = 10_000): Promise<void> {
-  await expect
-    .poll(async () => (await stackInfo(page)).stack.length, { timeout })
-    .toBe(0);
-}
-
 /** Phaser owns the viewport so widget bounds map 1:1 to mouse coordinates. */
 async function detachGameContainer(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -117,11 +111,39 @@ async function detachGameContainer(page: Page): Promise<void> {
 }
 
 /**
- * Wait for the *real* widget to become visible and enabled — dialogue action
- * buttons are revealed by a typewriter timer on Phaser's game clock, which
- * runs slower than wall time on a loaded CI runner. We still click the real
- * hit-zone bounds with the mouse; only the wait is generous.
+ * A late tutorial dialogue is exactly the audit finding this guard exists to
+ * catch. An instant empty stack is not enough: require it to stay clean (and
+ * the tutorial to stay complete) for a short window without using a fixed
+ * sleep.
  */
+async function expectStableCleanStack(
+  page: Page,
+  label: string,
+  stableMs = 2_500,
+): Promise<void> {
+  let emptySince: number | null = null;
+  await expect
+    .poll(
+      async () => {
+        const info = await stackInfo(page);
+        if (!info.tutorialComplete || info.stack.length > 0) {
+          emptySince = null;
+          return 0;
+        }
+        const now = Date.now();
+        if (emptySince === null) emptySince = now;
+        return now - emptySince;
+      },
+      {
+        message: `${label}: tutorial must be complete and the modal stack must stay empty`,
+        timeout: 20_000,
+        intervals: [100, 250, 500],
+      },
+    )
+    .toBeGreaterThanOrEqual(stableMs);
+}
+
+/** Click a real widget at the centre of its `__sft.list()` hit-zone bounds. */
 async function pointerClick(
   page: Page,
   testId: string,
@@ -189,6 +211,9 @@ test.describe("Modal stacking — real pointer input", () => {
 
     // Rex's intro choice navigates to Routes itself; the follow-up Rex
     // dialogue appears in the HUD layer a moment later.
+    // Skip the typewriter with a real pointer click on the dialogue text;
+    // waiting for its game-clock timer is what made this guard flaky in CI.
+    await pointerClick(page, "dialogue-skip");
     await pointerClick(page, "btn-let-s-go");
     await waitActive(page, "RoutesScene");
     await waitForModalTarget(page, "RoutesScene");
@@ -202,16 +227,18 @@ test.describe("Modal stacking — real pointer input", () => {
 
     // The player accepts the suggested route through the real button; the
     // closing "End Turn" tutorial dialogue must be the only modal on screen.
+    await pointerClick(page, "dialogue-skip");
     await pointerClick(page, "btn-do-it-for-me");
     await waitForModalTarget(page, "GameHUDScene");
     await expectSingleValidModal(page, "route created", "GameHUDScene");
+    await pointerClick(page, "dialogue-skip");
     await pointerClick(page, "btn-continue");
-    await waitForEmptyStack(page);
+    await expectStableCleanStack(page, "tutorial completed");
     await expectSingleValidModal(page, "tutorial completed");
 
     await pointerClick(page, "btn-end-turn");
     await waitActive(page, "TurnReportScene", 40_000);
-    await waitForEmptyStack(page);
+    await expectStableCleanStack(page, "turn report");
     await expectSingleValidModal(page, "turn report");
     await page.screenshot({
       path: capturePath(

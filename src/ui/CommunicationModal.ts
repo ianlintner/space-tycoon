@@ -6,6 +6,7 @@ import {
   Label,
   DEPTH_MODAL,
   getTheme,
+  registerWidget,
 } from "@spacebiz/ui";
 import type { SceneUiDirector, SceneUiLayer } from "@spacebiz/ui";
 import {
@@ -205,6 +206,22 @@ class CommunicationPanel {
       .setInteractive();
     textHitZone.on("pointerdown", () => this.skipTypewriter());
     this.layer.track(textHitZone);
+    // Read-only QA hook: pointer-driven tests click this real hit zone to
+    // finish the typewriter instead of racing a game-clock timer.
+    const unregisterSkip = registerWidget({
+      testId: "dialogue-skip",
+      kind: "button",
+      label: "Skip dialogue text",
+      scene: this.scene,
+      invoke: () => this.skipTypewriter(),
+      isEnabled: () => true,
+      isVisible: () => textHitZone.active,
+      getBounds: () => {
+        const b = textHitZone.getBounds();
+        return { x: b.x, y: b.y, width: b.width, height: b.height };
+      },
+    });
+    textHitZone.once("destroy", () => unregisterSkip?.());
 
     // ── Action buttons ───────────────────────────────────────────────────
 

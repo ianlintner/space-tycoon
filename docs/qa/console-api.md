@@ -47,6 +47,10 @@ const btn = __sft.list("btn-end-turn")[0];
 if (btn?.bounds) console.log(btn.bounds.x + btn.bounds.width / 2);
 ```
 
+Dialogue panels register their text hit zone as `dialogue-skip`: clicking its
+bounds with a real mouse finishes the typewriter and reveals the choice
+buttons, so pointer-driven tests never have to wait on a game-clock timer.
+
 `__sft.modalStack()` is a read-only view of the UI layers currently open in
 active scenes (the same scene filter as `__sft.list()`):
 
