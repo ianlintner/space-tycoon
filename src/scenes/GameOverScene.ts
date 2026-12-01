@@ -51,8 +51,18 @@ const RANK_HEADER_HEIGHT = 22;
 const BTN_WIDTH = 180;
 const BTN_HEIGHT = 48;
 const BTN_BOTTOM_GAP = 56;
-const REVEAL_PANEL_WIDTH = 220;
+const REVEAL_PANEL_WIDTH = 300;
 const REVEAL_TAB_WIDTH = 36; // mirrors AdviserPanel TAB_WIDTH
+
+/** Left edge of the Rex drawer tab: body is flush with the content's right edge. */
+function revealTabLeft(L: ReturnType<typeof getLayout>): number {
+  return (
+    L.fullContentLeft +
+    L.fullContentWidth -
+    REVEAL_PANEL_WIDTH -
+    REVEAL_TAB_WIDTH
+  );
+}
 
 export class GameOverScene extends Phaser.Scene {
   private heading!: Label;
@@ -404,13 +414,8 @@ export class GameOverScene extends Phaser.Scene {
     const rankPanelY = L.contentTop + RANK_PANEL_Y_OFFSET;
     // Reserve the right-hand strip for the closed adviser drawer so an open
     // Rex reveal never overlaps the rankings table or the action buttons.
-    const rankPanelWidth =
-      hsPanelX +
-      HS_PANEL_WIDTH -
-      L.fullContentLeft -
-      REVEAL_PANEL_WIDTH -
-      REVEAL_TAB_WIDTH -
-      24;
+    const revealX = revealTabLeft(L);
+    const rankPanelWidth = revealX - 12 - L.fullContentLeft;
     this.rankPanel = new GlassPanel(this, {
       x: L.fullContentLeft,
       y: rankPanelY,
@@ -533,12 +538,14 @@ export class GameOverScene extends Phaser.Scene {
     if (state.adviser && !state.adviser.secretRevealed) {
       const revealMsgs = buildRevealMessages(state);
       if (revealMsgs.length > 0) {
-        const revealX = L.fullContentLeft + rankPanelWidth + 12;
-        const revealY = rankPanelY + 8;
+        const revealY = rankPanelY;
         this.revealPanel = new AdviserPanel(this, {
           x: revealX,
           y: revealY,
           width: REVEAL_PANEL_WIDTH,
+          // Compact portrait + caption text keep the drawer short enough to
+          // stay inside the 720px viewport below the rankings row.
+          compact: true,
         });
         this.revealPanel.setDepth(150);
         this.revealPanel.showMessages(revealMsgs);
@@ -618,13 +625,8 @@ export class GameOverScene extends Phaser.Scene {
 
     // Rankings panel
     const rankPanelY = L.contentTop + RANK_PANEL_Y_OFFSET;
-    const rankPanelWidth =
-      hsPanelX +
-      HS_PANEL_WIDTH -
-      L.fullContentLeft -
-      REVEAL_PANEL_WIDTH -
-      REVEAL_TAB_WIDTH -
-      24;
+    const revealX = revealTabLeft(L);
+    const rankPanelWidth = revealX - 12 - L.fullContentLeft;
     this.rankPanel.setPosition(L.fullContentLeft, rankPanelY);
     this.rankPanel.setSize(rankPanelWidth, RANK_PANEL_HEIGHT);
 
@@ -667,8 +669,7 @@ export class GameOverScene extends Phaser.Scene {
     // Adviser reveal panel — reposition + reflow internal width. Pass
     // height=0 to keep AdviserPanel's content-driven internal panelHeight.
     if (this.revealPanel) {
-      const revealX = L.fullContentLeft + rankPanelWidth + 12;
-      const revealY = rankPanelY + 8;
+      const revealY = rankPanelY;
       this.revealPanel.setPosition(revealX, revealY);
       this.revealPanel.setSize(REVEAL_PANEL_WIDTH, 0);
     }

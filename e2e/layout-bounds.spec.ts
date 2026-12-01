@@ -30,7 +30,7 @@ interface LayoutSceneCase {
   /** Optional named capture for the PR's before/after evidence. */
   capture?: string;
   /** Boot a real turn-1 campaign before switching scenes. */
-  setup?: "started-game";
+  setup?: "started-game" | "game-over";
   viewport?: { width: number; height: number };
   hud?: boolean;
 }
@@ -59,10 +59,28 @@ const SCENE_CASES: LayoutSceneCase[] = [
     capture: "st-look-2-hud-1366",
     hud: true,
   },
-  // Later ST-LOOK tickets: add one line per scene, e.g.
-  // { name: "tech", scene: "TechTreeScene" },
-  // { name: "menu", scene: "MainMenuScene" },
-  // { name: "gameover", scene: "GameOverScene" },
+  {
+    name: "techtree-1280",
+    scene: "TechTreeScene",
+    setup: "started-game",
+    capture: "st-look-3-techtree-1280",
+  },
+  {
+    name: "menu-1280",
+    scene: "MainMenuScene",
+    capture: "st-look-3-menu-1280",
+  },
+  {
+    name: "menu-1366",
+    scene: "MainMenuScene",
+    viewport: { width: 1366, height: 768 },
+  },
+  {
+    name: "gameover-1280",
+    scene: "GameOverScene",
+    setup: "game-over",
+    capture: "st-look-3-gameover-1280",
+  },
 ];
 
 const ARTIFACT_DIR =
@@ -192,7 +210,19 @@ test.describe("Layout bounds", () => {
         await sft.actions.closeModal();
         await page.waitForTimeout(300);
       }
-      await sft.actions.openScene(sceneCase.scene, sceneCase.data);
+      if (sceneCase.setup === "game-over") {
+        await sft.seed(SEED);
+        await sft.actions.newGame(SEED);
+        await page.waitForTimeout(800);
+        await sft.clickIfPresent("btn-launch");
+        await page.waitForTimeout(800);
+        await sft.actions.closeModal();
+        await sft.actions.forceGameOver("completed", {
+          keepAdviserSecret: true,
+        });
+      } else {
+        await sft.actions.openScene(sceneCase.scene, sceneCase.data);
+      }
       await sft.readyWithWidgets();
       // HUD boot can queue a storyteller "Incoming Transmission" modal after
       // the setup modal; dismiss both so captures show the actual chrome.

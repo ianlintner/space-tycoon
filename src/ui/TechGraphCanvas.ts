@@ -1,7 +1,12 @@
 import * as Phaser from "phaser";
 import type { Technology } from "../data/types.ts";
 import { TECH_GRAPH } from "../data/constants.ts";
-import { applyClippingMask, getTheme, getBranchColor } from "@spacebiz/ui";
+import {
+  allowTextOverflow,
+  applyClippingMask,
+  getTheme,
+  getBranchColor,
+} from "@spacebiz/ui";
 
 export const BRANCH_LABELS: Record<string, string> = {
   Logistics: "Logistics",
@@ -28,9 +33,16 @@ export interface TechGraphCanvasConfig {
   onSelect: (techId: string) => void;
 }
 
-const RING_SPACING = 130;
-const NODE_SIZE = 60;
-const HALF = NODE_SIZE / 2;
+// Node cards are sized so their label can render at the theme caption size
+// (13px) at the initial 1.0 zoom: 3 wrapped lines of 13px mono fit in the card.
+const RING_SPACING = 150;
+const NODE_W = 100;
+const NODE_H = 80;
+const HALF_W = NODE_W / 2;
+const HALF_H = NODE_H / 2;
+/** Extra margin (halo stroke) that must also be inside the view to show a node. */
+const HALO_PAD = 14;
+const INITIAL_ZOOM = 1;
 
 type NodeState =
   | "completed"
@@ -55,7 +67,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
   private nodeViews = new Map<string, NodeView>();
   private panX = 0;
   private panY = 0;
-  private zoom = 0.7;
+  private zoom = INITIAL_ZOOM;
   private isDragging = false;
   private dragStartX = 0;
   private dragStartY = 0;
@@ -162,21 +174,26 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       const bg = this.scene.add.graphics();
 
       const iconText = this.scene.add
-        .text(0, -8, tech.icon, {
+        .text(0, -24, tech.icon, {
           fontSize: "20px",
           fontFamily: theme.fonts.body.family,
         })
         .setOrigin(0.5, 0.5);
 
       const nameText = this.scene.add
-        .text(0, 14, tech.name, {
-          fontSize: "8px",
-          fontFamily: theme.fonts.body.family,
-          color: "#ccccdd",
-          wordWrap: { width: NODE_SIZE - 4 },
+        .text(0, -8, tech.name, {
+          fontSize: `${theme.fonts.caption.size}px`,
+          fontFamily: theme.fonts.caption.family,
+          color: "#e4e8f4",
+          wordWrap: { width: NODE_W - 8 },
           align: "center",
         })
         .setOrigin(0.5, 0);
+      // The graph viewport is masked and pannable, so off-screen node text is
+      // intentionally outside the panel; nodes straddling the view edge are
+      // culled by cullNodes() instead.
+      allowTextOverflow(iconText);
+      allowTextOverflow(nameText);
 
       const nodeContainer = new Phaser.GameObjects.Container(this.scene, x, y, [
         glow,
@@ -185,7 +202,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
         nameText,
       ]);
       this.scene.add.existing(nodeContainer);
-      nodeContainer.setSize(NODE_SIZE, NODE_SIZE);
+      nodeContainer.setSize(NODE_W, NODE_H);
       nodeContainer.setInteractive();
       nodeContainer.on("pointerup", () => this.config.onSelect(tech.id));
       nodeContainer.on("pointerover", () => this.applyHoverStyle(tech.id));
@@ -290,27 +307,27 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
 
     switch (nodeState) {
       case "locked": {
-        view.container.setAlpha(0.35);
+        view.container.setAlpha(0.6);
         view.bg.fillStyle(0x1a2235, 1);
-        view.bg.fillRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.fillRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         view.bg.lineStyle(1, 0x2c3a55, 1);
-        view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         break;
       }
       case "available": {
         view.container.setAlpha(0.92);
         view.bg.fillStyle(0x141c2e, 0.95);
-        view.bg.fillRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.fillRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         view.bg.lineStyle(2, branchColor, 1);
-        view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         break;
       }
       case "queued": {
         view.container.setAlpha(1);
         view.bg.fillStyle(0x141c2e, 0.95);
-        view.bg.fillRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.fillRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         view.bg.lineStyle(2, branchColor, 1);
-        view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         this.drawHalo(view.glow, branchColor, 0.35);
         view.glow.setAlpha(1);
         break;
@@ -318,9 +335,9 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       case "researching": {
         view.container.setAlpha(1);
         view.bg.fillStyle(0x2a1a08, 1);
-        view.bg.fillRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.fillRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         view.bg.lineStyle(2, RESEARCHING_COLOR, 1);
-        view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         this.drawHalo(view.glow, RESEARCHING_COLOR, 0.6);
         view.glow.setAlpha(0.55);
         // Breathing animation is started by ensureBreathingTween (Task 4).
@@ -329,9 +346,9 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       case "completed": {
         view.container.setAlpha(1);
         view.bg.fillStyle(0x0d1a30, 1);
-        view.bg.fillRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.fillRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         view.bg.lineStyle(2, branchColor, 1);
-        view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+        view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
         this.drawHalo(view.glow, branchColor, 0.45);
         view.glow.setAlpha(1);
         break;
@@ -350,10 +367,10 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       const alpha = intensity * (1 - i * 0.3);
       g.lineStyle(2, color, alpha);
       g.strokeRoundedRect(
-        -HALF - pad,
-        -HALF - pad,
-        NODE_SIZE + pad * 2,
-        NODE_SIZE + pad * 2,
+        -HALF_W - pad,
+        -HALF_H - pad,
+        NODE_W + pad * 2,
+        NODE_H + pad * 2,
         10 + i * 2,
       );
     }
@@ -365,7 +382,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
     // Re-render the base state cleanly, then layer the hover overlay on top.
     this.refreshNodeView(techId);
     view.bg.lineStyle(2, 0xffffff, 0.9);
-    view.bg.strokeRoundedRect(-HALF, -HALF, NODE_SIZE, NODE_SIZE, 8);
+    view.bg.strokeRoundedRect(-HALF_W, -HALF_H, NODE_W, NODE_H, 8);
   }
 
   private ensureBreathingTween(researchingId: string | null): void {
@@ -405,6 +422,29 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
     });
   }
 
+  /**
+   * Hide any node whose card (plus halo) is not fully inside the viewport so
+   * the masked canvas never shows a half-clipped node. Called on every pan,
+   * zoom and resize.
+   */
+  private cullNodes(): void {
+    const gx = this.graphGroup.x;
+    const gy = this.graphGroup.y;
+    const z = this.zoom;
+    const hw = (HALF_W + HALO_PAD) * z;
+    const hh = (HALF_H + HALO_PAD) * z;
+    for (const view of this.nodeViews.values()) {
+      const cx = gx + view.container.x * z;
+      const cy = gy + view.container.y * z;
+      const inside =
+        cx - hw >= 0 &&
+        cx + hw <= this.config.width &&
+        cy - hh >= 0 &&
+        cy + hh <= this.config.height;
+      view.container.setVisible(inside);
+    }
+  }
+
   setGraphState(state: TechGraphState): this {
     this.currentState = state;
     this.drawEdges(state);
@@ -412,6 +452,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       this.refreshNodeView(tech.id);
     }
     this.ensureBreathingTween(state.queue[0] ?? null);
+    this.cullNodes();
     return this;
   }
 
@@ -427,6 +468,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
     this.config.height = height;
     this.bgHit.setSize(width, height);
     this.graphGroup.setPosition(width / 2 + this.panX, height / 2 + this.panY);
+    this.cullNodes();
     if (this.clipMask) {
       this.redrawClipMask();
       this.syncMaskPosition();
@@ -451,6 +493,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
         this.config.width / 2 + this.panX,
         this.config.height / 2 + this.panY,
       );
+      this.cullNodes();
     };
 
     this._onUp = () => {
@@ -466,6 +509,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       const delta = dy > 0 ? -0.05 : 0.05;
       this.zoom = Phaser.Math.Clamp(this.zoom + delta, 0.4, 1.4);
       this.graphGroup.setScale(this.zoom);
+      this.cullNodes();
     };
 
     this.scene.input.on("pointermove", this._onMove);

@@ -64,10 +64,10 @@ export class TechTreeScene extends Phaser.Scene {
 
     const contentTop = L.contentTop + GROUP_TAB_STRIP_HEIGHT;
     const contentHeight = L.contentHeight - GROUP_TAB_STRIP_HEIGHT;
-    const mainWidth = L.mainContentWidth - RAIL_WIDTH - RAIL_GAP;
+    const mainWidth = L.fullContentWidth - RAIL_WIDTH - RAIL_GAP;
 
     this.mainPanel = new GlassPanel(this, {
-      x: L.mainContentLeft,
+      x: L.fullContentLeft,
       y: contentTop,
       width: mainWidth,
       height: contentHeight,
@@ -75,7 +75,7 @@ export class TechTreeScene extends Phaser.Scene {
     });
 
     this.railPanel = new GlassPanel(this, {
-      x: L.mainContentLeft + mainWidth + RAIL_GAP,
+      x: L.fullContentLeft + mainWidth + RAIL_GAP,
       y: contentTop,
       width: RAIL_WIDTH,
       height: contentHeight,
@@ -176,18 +176,18 @@ export class TechTreeScene extends Phaser.Scene {
     const L = getLayout();
     const contentTop = L.contentTop + GROUP_TAB_STRIP_HEIGHT;
     const contentHeight = L.contentHeight - GROUP_TAB_STRIP_HEIGHT;
-    const mainWidth = L.mainContentWidth - RAIL_WIDTH - RAIL_GAP;
+    const mainWidth = L.fullContentWidth - RAIL_WIDTH - RAIL_GAP;
 
-    this.mainPanel.setPosition(L.mainContentLeft, contentTop);
+    this.mainPanel.setPosition(L.fullContentLeft, contentTop);
     this.mainPanel.setSize(mainWidth, contentHeight);
 
     this.railPanel.setPosition(
-      L.mainContentLeft + mainWidth + RAIL_GAP,
+      L.fullContentLeft + mainWidth + RAIL_GAP,
       contentTop,
     );
     this.railPanel.setSize(RAIL_WIDTH, contentHeight);
 
-    const tabX = L.mainContentLeft + 12;
+    const tabX = L.fullContentLeft + 12;
     const tabY = contentTop + 36;
     this.tabs.setPosition(tabX, tabY);
     this.tabs.setSize(mainWidth - 24, TAB_STRIP_HEIGHT);
@@ -208,7 +208,7 @@ export class TechTreeScene extends Phaser.Scene {
     this.researchedTable.resize(contentInnerW, contentInnerH);
     this.bonusesPanel.resize(contentInnerW, contentInnerH);
 
-    const railInnerX = L.mainContentLeft + mainWidth + RAIL_GAP + 12;
+    const railInnerX = L.fullContentLeft + mainWidth + RAIL_GAP + 12;
     const railInnerY = contentTop + 36;
     const railInnerW = RAIL_WIDTH - 24;
 
