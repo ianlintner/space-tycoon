@@ -32,6 +32,21 @@ import {
 } from "./galaxy2d/ActiveGalaxyView.ts";
 import type { GalaxyMapScene } from "./GalaxyMapScene.ts";
 
+const LARGE_PROFIT_THRESHOLD = 5000;
+
+/**
+ * Delay before SimPlaybackScene hands off to TurnReportScene. A skipped
+ * playback hands off immediately; a natural finish keeps a short beat for the
+ * profit/loss flash (longer when the milestone overlay is shown).
+ */
+export function getReportHandoffDelayMs(
+  netProfit: number,
+  skipped: boolean,
+): number {
+  if (skipped) return 0;
+  return netProfit >= LARGE_PROFIT_THRESHOLD ? 2200 : 500;
+}
+
 function formatCash(amount: number): string {
   return "§" + Math.round(amount).toLocaleString("en-US");
 }
@@ -643,10 +658,10 @@ export class SimPlaybackScene extends Phaser.Scene {
     this.profitText.setColor(
       colorToString(netProfit >= 0 ? theme.colors.profit : theme.colors.loss),
     );
-    this.finishAnimation();
+    this.finishAnimation(true);
   }
 
-  private finishAnimation(): void {
+  private finishAnimation(skipped = false): void {
     if (this.animationComplete) return;
     this.animationComplete = true;
     getActiveGalaxyView()?.setShipSpeedMultiplier(1);
@@ -662,7 +677,8 @@ export class SimPlaybackScene extends Phaser.Scene {
       audio.sfxLossSting();
     }
     audio.sfx("sim_complete");
-    const isLargeProfit = net > 0 && net >= 5000;
+    const handoffDelay = getReportHandoffDelayMs(net, skipped);
+    const isLargeProfit = !skipped && net >= LARGE_PROFIT_THRESHOLD;
     if (isLargeProfit) {
       const L2 = getLayout();
       const cam2 = this.cameras.main;
@@ -681,9 +697,16 @@ export class SimPlaybackScene extends Phaser.Scene {
       );
     }
     this.time.timeScale = 1;
-    this.time.delayedCall(isLargeProfit ? 2200 : 500, () => {
+    const handoff = (): void => {
       const hud = this.scene.get("GameHUDScene") as GameHUDScene;
       hud.switchContentScene("TurnReportScene");
-    });
+    };
+    if (handoffDelay === 0) {
+      // Skip is an explicit "show me the report now". Do not route it through
+      // the scene clock, which stalls for tens of seconds on a loaded page.
+      handoff();
+    } else {
+      this.time.delayedCall(handoffDelay, handoff);
+    }
   }
 }
