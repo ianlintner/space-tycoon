@@ -96,6 +96,25 @@ describe("WidgetRegistry", () => {
     expect(reg.list()[0].bounds?.x).toBe(42);
   });
 
+  it("lists visible base Modal widgets as QA modal layers", () => {
+    const scene = makeScene("FooScene");
+    let showing = false;
+    reg.hook({
+      testId: "confirm-delete-ok",
+      kind: "modal-ok",
+      label: "OK",
+      scene,
+      invoke: () => {},
+      isEnabled: () => showing,
+      isVisible: () => showing,
+    });
+    expect(reg.listOpenModals()).toEqual([]);
+    showing = true;
+    expect(reg.listOpenModals()).toEqual([
+      { scene: "FooScene", key: "modal:confirm-delete", texts: ["OK"] },
+    ]);
+  });
+
   it("disambiguates duplicate testIds with numeric suffix", () => {
     const scene = makeScene("FooScene");
     const common = {

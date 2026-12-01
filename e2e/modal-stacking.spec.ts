@@ -1,7 +1,8 @@
 import { test, expect } from "./fixtures/sft.ts";
-import type { Page } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
 import * as path from "node:path";
-import { TUTORIAL_STEPS } from "../src/game/adviser/TutorialDefinitions.ts";
+import type { ModalLayerInfo } from "../src/testing/types.ts";
+import { assertModalContext } from "../src/testing/modalContext.ts";
 
 /**
  * Reproduce-first guard for ST-LOOK's modal-stacking audit finding.
@@ -14,9 +15,6 @@ import { TUTORIAL_STEPS } from "../src/game/adviser/TutorialDefinitions.ts";
 
 const VIEWPORT = { width: 1280, height: 720 };
 const SEED = 20261130;
-const ARTIFACT_DIR =
-  process.env.SFT_LOOK_ARTIFACT_DIR ??
-  path.join(process.cwd(), "docs", "pr-screenshots", "st-look-4");
 const CAPTURE_PHASE = process.env.SFT_LOOK_CAPTURE_PHASE ?? "before";
 
 interface WidgetBounds {
@@ -26,17 +24,18 @@ interface WidgetBounds {
   height: number;
 }
 
-interface ModalLayer {
-  scene: string;
-  key: string | null;
-  texts: string[];
-}
-
 interface StackInfo {
   active: string[];
-  stack: ModalLayer[];
+  stack: ModalLayerInfo[];
   tutorialStepIndex: number;
   tutorialComplete: boolean;
+}
+
+/** Named captures go to the requested artifact dir; otherwise stay in Playwright's output dir. */
+function capturePath(testInfo: TestInfo, file: string): string {
+  return process.env.SFT_LOOK_ARTIFACT_DIR
+    ? path.join(process.env.SFT_LOOK_ARTIFACT_DIR, file)
+    : testInfo.outputPath(file);
 }
 
 async function stackInfo(page: Page): Promise<StackInfo> {
@@ -57,21 +56,13 @@ async function stackInfo(page: Page): Promise<StackInfo> {
 async function expectSingleValidModal(
   page: Page,
   label: string,
+  expectedTargetScene?: string,
 ): Promise<void> {
   const info = await stackInfo(page);
   expect(
-    info.stack.length,
-    `${label}: open modal layers ${JSON.stringify(info.stack)}`,
-  ).toBeLessThanOrEqual(1);
-
-  const layer = info.stack[0];
-  const step = TUTORIAL_STEPS[info.tutorialStepIndex];
-  if (layer?.key === "adviser" && step?.targetScene) {
-    expect(
-      info.active.includes(step.targetScene),
-      `${label}: tutorial step ${step.id} targets ${step.targetScene} but active scenes are ${JSON.stringify(info.active)}; modal texts ${JSON.stringify(layer.texts)}`,
-    ).toBe(true);
-  }
+    () => assertModalContext(info.stack, info.active, expectedTargetScene),
+    `${label}: active ${JSON.stringify(info.active)}; open modal layers ${JSON.stringify(info.stack)}`,
+  ).not.toThrow();
 }
 
 /** Phaser owns the viewport so widget bounds map 1:1 to mouse coordinates. */
@@ -137,7 +128,7 @@ test.describe("Modal stacking — real pointer input", () => {
   test("tutorial flows into turn 1 with one context-correct modal at a time", async ({
     page,
     sft,
-  }) => {
+  }, testInfo: TestInfo) => {
     await page.setViewportSize(VIEWPORT);
     await sft.ready();
     await sft.seed(SEED);
@@ -152,17 +143,23 @@ test.describe("Modal stacking — real pointer input", () => {
     await pointerClick(page, "btn-standard");
     await pointerClick(page, "btn-launch");
     await waitActive(page, "GameHUDScene", 40_000);
-    await expectSingleValidModal(page, "after launch");
+    // The tutorial dialogue is wired up asynchronously after scene creation.
+    await expect
+      .poll(async () => (await stackInfo(page)).stack.length, {
+        timeout: 15_000,
+      })
+      .toBe(1);
+    await expectSingleValidModal(page, "after launch", "GameHUDScene");
 
     // Rex's intro choice navigates to Routes itself; the follow-up Rex
     // dialogue appears in the HUD layer a moment later.
     await pointerClick(page, "btn-let-s-go");
     await waitActive(page, "RoutesScene");
     await page.waitForTimeout(1600);
-    await expectSingleValidModal(page, "routes tutorial");
+    await expectSingleValidModal(page, "routes tutorial", "RoutesScene");
     await page.screenshot({
-      path: path.join(
-        ARTIFACT_DIR,
+      path: capturePath(
+        testInfo,
         `st-look-4-routes-tutorial-1280-${CAPTURE_PHASE}.png`,
       ),
     });
@@ -171,7 +168,7 @@ test.describe("Modal stacking — real pointer input", () => {
     // closing "End Turn" tutorial dialogue must be the only modal on screen.
     await pointerClick(page, "btn-do-it-for-me");
     await page.waitForTimeout(1400);
-    await expectSingleValidModal(page, "route created");
+    await expectSingleValidModal(page, "route created", "GameHUDScene");
     await pointerClick(page, "btn-continue");
     await page.waitForTimeout(400);
     await expectSingleValidModal(page, "tutorial completed");
@@ -181,8 +178,8 @@ test.describe("Modal stacking — real pointer input", () => {
     await page.waitForTimeout(800);
     await expectSingleValidModal(page, "turn report");
     await page.screenshot({
-      path: path.join(
-        ARTIFACT_DIR,
+      path: capturePath(
+        testInfo,
         `st-look-4-turn-report-1280-${CAPTURE_PHASE}.png`,
       ),
     });

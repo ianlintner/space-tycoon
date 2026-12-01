@@ -39,7 +39,7 @@ import type { GameOutcome } from "../game/scoring/ScoreCalculator.ts";
 import { queryTextOverflows } from "./textOverflowQuery.ts";
 import type { TextOverflow } from "./layoutBounds.ts";
 
-export const TEST_API_VERSION = "0.3.1";
+export const TEST_API_VERSION = "0.4.0";
 
 export interface SftTestAPI {
   readonly version: string;
@@ -95,7 +95,7 @@ export function createTestAPI(game: Phaser.Game): SftTestAPI {
         "Discovery:",
         "  __sft.list(filter?)       → widgets in active scenes",
         "  __sft.currentScene()      → { active[], modalStack[] }",
-        "  __sft.modalStack()        → [{ scene, key, texts[] }] (read-only)",
+        "  __sft.modalStack()        → [{ scene, key, texts[], targetScene? }] (read-only)",
         "  __sft.snapshot()          → { version, turn, seed, state, scene }",
         "",
         "Interaction:",

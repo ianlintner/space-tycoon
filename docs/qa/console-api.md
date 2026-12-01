@@ -51,15 +51,23 @@ if (btn?.bounds) console.log(btn.bounds.x + btn.bounds.width / 2);
 
 ```js
 __sft.modalStack();
-// [{ scene: "GameHUDScene", key: "adviser", texts: ["Rex: …"] }]
+// [{ scene: "GameHUDScene", key: "communication", texts: ["Rex: …"],
+//     targetScene: "RoutesScene" }]
 ```
 
-- `key` is the layer key passed to `openLayer` (`"adviser"`, `"dialogue"`, …)
-  or `null` for an anonymous layer.
+- `key` is the layer key passed to `openLayer` (`"communication"`, `"dialogue"`, …)
+  or `null` for an anonymous layer. Base `Modal`/`ConfirmDialog` dialogs, which
+  do not go through `SceneUiDirector`, appear as `modal:<testId-prefix>` based
+  on their visible `modal-ok` widget.
 - `texts` contains the trimmed copy of visible `Text` objects tracked by that
   layer, so tests can assert both modal count and context.
+- `targetScene` is present when the layer was tagged with the scene its copy
+  belongs to (tutorial Rex dialogs tag `"GameHUDScene"` or `"RoutesScene"`).
 - `currentScene().modalStack` remains the compact `string[]` view of layer keys.
 - The query never closes, reorders or creates layers.
+- `bounds` values are computed from each widget's world transform: they are
+  screen coordinates for the default camera and canvas fit, but a scene with
+  camera zoom/scroll must convert them before driving a pointer.
 
 ## Logging
 

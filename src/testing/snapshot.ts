@@ -2,15 +2,20 @@ import type * as Phaser from "phaser";
 import { listOpenUiLayers } from "@spacebiz/ui";
 import type { GameStateSnapshot, ModalLayerInfo, SceneInfo } from "./types.ts";
 import { gameStore } from "../data/GameStore.ts";
+import { widgetRegistry } from "./WidgetRegistry.ts";
 
 const VERSION = "0.1.0";
 
 export function getModalLayers(): ModalLayerInfo[] {
-  return listOpenUiLayers().map((layer) => ({
-    scene: layer.scene,
-    key: layer.key,
-    texts: [...layer.texts],
-  }));
+  return [
+    ...listOpenUiLayers().map((layer) => ({
+      scene: layer.scene,
+      key: layer.key,
+      texts: [...layer.texts],
+      ...(layer.targetScene ? { targetScene: layer.targetScene } : {}),
+    })),
+    ...widgetRegistry.listOpenModals(),
+  ];
 }
 
 export function getSceneInfo(game: Phaser.Game | null): SceneInfo {

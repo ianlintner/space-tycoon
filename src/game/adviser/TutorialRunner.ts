@@ -60,6 +60,7 @@ export class TutorialRunner {
     });
     this.rexDialogue({
       mood: "success",
+      targetScene: "GameHUDScene",
       text: `Congratulations on your promotion to CEO! I'm Rex, your K9-Corp Executive Adviser. ${goal}. Ready to walk through the basics of your freight empire? I'll show you how to open your first trade route.`,
       choices: [
         { label: "Let's go!", onClick: () => this.runRoutesTutorial() },
@@ -78,6 +79,7 @@ export class TutorialRunner {
       this.awaitingRoutePick = false;
       this.rexDialogue({
         mood: "standby",
+        targetScene: "RoutesScene",
         text: ROUTE_PICK_PROMPT,
         choices: [
           { label: "I'll pick one", onClick: () => this.beginRoutePick() },
@@ -176,6 +178,7 @@ export class TutorialRunner {
     this.callbacks.showNamedHighlight("endTurn");
     this.rexDialogue({
       mood: "success",
+      targetScene: "GameHUDScene",
       text,
       onDismiss: () => {
         this.callbacks.hideHighlight();

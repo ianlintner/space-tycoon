@@ -33,12 +33,15 @@ export interface TestIdEntry {
 
 /**
  * Read-only description of a currently open UI layer (modal / dialogue).
- * `key` is the layer key passed to openLayer (e.g. "adviser" or "dialogue").
+ * `key` is the layer key passed to openLayer (e.g. "communication") or a
+ * `modal:<testId-prefix>` key for a base package Modal.
  */
 export interface ModalLayerInfo {
   scene: string;
   key: string | null;
   texts: string[];
+  /** Scene the modal's copy belongs to, when the caller tagged it. */
+  targetScene?: string;
 }
 
 export interface SceneInfo {

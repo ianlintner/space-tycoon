@@ -3,6 +3,11 @@ import { DEPTH_MODAL } from "./DepthLayers.ts";
 
 export interface SceneUiLayerOptions {
   key?: string;
+  /**
+   * Scene that must be active for this layer's copy to make sense. Purely
+   * descriptive for read-only QA introspection; it does not change UI behaviour.
+   */
+  targetScene?: string;
 }
 
 export interface SceneUiOverlayOptions {
@@ -25,6 +30,7 @@ export interface UiLayerInfo {
   scene: string;
   key: string | null;
   texts: string[];
+  targetScene?: string;
 }
 
 /**
@@ -51,12 +57,12 @@ export class SceneUiDirector {
   }
 
   openLayer(options: SceneUiLayerOptions = {}): SceneUiLayer {
-    const { key } = options;
+    const { key, targetScene } = options;
     if (key) {
       this.keyedLayers.get(key)?.destroy();
     }
 
-    const layer = new SceneUiLayer(this.scene, this, key);
+    const layer = new SceneUiLayer(this.scene, this, key, targetScene);
     if (key) {
       this.keyedLayers.set(key, layer);
     } else {
@@ -120,13 +126,20 @@ export class SceneUiLayer {
   private destroyCallbacks: (() => void)[] = [];
   private isDestroyed = false;
   public readonly key?: string;
+  public readonly targetScene?: string;
   private scene: Phaser.Scene;
   private director: SceneUiDirector;
 
-  constructor(scene: Phaser.Scene, director: SceneUiDirector, key?: string) {
+  constructor(
+    scene: Phaser.Scene,
+    director: SceneUiDirector,
+    key?: string,
+    targetScene?: string,
+  ) {
     this.scene = scene;
     this.director = director;
     this.key = key;
+    this.targetScene = targetScene;
   }
 
   onDestroy(callback: () => void): void {
@@ -143,7 +156,9 @@ export class SceneUiLayer {
       const trimmed = candidate.text.trim();
       if (trimmed) texts.push(trimmed);
     }
-    return { scene: sceneKey, key: this.key ?? null, texts };
+    const info: UiLayerInfo = { scene: sceneKey, key: this.key ?? null, texts };
+    if (this.targetScene) info.targetScene = this.targetScene;
+    return info;
   }
 
   track<T extends Phaser.GameObjects.GameObject>(object: T): T {

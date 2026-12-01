@@ -178,6 +178,18 @@ describe("SceneUiDirector", () => {
     expect((b as unknown as { isDestroyed: boolean }).isDestroyed).toBe(true);
   });
 
+  it("describes a tutorial layer's target scene for QA context checks", () => {
+    const dir = new SceneUiDirector(scene as never);
+    dir.openLayer({ key: "communication", targetScene: "RoutesScene" });
+    expect(listOpenUiLayers()).toContainEqual({
+      scene: "UnknownScene",
+      key: "communication",
+      texts: [],
+      targetScene: "RoutesScene",
+    });
+    dir.destroy();
+  });
+
   it("scene shutdown destroys the director and all open layers", () => {
     const dir = new SceneUiDirector(scene as never);
     const a = dir.openLayer({ key: "a" });

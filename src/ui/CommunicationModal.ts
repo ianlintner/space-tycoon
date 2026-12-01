@@ -26,6 +26,11 @@ export interface CommunicationDialogue {
   onDismiss?: () => void;
   /** When provided, renders these buttons instead of "Continue ▶". */
   choices?: Array<{ label: string; onClick: () => void }>;
+  /**
+   * Scene this dialogue belongs to; exposed read-only on `__sft.modalStack()`
+   * so pointer-driven QA can assert the modal matches the active scene.
+   */
+  targetScene?: string;
 }
 
 export function openCommunicationModal(
@@ -33,7 +38,10 @@ export function openCommunicationModal(
   ui: SceneUiDirector,
   dialogue: CommunicationDialogue,
 ): void {
-  const layer = ui.openLayer({ key: "communication" });
+  const layer = ui.openLayer({
+    key: "communication",
+    targetScene: dialogue.targetScene,
+  });
   const theme = getTheme();
 
   const overlay = layer.createOverlay({
