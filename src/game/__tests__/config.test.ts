@@ -4,6 +4,8 @@ import {
   BASE_HEIGHT,
   MIN_WIDTH,
   MAX_WIDTH,
+  PHONE_LANDSCAPE_BASE_HEIGHT,
+  PHONE_LANDSCAPE_MAX_CSS_HEIGHT,
 } from "../calculateGameSize.ts";
 
 describe("calculateGameSize", () => {
@@ -72,6 +74,41 @@ describe("calculateGameSize", () => {
       const b = calculateGameSize(5121, 720);
       expect(a).toEqual(b);
       expect(a.width).toBe(MAX_WIDTH);
+    });
+  });
+
+  describe("short landscape phone (ratio >= 1, short viewport)", () => {
+    it("uses a shorter virtual height at 844x390 so scaled text stays legible", () => {
+      expect(calculateGameSize(844, 390)).toEqual({
+        width: Math.round(PHONE_LANDSCAPE_BASE_HEIGHT * (844 / 390)),
+        height: PHONE_LANDSCAPE_BASE_HEIGHT,
+      });
+    });
+
+    it("never drops below MIN_WIDTH on a 4:3 phone landscape", () => {
+      const size = calculateGameSize(667, 375);
+      expect(size.width).toBe(MIN_WIDTH);
+      expect(size.height).toBe(PHONE_LANDSCAPE_BASE_HEIGHT);
+    });
+
+    it("keeps desktop sizing for a short but wide window", () => {
+      expect(calculateGameSize(1280, 480)).toEqual({
+        width: 1920,
+        height: BASE_HEIGHT,
+      });
+    });
+
+    it("keeps desktop sizing just above the phone-height threshold", () => {
+      expect(
+        calculateGameSize(844, PHONE_LANDSCAPE_MAX_CSS_HEIGHT + 1).height,
+      ).toBe(BASE_HEIGHT);
+    });
+
+    it("leaves portrait sizing untouched", () => {
+      expect(calculateGameSize(390, 844)).toEqual({
+        width: MIN_WIDTH,
+        height: 1600,
+      });
     });
   });
 

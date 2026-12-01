@@ -8,6 +8,26 @@ import {
 
 export { BASE_HEIGHT, MIN_WIDTH, MAX_WIDTH };
 
+/** A short landscape viewport (phone in landscape, or phone fullscreen) needs
+ * a smaller virtual canvas: at 720 virtual px the FIT scale is ~0.54 on a
+ * 390px-tall screen, which makes body text ~7px and tap targets ~26px. Using a
+ * 450px virtual height lifts the scale to ~0.87, which measures ~11px body
+ * text and ~42px button hit zones on an 844x390 screen. Desktop keeps the
+ * regular 720px virtual height. */
+export const PHONE_LANDSCAPE_MAX_CSS_HEIGHT = 540;
+export const PHONE_LANDSCAPE_MAX_CSS_WIDTH = 1000;
+export const PHONE_LANDSCAPE_BASE_HEIGHT = 450;
+
+/** True for the phone-landscape branch; desktop short windows stay on the
+ * regular 720px virtual height. */
+function isPhoneLandscape(w: number, h: number): boolean {
+  return (
+    w >= h &&
+    h <= PHONE_LANDSCAPE_MAX_CSS_HEIGHT &&
+    w <= PHONE_LANDSCAPE_MAX_CSS_WIDTH
+  );
+}
+
 /** Calculate a virtual game size for a given screen aspect ratio.
  *
  * Pure: takes explicit dimensions instead of reading `window` so the result is
@@ -27,11 +47,15 @@ export function calculateGameSize(
   const ratio = safeW / safeH;
 
   if (ratio >= 1) {
-    // Landscape: fixed height, variable width
-    const w = Math.round(BASE_HEIGHT * ratio);
+    // Landscape: fixed height, variable width. Phones get a shorter virtual
+    // height so Phaser's FIT scale stays large enough to read and tap.
+    const baseHeight = isPhoneLandscape(safeW, safeH)
+      ? PHONE_LANDSCAPE_BASE_HEIGHT
+      : BASE_HEIGHT;
+    const w = Math.round(baseHeight * ratio);
     return {
       width: Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, w)),
-      height: BASE_HEIGHT,
+      height: baseHeight,
     };
   }
   // Portrait: fixed width at MIN_WIDTH, variable height

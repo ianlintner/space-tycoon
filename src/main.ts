@@ -353,6 +353,14 @@ function renderSite(): void {
                 <div class="game-frame__screen game-frame__screen--hero">
                   <div class="viewport viewport--hero">
                     <div id="game-container" aria-label="Playable Star Freight Tycoon game viewport"></div>
+                    <div class="phone-prompt" data-phone-prompt>
+                      <div class="phone-prompt__card">
+                        <span class="phone-prompt__icon" aria-hidden="true">↻</span>
+                        <p class="phone-prompt__title">Rotate your phone or tap Full Screen to play</p>
+                        <p class="phone-prompt__hint">Turn your device sideways for the full command deck, or stay here and go full screen.</p>
+                        <button class="phone-prompt__button" type="button" data-phone-fullscreen>Full Screen</button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -767,6 +775,9 @@ function setupFullscreenControl(): void {
   const toggle = document.querySelector<HTMLButtonElement>(
     "[data-fullscreen-toggle]",
   );
+  const phoneButton = document.querySelector<HTMLButtonElement>(
+    "[data-phone-fullscreen]",
+  );
   const game = activeGame;
 
   if (!frame || !toggle || !game) {
@@ -778,6 +789,7 @@ function setupFullscreenControl(): void {
   // contexts.
   if (!game.scale.fullscreen.available) {
     toggle.hidden = true;
+    if (phoneButton) phoneButton.hidden = true;
     return;
   }
 
@@ -797,6 +809,16 @@ function setupFullscreenControl(): void {
     toggle.textContent = "Exit Full Screen";
     toggle.setAttribute("aria-pressed", "true");
     frame.classList.add("is-browser-fullscreen");
+    // Phone browsers can rotate into landscape automatically. Rejections are
+    // normal on desktop and where the API needs a user gesture — ignore them.
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (value: "landscape") => Promise<void>;
+      };
+      void orientation?.lock?.("landscape")?.catch(() => undefined);
+    } catch {
+      // Orientation locking is optional.
+    }
   };
   const onLeave = (): void => {
     toggle.textContent = "Full Screen";
@@ -827,12 +849,18 @@ function setupFullscreenControl(): void {
   };
   toggle.addEventListener("pointerup", trigger);
   toggle.addEventListener("click", trigger);
+  if (phoneButton) {
+    phoneButton.addEventListener("pointerup", trigger);
+    phoneButton.addEventListener("click", trigger);
+  }
 
   disposers.push(() => {
     game.scale.off(Phaser.Scale.Events.ENTER_FULLSCREEN, onEnter);
     game.scale.off(Phaser.Scale.Events.LEAVE_FULLSCREEN, onLeave);
     toggle.removeEventListener("pointerup", trigger);
     toggle.removeEventListener("click", trigger);
+    phoneButton?.removeEventListener("pointerup", trigger);
+    phoneButton?.removeEventListener("click", trigger);
   });
 }
 
