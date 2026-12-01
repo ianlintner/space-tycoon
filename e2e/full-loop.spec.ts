@@ -31,7 +31,7 @@ test.describe("Full loop", () => {
     page,
     sft,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(420_000);
     await page.setViewportSize({ width: 1280, height: 720 });
 
     const startedAt = Date.now();
@@ -129,7 +129,7 @@ test.describe("Full loop", () => {
         introState.adviser?.tutorialComplete,
       "tutorial still eligible",
     ).toBeFalsy();
-    await openDialogue("btn-let-s-go", 60_000);
+    await openDialogue("btn-let-s-go", 90_000);
     await sft.click("btn-let-s-go");
     mark("rex-intro-dismissed");
     const tutorialDeadline = Date.now() + 60_000;

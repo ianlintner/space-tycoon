@@ -14,9 +14,11 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  // 4 workers on CI (ubuntu-latest has 4 vCPUs); keep 1 locally to avoid
+  // 2 workers on CI: ubuntu-latest has 4 vCPUs but software-rendered WebGL
+  // canvases are CPU-bound, and 4 concurrent Phaser tests starved the slow
+  // full-loop/resume shards into their timeouts. Keep 1 locally to avoid
   // interfering with other work while developing.
-  workers: process.env.CI ? 4 : 1,
+  workers: process.env.CI ? 2 : 1,
   reporter: process.env.CI ? [["list"], ["blob"]] : [["list"]],
   timeout: 60_000,
   expect: {
