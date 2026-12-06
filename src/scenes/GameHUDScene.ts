@@ -91,7 +91,11 @@ import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
 import { openCommunicationModal } from "../ui/CommunicationModal.ts";
 import { getStandingTier } from "../game/diplomacy/StandingTiers.ts";
 import { buildAmbassadorGreeting } from "../game/diplomacy/AmbassadorGreetings.ts";
-import { buildRivalMessageDialogue } from "../game/rivals/RivalMessageDialogue.ts";
+import {
+  buildRivalAdviserMessage,
+  buildRivalMessageDialogue,
+  shouldDeferRivalMessage,
+} from "../game/rivals/RivalMessageDialogue.ts";
 import { replaceTag } from "../game/diplomacy/StandingTags.ts";
 import type { RivalMessage } from "../data/types.ts";
 import {
@@ -242,6 +246,9 @@ export class GameHUDScene extends Phaser.Scene {
 
   /** True while the post-Review dialogue queue is being drained; freezes nav. */
   private drainingDialogues = false;
+
+  /** True when a required dilemma/choice modal was drained for this turn (ST-PACE-2). */
+  private dilemmaShownThisTurn = false;
 
   private stateListener = (_data: unknown) => {
     const state = gameStore.getState();
@@ -1289,6 +1296,7 @@ export class GameHUDScene extends Phaser.Scene {
   private async maybeDrainDialogueQueue(): Promise<void> {
     if (this.drainingDialogues) return;
     const state = gameStore.getState();
+    this.dilemmaShownThisTurn = false;
     const hasDialogue =
       (state.pendingDialogues?.length ?? 0) > 0 ||
       state.pendingChoiceEvents.length > 0;
@@ -1298,6 +1306,7 @@ export class GameHUDScene extends Phaser.Scene {
       return;
     }
     this.drainingDialogues = true;
+    this.dilemmaShownThisTurn = true;
     try {
       await drainDialogueQueue(this, this.sceneUi, {
         onDrainStart: () => this.setNavInteractive(false),
@@ -1421,6 +1430,26 @@ export class GameHUDScene extends Phaser.Scene {
       liaison.personality,
       rival.name,
     );
+
+    // Density bound: a dilemma already interrupted this turn, so deliver an
+    // informational rival message via the adviser drawer + badge, not a modal.
+    if (
+      this.adviserPanel?.active &&
+      shouldDeferRivalMessage(this.dilemmaShownThisTurn, choices)
+    ) {
+      const advMsg = buildRivalAdviserMessage(
+        msg.rivalId,
+        msg.kind,
+        liaison.name,
+        rival.name,
+        text,
+        state.turn,
+      );
+      this.adviserPanel.appendMessages([advMsg]);
+      this.updateAdviserBadge(this.adviserPanel.remaining);
+      this.maybeShowRivalMessage();
+      return;
+    }
 
     const next = () => {
       this.rivalMessageShowing = false;

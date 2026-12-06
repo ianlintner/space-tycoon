@@ -1,5 +1,5 @@
 import type { AmbassadorPersonality } from "../../data/types.ts";
-import type { RivalMessageKind } from "../../data/types.ts";
+import type { AdviserMessage, RivalMessageKind } from "../../data/types.ts";
 
 type DialogueFn = (companyName: string) => string;
 
@@ -101,4 +101,35 @@ export function buildRivalMessageDialogue(
     return { text, choices: ["Accept", "Decline"] };
   }
   return { text };
+}
+
+/**
+ * ST-PACE-2: an informational (no-choice) rival message must not open a second
+ * blocking modal in a turn where a required dilemma already did. Proposals
+ * carry a decision, so they stay blocking.
+ */
+export function shouldDeferRivalMessage(
+  dilemmaShownThisTurn: boolean,
+  choices: RivalDialogueResult["choices"],
+): boolean {
+  return dilemmaShownThisTurn && !choices;
+}
+
+/** Adviser-drawer form of a deferred rival message. */
+export function buildRivalAdviserMessage(
+  rivalId: string,
+  kind: RivalMessageKind,
+  speakerName: string,
+  companyName: string,
+  text: string,
+  turn: number,
+): AdviserMessage {
+  return {
+    id: `rival-${rivalId}-${kind}-${turn}`,
+    text: `${speakerName} (${companyName}): ${text}`,
+    mood: "standby",
+    priority: 3,
+    context: "commentary",
+    turnGenerated: turn,
+  };
 }
