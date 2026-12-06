@@ -218,6 +218,72 @@ async function finishTurnPlayback(page: Page): Promise<void> {
   await waitActive(page, "TurnReportScene");
 }
 
+/**
+ * ST-PACE-2 bound, derived from docs/analysis/pace-baseline.md: the baseline
+ * showed up to two non-report modals in one turn (dilemma + character
+ * message). After the collapse, informational rival messages are deferred to
+ * the adviser drawer when a dilemma fired, so the only legitimate pair is the
+ * one-time R&D chief intro + a dilemma. Allowed: at most 2 non-report modal
+ * layers opened per turn, and never more than one layer on the stack at once.
+ */
+const MAX_EXTRA_MODALS_PER_TURN = 2;
+const DISMISS_ID = /^(btn-continue|modal-ok|btn-accept|btn-ok|btn-choose)/;
+
+/**
+ * Leave the open TurnReport (as the nav tab does), then dismiss whatever
+ * opens until End Turn is idle again, sampling the stack as we go. Returns
+ * the distinct modal layers seen and the deepest stack observed.
+ */
+async function leaveReportAndDrain(
+  page: Page,
+): Promise<{ opened: Set<string>; maxDepth: number }> {
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __SFT_GAME: {
+          scene: {
+            getScene(k: string): { switchContentScene(s: string): void };
+          };
+        };
+      }
+    ).__SFT_GAME.scene
+      .getScene("GameHUDScene")
+      .switchContentScene("GalaxyMapScene");
+  });
+  const opened = new Set<string>();
+  let maxDepth = 0;
+  let idleSince: number | null = null;
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const snap = await page.evaluate(() => ({
+      stack: window.__sft!.modalStack(),
+      active: window.__sft!.currentScene().active,
+      widgets: window
+        .__sft!.list()
+        .filter((w) => w.visible && w.enabled)
+        .map((w) => w.testId),
+    }));
+    maxDepth = Math.max(maxDepth, snap.stack.length);
+    for (const l of snap.stack) {
+      opened.add(`${l.scene}|${l.key ?? ""}|${l.texts.slice(0, 2).join("/")}`);
+    }
+    const idle =
+      snap.stack.length === 0 &&
+      snap.widgets.includes("btn-end-turn") &&
+      !snap.active.includes("TurnReportScene");
+    if (idle) {
+      idleSince ??= Date.now();
+      if (Date.now() - idleSince > 1_500) return { opened, maxDepth };
+    } else {
+      idleSince = null;
+      const id = snap.widgets.find((w) => w && DISMISS_ID.test(w));
+      if (id && snap.stack.length > 0) await pointerClick(page, id, 10_000);
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error("timed out draining post-report modals");
+}
+
 test.describe("Modal stacking — real pointer input", () => {
   // Tutorial dialogs now open synchronously with the pointer action that
   // triggers them. They used to be gated by Phaser scene-clock delays, which
@@ -288,5 +354,21 @@ test.describe("Modal stacking — real pointer input", () => {
     const finalInfo = await stackInfo(page);
     expect(finalInfo.tutorialComplete).toBe(true);
     expect(finalInfo.stack).toEqual([]);
+
+    // Interruption-density guard (ST-PACE-2): first 3 Quick-length turns.
+    for (let turn = 1; turn <= 3; turn++) {
+      const { opened, maxDepth } = await leaveReportAndDrain(page);
+      expect(
+        maxDepth,
+        `turn ${turn}: at most one blocking modal at a time`,
+      ).toBeLessThanOrEqual(1);
+      expect(
+        opened.size,
+        `turn ${turn}: non-report modals opened ${JSON.stringify([...opened])}`,
+      ).toBeLessThanOrEqual(MAX_EXTRA_MODALS_PER_TURN);
+      if (turn === 3) break;
+      await pointerClick(page, "btn-end-turn");
+      await finishTurnPlayback(page);
+    }
   });
 });

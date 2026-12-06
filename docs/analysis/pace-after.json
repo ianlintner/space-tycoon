@@ -1,0 +1,207 @@
+{
+  "label": "after",
+  "commit": "519adf0",
+  "date": "2026-12-06T08:05:03.042Z",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "machine": "AMD Ryzen 7 255 w/ Radeon 780M Graphics x16, linux 7.2.15-1-omarchy, node v26.13.1",
+  "browser": "chromium 159.0.8154.6",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "seed": 625549,
+  "pageErrors": [],
+  "turns": [
+    {
+      "n": 1,
+      "gameTurn": 1,
+      "endTurnToSimMs": 948,
+      "playbackMs": 6535,
+      "reportToDismissMs": 57,
+      "dismissToReadyMs": 948,
+      "totalCycleMs": 8487,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["dialogue"],
+      "modalSummaries": [
+        "GameHUDScene|dialogue|DIRECT TRANSMISSION/Cmdr. Voss"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 2,
+      "gameTurn": 2,
+      "endTurnToSimMs": 89,
+      "playbackMs": 7272,
+      "reportToDismissMs": 125,
+      "dismissToReadyMs": 586,
+      "totalCycleMs": 8071,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["communication"],
+      "modalSummaries": [
+        "GameHUDScene|communication|Dr. Lyra Voss/Chief Science Officer"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 3,
+      "gameTurn": 3,
+      "endTurnToSimMs": 177,
+      "playbackMs": 7279,
+      "reportToDismissMs": 57,
+      "dismissToReadyMs": 98,
+      "totalCycleMs": 7612,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 4,
+      "gameTurn": 4,
+      "endTurnToSimMs": 78,
+      "playbackMs": 7244,
+      "reportToDismissMs": 57,
+      "dismissToReadyMs": 99,
+      "totalCycleMs": 7477,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 5,
+      "gameTurn": 5,
+      "endTurnToSimMs": 115,
+      "playbackMs": 7227,
+      "reportToDismissMs": 60,
+      "dismissToReadyMs": 931,
+      "totalCycleMs": 8333,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["dialogue"],
+      "modalSummaries": ["GameHUDScene|dialogue|DIRECT TRANSMISSION/Rex"],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 6,
+      "gameTurn": 6,
+      "endTurnToSimMs": 70,
+      "playbackMs": 7255,
+      "reportToDismissMs": 0,
+      "dismissToReadyMs": 114,
+      "totalCycleMs": 7439,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 7,
+      "gameTurn": 7,
+      "endTurnToSimMs": 143,
+      "playbackMs": 7170,
+      "reportToDismissMs": 124,
+      "dismissToReadyMs": 97,
+      "totalCycleMs": 7533,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 8,
+      "gameTurn": 8,
+      "endTurnToSimMs": 122,
+      "playbackMs": 7195,
+      "reportToDismissMs": 123,
+      "dismissToReadyMs": 928,
+      "totalCycleMs": 8368,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["dialogue"],
+      "modalSummaries": ["GameHUDScene|dialogue|DIRECT TRANSMISSION/Rex"],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 9,
+      "gameTurn": 9,
+      "endTurnToSimMs": 123,
+      "playbackMs": 5629,
+      "reportToDismissMs": 61,
+      "dismissToReadyMs": 101,
+      "totalCycleMs": 5914,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 10,
+      "gameTurn": 10,
+      "endTurnToSimMs": 81,
+      "playbackMs": 5576,
+      "reportToDismissMs": 53,
+      "dismissToReadyMs": 885,
+      "totalCycleMs": 6595,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["dialogue"],
+      "modalSummaries": ["GameHUDScene|dialogue|DIRECT TRANSMISSION/Verne"],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 1
+    }
+  ],
+  "stats": {
+    "endTurnToSimMs": {
+      "p50": 115,
+      "p95": 948,
+      "max": 948
+    },
+    "playbackMs": {
+      "p50": 7195,
+      "p95": 7279,
+      "max": 7279
+    },
+    "reportToDismissMs": {
+      "p50": 57,
+      "p95": 125,
+      "max": 125
+    },
+    "dismissToReadyMs": {
+      "p50": 114,
+      "p95": 948,
+      "max": 948
+    },
+    "totalCycleMs": {
+      "p50": 7533,
+      "p95": 8487,
+      "max": 8487
+    }
+  }
+}

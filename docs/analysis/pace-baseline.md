@@ -114,3 +114,69 @@ Adviser-panel messages shown were 0 on every turn; toasts were 1–3 per turn.
 - Culprits to name for ticket 2: the Rex "DIRECT TRANSMISSION" dilemma
   (turns 1, 5, 8), Commander Sable's research message + Dr. Chen's "INTERNAL
   MEMORANDUM" (turn 2), and rival-CEO `communication` messages (turns 5, 8, 10).
+
+## After ST-PACE-2
+
+Change (one subsystem pair: HUD dialogue queue + adviser drawer, no tutorial
+step touched): when a required dilemma/choice modal already drained this turn,
+an _informational_ rival-CEO `communication` message (no choices) is delivered
+as a non-blocking adviser-drawer message with a badge instead of a second
+blocking modal. Rival _proposals_ (Accept/Decline) stay blocking because they
+carry a decision. The one-time R&D chief intro (Commander Sable etc.) is a
+first-session instructive beat and is untouched. Default 1× playback speed is
+unchanged. Raw: [pace-after.json](pace-after.json), measured with
+`node scripts/pace-timing.mjs --turns 10 --label after --json docs/analysis/pace-after.json`.
+
+### Baseline offenders (turns 1–10, committed run)
+
+(a) more than one blocking modal in a turn (report + ≥1 extra): turns 1, 2, 5, 8, 10.
+Two extras at once: turns 2 (Sable + Dr. Chen), 5 (Rex + Kael Onaga), 8 (Rex + Elin Vex).
+(b) non-report modal every turn 1–5: not met (turns 3, 4 had none; the second
+baseline run did meet it).
+
+### Derived bound
+
+At most **one** blocking modal on `__sft.modalStack()` at any time, and at most
+**2** non-report modal layers per turn (the only legitimate pair is the
+one-time R&D intro + a dilemma on the same turn; a dilemma + rival message
+must no longer occur). The e2e guard in `e2e/modal-stacking.spec.ts` enforces
+this over the first 3 turns.
+
+### Results (ms, 10 turns, 1×; seed 625549)
+
+| Turn    | End Turn→Sim | Playback | Report→dismiss | Dismiss→ready | Total cycle | Modals (excl. report) | Adviser msgs | Toasts |
+| ------- | ------------ | -------- | -------------- | ------------- | ----------- | --------------------- | ------------ | ------ |
+| 1       | 948          | 6535     | 57             | 948           | 8487        | 1                     | 0            | 2      |
+| 2       | 89           | 7272     | 125            | 586           | 8071        | 1                     | 0            | 2      |
+| 3       | 177          | 7279     | 57             | 98            | 7612        | 0                     | 0            | 2      |
+| 4       | 78           | 7244     | 57             | 99            | 7477        | 0                     | 0            | 2      |
+| 5       | 115          | 7227     | 60             | 931           | 8333        | 1                     | 0            | 3      |
+| 6       | 70           | 7255     | 0              | 114           | 7439        | 0                     | 0            | 3      |
+| 7       | 143          | 7170     | 124            | 97            | 7533        | 0                     | 0            | 3      |
+| 8       | 122          | 7195     | 123            | 928           | 8368        | 1                     | 0            | 3      |
+| 9       | 123          | 5629     | 61             | 101           | 5914        | 0                     | 0            | 2      |
+| 10      | 81           | 5576     | 53             | 885           | 6595        | 1                     | 0            | 1      |
+| **p50** | 115          | 7195     | 57             | 114           | 7533        |                       |              |        |
+| **p95** | 948          | 7279     | 125            | 948           | 8487        |                       |              |        |
+
+Modals opened per turn (excl. report): T1 dilemma · T2 `communication` (Dr. Lyra
+Voss, R&D intro) · T3 none · T4 none · T5 dilemma · T6–7 none · T8 dilemma · T9
+none · T10 dilemma.
+
+### Delta vs baseline (honest)
+
+- Max extra modals in one turn: **2 → 1**; turns with more than one extra: 3 → 0;
+  turns with ≥1 extra: 5 → 5 of 10 (still ~half of turns carry one).
+- Total cycle p50 7582 → 7533 ms (−0.6 %), p95 9130 → 8487 ms. That is within
+  run-to-run noise (earlier runs differed by 500+ ms), so: **no measurable
+  timing change** beyond fewer double-modal turns.
+- Caveat: the wizard picks a new seed per run (625549 vs 287568), so events are
+  not identical. In this run no rival message coincided with a dilemma, i.e. the
+  new deferral path did not fire here; its behaviour is covered by the Vitest
+  cases in `src/game/rivals/__tests__/RivalMessageDialogue.test.ts`, and the
+  stack/density bound by the e2e guard. Dilemma turns (1, 5, 8, 10) still cost
+  ~0.9 s of dismissal even with an instant driver.
+- Playback (≈7.2 s at 1×) remains ~95 % of the cycle. **Proposal for the owner,
+  no change made:** the default stays 1×; the numbers show playback, not
+  dialogs, is the dominant term, so a "skip playback after turn N" or 2×
+  default would be the lever with real effect (≈7.2 s → ≈3.6 s per turn).
