@@ -101,7 +101,11 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
   }
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(
+    process.env.PACE_CHROMIUM_EXECUTABLE
+      ? { executablePath: process.env.PACE_CHROMIUM_EXECUTABLE }
+      : {},
+  );
   try {
     return await run(browser, url);
   } finally {
