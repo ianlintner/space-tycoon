@@ -1,0 +1,214 @@
+{
+  "label": "before",
+  "commit": "3552413",
+  "date": "2026-12-06T05:58:36.240Z",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "machine": "AMD Ryzen 7 255 w/ Radeon 780M Graphics x16, linux 7.2.15-1-omarchy, node v26.13.1",
+  "browser": "chromium 159.0.8154.6",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "seed": 287568,
+  "pageErrors": [],
+  "turns": [
+    {
+      "n": 1,
+      "gameTurn": 1,
+      "endTurnToSimMs": 877,
+      "playbackMs": 6554,
+      "reportToDismissMs": 0,
+      "dismissToReadyMs": 835,
+      "totalCycleMs": 8266,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["dialogue"],
+      "modalSummaries": ["GameHUDScene|dialogue|DIRECT TRANSMISSION/Rex"],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 2,
+      "gameTurn": 2,
+      "endTurnToSimMs": 105,
+      "playbackMs": 7279,
+      "reportToDismissMs": 66,
+      "dismissToReadyMs": 1475,
+      "totalCycleMs": 8925,
+      "blockingModals": 3,
+      "blockingModalsExclReport": 2,
+      "modalKeys": ["communication", "dialogue"],
+      "modalSummaries": [
+        "GameHUDScene|communication|Commander Sable/Director of Strategic Research",
+        "GameHUDScene|dialogue|INTERNAL MEMORANDUM/Dr. Chen"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 3,
+      "gameTurn": 3,
+      "endTurnToSimMs": 142,
+      "playbackMs": 7297,
+      "reportToDismissMs": 57,
+      "dismissToReadyMs": 112,
+      "totalCycleMs": 7609,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 1
+    },
+    {
+      "n": 4,
+      "gameTurn": 4,
+      "endTurnToSimMs": 89,
+      "playbackMs": 5587,
+      "reportToDismissMs": 57,
+      "dismissToReadyMs": 110,
+      "totalCycleMs": 5844,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 1
+    },
+    {
+      "n": 5,
+      "gameTurn": 5,
+      "endTurnToSimMs": 77,
+      "playbackMs": 5513,
+      "reportToDismissMs": 131,
+      "dismissToReadyMs": 1626,
+      "totalCycleMs": 7347,
+      "blockingModals": 3,
+      "blockingModalsExclReport": 2,
+      "modalKeys": ["dialogue", "communication"],
+      "modalSummaries": [
+        "GameHUDScene|dialogue|DIRECT TRANSMISSION/Rex",
+        "GameHUDScene|communication|Kael Onaga/Pareto Dynamics"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 6,
+      "gameTurn": 6,
+      "endTurnToSimMs": 163,
+      "playbackMs": 7151,
+      "reportToDismissMs": 60,
+      "dismissToReadyMs": 149,
+      "totalCycleMs": 7524,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 2
+    },
+    {
+      "n": 7,
+      "gameTurn": 7,
+      "endTurnToSimMs": 174,
+      "playbackMs": 7158,
+      "reportToDismissMs": 129,
+      "dismissToReadyMs": 121,
+      "totalCycleMs": 7582,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 8,
+      "gameTurn": 8,
+      "endTurnToSimMs": 90,
+      "playbackMs": 7272,
+      "reportToDismissMs": 64,
+      "dismissToReadyMs": 1704,
+      "totalCycleMs": 9130,
+      "blockingModals": 3,
+      "blockingModalsExclReport": 2,
+      "modalKeys": ["dialogue", "communication"],
+      "modalSummaries": [
+        "GameHUDScene|dialogue|DIRECT TRANSMISSION/Rex",
+        "GameHUDScene|communication|Elin Vex/Helix Holdings"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 3
+    },
+    {
+      "n": 9,
+      "gameTurn": 9,
+      "endTurnToSimMs": 161,
+      "playbackMs": 7232,
+      "reportToDismissMs": 65,
+      "dismissToReadyMs": 108,
+      "totalCycleMs": 7567,
+      "blockingModals": 1,
+      "blockingModalsExclReport": 0,
+      "modalKeys": [],
+      "modalSummaries": [],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 1
+    },
+    {
+      "n": 10,
+      "gameTurn": 10,
+      "endTurnToSimMs": 87,
+      "playbackMs": 7244,
+      "reportToDismissMs": 0,
+      "dismissToReadyMs": 717,
+      "totalCycleMs": 8047,
+      "blockingModals": 2,
+      "blockingModalsExclReport": 1,
+      "modalKeys": ["communication"],
+      "modalSummaries": [
+        "GameHUDScene|communication|Hess Halloran/Vector Solutions"
+      ],
+      "endTurnConfirmDialogs": 0,
+      "adviserMessages": 0,
+      "toasts": 1
+    }
+  ],
+  "stats": {
+    "endTurnToSimMs": {
+      "p50": 105,
+      "p95": 877,
+      "max": 877
+    },
+    "playbackMs": {
+      "p50": 7158,
+      "p95": 7297,
+      "max": 7297
+    },
+    "reportToDismissMs": {
+      "p50": 60,
+      "p95": 131,
+      "max": 131
+    },
+    "dismissToReadyMs": {
+      "p50": 149,
+      "p95": 1704,
+      "max": 1704
+    },
+    "totalCycleMs": {
+      "p50": 7582,
+      "p95": 9130,
+      "max": 9130
+    }
+  }
+}
