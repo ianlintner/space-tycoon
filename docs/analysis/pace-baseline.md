@@ -180,3 +180,94 @@ none · T10 dilemma.
   no change made:** the default stays 1×; the numbers show playback, not
   dialogs, is the dominant term, so a "skip playback after turn N" or 2×
   default would be the lever with real effect (≈7.2 s → ≈3.6 s per turn).
+
+## After ST-PACE (final, ticket 3)
+
+The permanent spec is [e2e/pace.spec.ts](../../e2e/pace.spec.ts). It plays
+`PACE_TURNS` turns (default 3; acceptance 10), logs the phase table and the
+deepest blocking-modal stack per turn, and samples `requestAnimationFrame`
+deltas in-page for ≥5 s during 1× playback and idle HUD. On software GL it
+annotates the skip and prints `software-gl: skipped`; on real hardware it
+asserts p95 frame time ≤ 20 ms (~50 fps). Later turns use the real Skip button
+only when `CI` is set, to bound shard time.
+
+The final timing rerun is
+`node scripts/pace-timing.mjs --turns 10 --label after --json docs/analysis/pace-final-after.json`
+on commit `6a78f77`, seed 942128, renderer
+`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`.
+Raw data: [pace-baseline.json](pace-baseline.json) (before),
+[pace-after.json](pace-after.json) (ST-PACE-2 run),
+[pace-final-after.json](pace-final-after.json) (this run).
+
+### Before vs after — p50 / p95 (ms, 10 turns, 1×)
+
+| Phase          | Before p50 | Before p95 | After p50 | After p95 |
+| -------------- | ---------- | ---------- | --------- | --------- |
+| End Turn→Sim   | 105        | 877        | 77        | 210       |
+| Playback       | 7158       | 7297       | 7391      | 7444      |
+| Report→dismiss | 60         | 131        | 61        | 120       |
+| Dismiss→ready  | 149        | 1704       | 491       | 760       |
+| Total cycle    | 7582       | 9130       | 8019      | 8343      |
+
+Honest reading: playback remains ~92 % of the cycle and is _slower_ in this
+run by ~230 ms; total-cycle p50 is ~440 ms higher. Run-to-run spread on the
+same build has already been 500+ ms, and the wizard picks a different seed
+each run (before 287568, this run 942128), so this is noise, not a regression
+or an improvement from ST-PACE-2. The only structural change remains the
+interruption bound below and in `e2e/modal-stacking.spec.ts`.
+
+### Interruptions
+
+- Before: one extra blocking modal on turns 1 and 10; two extras on turns 2,
+  5 and 8 — 5/10 turns with more than one blocking modal at once.
+- After (ST-PACE-2 run, seed 625549): at most one extra every turn; 5/10 turns
+  still carry one.
+- Final after (seed 942128): extras on turns 1, 2, 4, 5, 6, 7, 8 — 7/10 turns
+  carry exactly one, never two. The highest stack depth observed in the
+  10-turn e2e run was 1 (`maxModals` column of the printed phase table).
+- Turn-to-turn variation is random; the enforced invariant is the depth bound
+  (≤ 1 blocking modal at a time), not the rate.
+
+### FPS / real-hardware number
+
+No real GPU is available on this lane: `/dev/dri` does not exist, and every
+Chromium launch variant reported a software renderer:
+
+| Launch flags                                                        | `WEBGL_debug_renderer_info`                                                                    |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| default                                                             | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+| `--enable-gpu --ignore-gpu-blocklist --use-angle=vulkan`            | `ANGLE (Mesa, Vulkan 1.4.305 (llvmpipe (LLVM 19.1.7 256 bits) (0x00000000)), llvmpipe)`        |
+| `--enable-gpu --ignore-gpu-blocklist --use-gl=angle --use-angle=gl` | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+| `--enable-gpu --ignore-gpu-blocklist --use-gl=egl`                  | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+
+`PACE_GPU=1` exercises the hardware path (GPU flags + headed/executable
+override if needed) and still reports SwiftShader here. Therefore **no real
+hardware p50/p95/fps number was obtainable**: the FPS assertion is skipped with
+an explicit annotation and `software-gl: skipped`. No GPU runner or paid
+service was provisioned. On real hardware the spec requires p95 frame time
+≤ 20 ms (~50 fps) in both playback and idle samples.
+
+### Chunk split
+
+`scripts/first-interactive.mjs` builds with `--base=/space-tycoon/`, serves
+`vite preview` and opens three cold incognito contexts per variant (HTTP cache
+disabled). The signal is navigation start → canvas present + two painted
+frames, the earliest observable input-ready point in a production build
+(`__sft` is DEV-only, so "MainMenuScene active" cannot be queried there).
+
+Trial split: `build.rollupOptions.output.manualChunks` with a `phaser` chunk
+(`node_modules/phaser`) and a `news-data` chunk
+(`src/generation/news/flavorTemplates.ts`).
+
+| Variant             | Run 1 | Run 2 | Run 3 | Median     | Chunks (main build)                                                                                  |
+| ------------------- | ----- | ----- | ----- | ---------- | ---------------------------------------------------------------------------------------------------- |
+| Before (no split)   | 814   | 697   | 725   | **725 ms** | `main` 1343.85 kB, `src` 1616.39 kB, `styleguide` 38.46 kB                                           |
+| After (trial split) | 780   | 719   | 722   | **722 ms** | `phaser` 1352.82 kB, `main` 836.36 kB, `news-data` 509.55 kB, `src` 261.00 kB, `styleguide` 38.52 kB |
+
+Decision: **reverted**. The 3 ms median difference is inside run-to-run noise
+(the slowest "after" run is slower than the fastest "before" run) and the split
+adds two extra blocking requests without removing the >500 kB warning
+(Phaser alone is still 1.35 MB). Since it did not measurably improve
+first-interactive, the hub copy list is untouched: the built output still has
+the same three JS entry chunks at the same paths. `npx playwright test -c
+playwright.subpath.config.ts` remains green on the reverted build (3 passed).

@@ -12,6 +12,7 @@ export default [
   {
     ignores: [
       "dist/**",
+      "dist-fi-*/**",
       "node_modules/**",
       "e2e/**",
       "scripts/**",

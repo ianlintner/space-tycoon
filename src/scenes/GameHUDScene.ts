@@ -247,6 +247,17 @@ export class GameHUDScene extends Phaser.Scene {
   /** True while the post-Review dialogue queue is being drained; freezes nav. */
   private drainingDialogues = false;
 
+  /**
+   * True from the moment an R&D chief intro is scheduled until its modal is
+   * dismissed. Guards the inverse of `drainingDialogues`: the post-Review
+   * dialogue drain (and flavour news) must not open on top of the intro, just
+   * as the intro must not open on top of a drain. Without this, the intro's
+   * `communication` layer and a drained `dialogue` layer have distinct keys and
+   * `SceneUiDirector.openLayer` does not dedupe across them, so the two block
+   * modals stack (ST-PACE-2 "≤1 blocking modal" violation).
+   */
+  private rdIntroPending = false;
+
   /** True when a required dilemma/choice modal was drained for this turn (ST-PACE-2). */
   private dilemmaShownThisTurn = false;
 
@@ -1270,13 +1281,22 @@ export class GameHUDScene extends Phaser.Scene {
     chief: import("../game/adviser/RdChiefs.ts").RdChief,
     attempt = 0,
   ): void {
-    if (attempt > 20) return; // ~8s of waiting; give up rather than spam
+    if (attempt > 20) {
+      // Give up rather than spam; release the pending lock so the drain is
+      // not permanently deferred by an intro that will never open.
+      this.rdIntroPending = false;
+      return; // ~8s of waiting
+    }
     const busy =
       this.drainingDialogues ||
       this.sceneUi.hasAnyLayer() ||
       this.ambassadorGreetingShowing ||
       this.rivalMessageShowing;
     const delay = attempt === 0 ? 600 : 400;
+    // Mark the intro pending up front so a concurrent dialogue drain (which
+    // only checks `drainingDialogues`) can see it and defer before either
+    // modal opens. Cleared when the intro modal is dismissed.
+    this.rdIntroPending = true;
     this.time.delayedCall(delay, () => {
       if (busy && this.sceneUi.hasAnyLayer()) {
         this.scheduleRdIntro(chief, attempt + 1);
@@ -1289,12 +1309,23 @@ export class GameHUDScene extends Phaser.Scene {
         return;
       }
       const adviser = new RdAdviser(this, this.sceneUi, chief);
-      adviser.introduce(() => this.switchContentScene("TechTreeScene"));
+      adviser.introduce(() => {
+        this.rdIntroPending = false;
+        this.switchContentScene("TechTreeScene");
+        // Re-drain any dialogues deferred while the intro was pending, so a
+        // queued dilemma/news beat is not silently dropped on this turn.
+        void this.maybeDrainDialogueQueue();
+      });
     });
   }
 
   private async maybeDrainDialogueQueue(): Promise<void> {
     if (this.drainingDialogues) return;
+    // Defer while an R&D chief intro is scheduled or showing: its
+    // `communication` modal and a drained `dialogue` modal use distinct layer
+    // keys, so without this they stack into two simultaneous blocking modals
+    // (ST-PACE-2 ≤1 bound). The intro's dismiss re-triggers the drain.
+    if (this.rdIntroPending) return;
     const state = gameStore.getState();
     this.dilemmaShownThisTurn = false;
     const hasDialogue =
@@ -1346,8 +1377,10 @@ export class GameHUDScene extends Phaser.Scene {
   private openNewsDialogue(
     item: import("../generation/news/types.ts").TickerItem,
   ): void {
-    // Don't layer a flavor news item on top of a required dilemma drain.
-    if (this.drainingDialogues) return;
+    // Don't layer a flavor news item on top of a required dilemma drain — or
+    // on top of an R&D intro, whose `communication` modal uses a distinct
+    // layer key and would otherwise stack (ST-PACE-2 ≤1 blocking-modal bound).
+    if (this.drainingDialogues || this.rdIntroPending) return;
     const audio = getAudioDirector();
     const speaker = newsSpeakerFor(item.category, "standby");
     const request: DialogueRequest = {
