@@ -200,20 +200,37 @@ test.describe("Full loop", () => {
     const isOver = async () =>
       (await sft.state<{ gameOver: boolean }>()).gameOver;
     while (!(await isOver()) && Date.now() < deadline) {
-      for (let k = 0; k < 6; k++) {
-        const w = await sft.list();
-        const c = w.find(
-          (x) =>
-            x.enabled &&
-            x.visible &&
-            /^(btn-continue|modal-ok|btn-accept|btn-ok)/.test(x.testId),
-        );
-        if (!c) break;
-        await sft.click(c.testId);
-        await page.waitForTimeout(400);
-      }
+      // Clicking "End Turn" with no active routes opens the confirmation
+      // modal (`modal-end-turn-confirm-ok`); confirming it hands off to
+      // SimPlaybackScene, i.e. it *is* the end-turn click for that turn.
+      let confirmedEndTurn = false;
+      const dismissBlockers = async () => {
+        for (let k = 0; k < 6; k++) {
+          const w = await sft.list();
+          const c = w.find(
+            (x) =>
+              x.enabled &&
+              x.visible &&
+              /^(btn-continue|btn-accept|btn-ok|modal-ok|modal-.*-ok)/.test(
+                x.testId,
+              ),
+          );
+          if (!c) break;
+          if (c.testId === "modal-end-turn-confirm-ok") {
+            confirmedEndTurn = true;
+          }
+          await sft.click(c.testId);
+          await page.waitForTimeout(400);
+        }
+      };
       const before = (await sft.state<{ turn: number }>()).turn;
-      if (await sft.actions.endTurn()) {
+      await dismissBlockers();
+      let clickedEndTurn = confirmedEndTurn;
+      if (!confirmedEndTurn && (await sft.actions.endTurn())) {
+        clickedEndTurn = true;
+        await dismissBlockers();
+      }
+      if (clickedEndTurn) {
         realTurns++;
         await page
           .waitForFunction(
