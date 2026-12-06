@@ -17,7 +17,12 @@ import { test, expect } from "./fixtures/sft.ts";
  * All other assertions (phase hand-offs, modal bound) still run.
  *
  * Use PACE_GPU=1 to launch Chromium with hardware-GPU flags on lab hardware
- * (headed if needed via the standard Playwright --headed flag).
+ * (headed if needed via the standard Playwright --headed flag). Note that
+ * PACE_CHROMIUM_EXECUTABLE (a custom executable path, honoured standalone by
+ * scripts/first-interactive.mjs and scripts/pace-timing.mjs) is also gated
+ * behind PACE_GPU=1 here: it is only applied when the GPU launch path is
+ * active, because its sole purpose in this spec is to pin the GPU launch to a
+ * specific Chromium build on lab hardware.
  */
 
 const VIEWPORT = { width: 1280, height: 720 };
@@ -434,6 +439,11 @@ test.describe("Pace (ST-PACE)", () => {
       const idleDeadline = Date.now() + 180_000;
       let tReady: number | undefined;
       for (;;) {
+        // Bound the loop up front so the `continue` below (a failed idle
+        // recheck that goes back to the top) still hits the deadline instead
+        // of only the 900 s test timeout.
+        if (Date.now() > idleDeadline)
+          throw new Error(`turn ${n}: idle timed out`);
         const s = await snapshot();
         maxBlockingModals = Math.max(maxBlockingModals, s.modals);
         expect(
@@ -455,8 +465,6 @@ test.describe("Pace (ST-PACE)", () => {
           continue;
         }
         if (s.gameOver) break;
-        if (Date.now() > idleDeadline)
-          throw new Error(`turn ${n}: idle timed out`);
         if (!(await dismissOne(s))) await page.waitForTimeout(100);
       }
       const after = await snapshot();
