@@ -1,5 +1,53 @@
 import { describe, it, expect } from "vitest";
 import { isInDistanceBand, matchesScopeBand } from "../routesFinderFilters.ts";
+import {
+  getFinderLayoutMetrics,
+  getFinderRangeLabel,
+  planFinderColumns,
+  visibleFinderRows,
+} from "../routesFinderLayout.ts";
+
+describe("Route Finder legibility layout", () => {
+  it("drops secondary columns on a phone landscape canvas", () => {
+    const compact = planFinderColumns(780, true);
+    const full = planFinderColumns(840, false);
+    expect(compact.showEmpire).toBe(false);
+    expect(compact.showTariff).toBe(false);
+    expect(compact.showPrice).toBe(false);
+    expect(compact.showDist).toBe(false);
+    expect(compact.widths.origin).toBeGreaterThan(full.widths.origin);
+    expect(compact.widths.destination).toBeGreaterThan(full.widths.destination);
+    expect(compact.widths.profit).toBeGreaterThan(80);
+    expect(full.showEmpire && full.showTariff && full.showPrice).toBe(true);
+  });
+
+  it("keeps From/To separated by at least 16px of cell padding", () => {
+    for (const compact of [true, false]) {
+      const plan = planFinderColumns(780, compact);
+      expect(plan.widths.origin - 16).toBeGreaterThan(0);
+      expect(plan.widths.destination - 16).toBeGreaterThan(0);
+    }
+  });
+
+  it("flows filters into one row only on short canvases", () => {
+    const phone = getFinderLayoutMetrics(378, 780, 450);
+    const desktop = getFinderLayoutMetrics(648, 840, 720);
+    expect(phone.short).toBe(true);
+    expect(phone.filterRows).toBe(1);
+    expect(desktop.filterRows).toBe(2);
+    expect(phone.finderTableHeight).toBeGreaterThanOrEqual(170);
+    expect(desktop.finderTableHeight).toBeGreaterThanOrEqual(390);
+    const sum = Object.values(phone.dropdownWidths).reduce((a, b) => a + b, 0);
+    expect(sum + 8 * 4).toBeLessThanOrEqual(780);
+  });
+
+  it("shows a range hint only when rows exceed the viewport", () => {
+    expect(getFinderRangeLabel(92, 11)).toBe("Showing 1–11 of 92 · Scroll ↕");
+    expect(getFinderRangeLabel(8, 11)).toBeNull();
+    expect(visibleFinderRows(126)).toBe(2);
+    expect(visibleFinderRows(234)).toBe(6);
+  });
+});
 
 describe("isInDistanceBand", () => {
   it("returns true for any distance when band is null", () => {

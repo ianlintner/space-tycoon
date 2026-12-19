@@ -1,0 +1,154 @@
+/**
+ * Pure layout helpers for the Route Finder table.
+ *
+ * Kept free of Phaser imports so the column/range decisions can be unit-tested
+ * in Node. RoutesScene consumes the returned metrics for both initial layout
+ * and relayout(), so the two paths cannot drift.
+ */
+
+/** A phone-landscape virtual canvas is much shorter than a desktop one. */
+export const SHORT_LAYOUT_MAX_HEIGHT = 520;
+
+/** Below this virtual width the sidebar is hidden (see Layout.isCompact). */
+export const COMPACT_LAYOUT_MAX_WIDTH = 1100;
+
+export interface FinderColumnPlan {
+  /** Effective pixel width after DataTable's proportional fill. */
+  widths: Record<string, number>;
+  showEmpire: boolean;
+  showTariff: boolean;
+  showPrice: boolean;
+  showDist: boolean;
+}
+
+/**
+ * Column widths are authored at a 620px base and scaled by DataTable to fill
+ * the real viewport. Compact mode drops secondary columns (Empire, Tariff,
+ * Price, Dist) so From/To/Cargo/Profit/turn keep readable, tappable widths on
+ * a phone in landscape.
+ */
+export function planFinderColumns(
+  innerWidth: number,
+  compact: boolean,
+): FinderColumnPlan {
+  const base: Record<string, number> = compact
+    ? {
+        origin: 132,
+        destination: 132,
+        cargo: 88,
+        restricted: 22,
+        trend: 24,
+        profit: 96,
+      }
+    : {
+        origin: 84,
+        destination: 84,
+        empire: 110,
+        cargo: 74,
+        restricted: 22,
+        tariff: 58,
+        price: 65,
+        trend: 24,
+        dist: 36,
+        profit: 88,
+      };
+  // DataTable reserves 4px for its legacy scrollbar and scales all columns
+  // proportionally to fill the remainder when no column declares `flex`.
+  const usable = Math.max(1, innerWidth - 4);
+  const total = Object.values(base).reduce((sum, w) => sum + w, 0);
+  const scale = total > usable ? 1 : usable / total;
+  const widths: Record<string, number> = {};
+  for (const [key, w] of Object.entries(base)) {
+    widths[key] = Math.floor(w * scale);
+  }
+  return {
+    widths,
+    showEmpire: !compact,
+    showTariff: !compact,
+    showPrice: !compact,
+    showDist: !compact,
+  };
+}
+
+export interface FinderLayoutMetrics {
+  short: boolean;
+  summaryHeight: number;
+  /** Two filter rows on desktop, one compact row on short canvases. */
+  filterRows: number;
+  dropdownWidths: {
+    cargo: number;
+    distance: number;
+    scope: number;
+    empire: number;
+    search: number;
+  };
+  finderTableTop: number;
+  finderTableHeight: number;
+  activeTableTop: number;
+  activeTableHeight: number;
+}
+
+/**
+ * Recompute both tabs' table geometry. `contentTop` is relative to the tab
+ * content container; `contentHeight` is the panel height. The constants match
+ * the chrome in RoutesScene.create() (tab strip 40, button row 52, pad 8).
+ */
+export function getFinderLayoutMetrics(
+  contentHeight: number,
+  innerWidth: number,
+  gameHeight: number,
+): FinderLayoutMetrics {
+  const short = gameHeight < SHORT_LAYOUT_MAX_HEIGHT;
+  const summaryHeight = short ? 30 : 50;
+  const filterRows = short ? 1 : 2;
+  const dropdownWidths = short
+    ? { cargo: 108, distance: 110, scope: 112, empire: 160, search: 150 }
+    : { cargo: 130, distance: 145, scope: 145, empire: 215, search: 180 };
+  // Keep the five controls inside the inner width on very narrow canvases.
+  const dropGap = 8;
+  const available = Math.max(1, innerWidth - dropGap * 4);
+  const sum = Object.values(dropdownWidths).reduce((a, b) => a + b, 0);
+  const scale = sum > available ? available / sum : 1;
+  const fittedWidths = {
+    cargo: Math.floor(dropdownWidths.cargo * scale),
+    distance: Math.floor(dropdownWidths.distance * scale),
+    scope: Math.floor(dropdownWidths.scope * scale),
+    empire: Math.floor(dropdownWidths.empire * scale),
+    search: Math.floor(dropdownWidths.search * scale),
+  };
+  const filterY = summaryHeight - 4;
+  const dropH = 28;
+  const finderTableTop =
+    filterY + dropH * filterRows + (filterRows === 1 ? 8 : 4 + 8);
+  const chrome = 38 + 40 + 52 + 8;
+  return {
+    short,
+    summaryHeight,
+    filterRows,
+    dropdownWidths: fittedWidths,
+    finderTableTop,
+    finderTableHeight: Math.max(64, contentHeight - chrome - finderTableTop),
+    activeTableTop: summaryHeight,
+    activeTableHeight: Math.max(64, contentHeight - chrome - summaryHeight),
+  };
+}
+
+/**
+ * Range text shown next to the table header. The first number is the first
+ * displayed row; the second is the last row that can fit in the viewport.
+ * Returns null when every displayed row is already visible.
+ */
+export function getFinderRangeLabel(
+  displayedRows: number,
+  visibleRows: number,
+): string | null {
+  if (displayedRows <= 0 || visibleRows <= 0) return null;
+  if (displayedRows <= visibleRows) return null;
+  const last = Math.min(displayedRows, Math.max(1, visibleRows));
+  return `Showing 1–${last} of ${displayedRows} · Scroll ↕`;
+}
+
+/** Number of whole 32px data rows that fit below the table header. */
+export function visibleFinderRows(tableHeight: number): number {
+  return Math.max(1, Math.floor((tableHeight - 36) / 32));
+}

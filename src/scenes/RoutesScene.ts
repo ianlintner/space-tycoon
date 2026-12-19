@@ -77,6 +77,17 @@ import {
 } from "../game/diplomacy/StandingTags.ts";
 import type { GalaxyMapScene } from "./GalaxyMapScene.ts";
 import type { GameHUDScene } from "./GameHUDScene.ts";
+import {
+  getFinderLayoutMetrics,
+  getFinderRangeLabel,
+  planFinderColumns,
+  visibleFinderRows,
+  COMPACT_LAYOUT_MAX_WIDTH,
+} from "./routesFinderLayout.ts";
+import type {
+  FinderColumnPlan,
+  FinderLayoutMetrics,
+} from "./routesFinderLayout.ts";
 
 function formatCash(n: number): string {
   const sign = n < 0 ? "-" : "";
@@ -99,13 +110,8 @@ function trendArrow(trend: "rising" | "stable" | "falling"): string {
   return "\u25C6";
 }
 
-/** Route-finder Empire column bounds (px). Max fits a 24-character name. */
+/** Route-finder Empire column bounds (px). Min is a fallback for narrow panels. */
 const EMPIRE_COL_MIN_W = 60;
-const EMPIRE_COL_MAX_W = 200;
-/** Combined width of every finder column except Empire. */
-const FINDER_OTHER_COLS_W = 514;
-/** Empire filter dropdown: wide enough for a 24-character name + arrow. */
-const EMPIRE_DROPDOWN_W = 215;
 /** Cell padding inside the Empire column. */
 const EMPIRE_COL_SLACK = 16;
 
@@ -129,6 +135,15 @@ export class RoutesScene extends Phaser.Scene {
   private finderTable!: DataTable;
   private finderScrollFrame!: ScrollFrame;
   private finderSummary!: Phaser.GameObjects.Text;
+  private finderRange!: Phaser.GameObjects.Text;
+  private scrollTrack!: Phaser.GameObjects.Rectangle;
+  private scrollThumb!: Phaser.GameObjects.Rectangle;
+  private finderScrollTop = 0;
+  private finderDisplayedRows = 0;
+  private finderLayout!: FinderLayoutMetrics;
+  private finderColumns!: FinderColumnPlan;
+  private finderContentRef!: Phaser.GameObjects.Container;
+  private canvasWheelHandler: ((e: WheelEvent) => void) | null = null;
   private opportunities: RouteOpportunity[] = [];
   private finderCargoFilter: CargoTypeValue | null = null;
   private finderDistanceBand: DistanceBand = null;
@@ -210,12 +225,20 @@ export class RoutesScene extends Phaser.Scene {
       height: this.miniMapHeight,
       depth: 0,
     });
-    this.portrait.updatePortrait("planet", 0, "Route Command", [], {
-      planetType: "frontier",
-    });
-
+    this.portrait.updatePortrait(
+      "planet",
+      0,
+      "Route Command",
+      [
+        { label: "", value: "Pick a route in the" },
+        { label: "", value: "table to see cargo," },
+        { label: "", value: "tariff and profit." },
+      ],
+      { planetType: "frontier" },
+    );
     // ── Build tab content containers ──
     const finderContent = this.add.container(0, 0);
+    this.finderContentRef = finderContent;
     const activeContent = this.add.container(0, 0);
 
     // ── Main Panel with TabGroup ──
@@ -250,33 +273,53 @@ export class RoutesScene extends Phaser.Scene {
 
     const contentInnerX = 12;
     const contentInnerW = panelW - 24;
-    const tabBarHeight = 40; // theme.button.height
-    const summaryHeight = 50;
-    const buttonAreaHeight = 52; // 8px gap + 40px button + 4px pad
+    this.finderLayout = getFinderLayoutMetrics(
+      panelH,
+      contentInnerW,
+      L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+    );
+    this.finderColumns = planFinderColumns(
+      contentInnerW,
+      L.gameWidth < COMPACT_LAYOUT_MAX_WIDTH,
+    );
+    const summaryHeight = this.finderLayout.summaryHeight;
+    const short = this.finderLayout.short;
 
-    // Two layout slots are computed below from the actual flowed bottom of the
-    // filter rows (which can wrap to extra lines at narrow widths). Initialize
-    // here as `let` so the assignments inside the filter-rows block below feed
-    // back into table sizing.
-    let tableTop = tabContentY + summaryHeight; // updated after rows flow
-    let tableHeight = panelH - 38 - tabBarHeight - buttonAreaHeight - 8;
+    // Both tabs' table slots come from the shared pure layout helper so
+    // create() and relayout() always agree.
+    let tableTop = tabContentY + summaryHeight;
+    let tableHeight = this.finderLayout.activeTableHeight;
 
     // ════════════════════════════════════════════════════════════════
     // TAB 0 — ROUTE FINDER
     // ════════════════════════════════════════════════════════════════
 
+    const secondaryColor = colorToString(getTheme().color.text.secondary);
     this.finderSummary = this.add.text(
       contentInnerX,
-      tabContentY + 8,
-      "Scanning all possible routes... Select a route and press Enter to create it.",
+      tabContentY + 6,
+      short
+        ? "Select a route · Enter to create"
+        : "Scanning all possible routes... Select a route and press Enter to create it.",
       {
         fontSize: `${getTheme().fonts.caption.size}px`,
         fontFamily: getTheme().fonts.caption.family,
-        color: colorToString(getTheme().colors.textDim),
-        wordWrap: { width: contentInnerW },
+        color: secondaryColor,
+        wordWrap: { width: contentInnerW - 270 },
       },
     );
     finderContent.add(this.finderSummary);
+
+    // Row-range / scroll affordance. Kept in the summary band so it never
+    // competes with table cell text, and hidden when every row fits.
+    this.finderRange = this.add
+      .text(contentInnerX + contentInnerW, tabContentY + 6, "", {
+        fontSize: `${getTheme().fonts.caption.size}px`,
+        fontFamily: getTheme().fonts.caption.family,
+        color: colorToString(getTheme().color.accent.info),
+      })
+      .setOrigin(1, 0);
+    finderContent.add(this.finderRange);
 
     // ── Filter dropdowns (cargo / distance / scope / empire) ──
     // Two compact rows of two dropdowns replace the previous four button rows,
@@ -284,6 +327,17 @@ export class RoutesScene extends Phaser.Scene {
     const filterY = tabContentY + summaryHeight - 4;
     const dropH = 28;
     const dropGap = 8;
+    const dw = this.finderLayout.dropdownWidths;
+    // One row on phone-landscape canvases; two rows on desktop.
+    const row2Y = short ? filterY : filterY + dropH + 4;
+    const distX = contentInnerX + dw.cargo + dropGap;
+    const scopeX = short ? distX + dw.distance + dropGap : contentInnerX;
+    const empireX = short
+      ? scopeX + dw.scope + dropGap
+      : contentInnerX + dw.scope + dropGap;
+    const searchX = short
+      ? empireX + dw.empire + dropGap
+      : empireX + dw.empire + dropGap;
 
     // Row 1 — Cargo type
     const allCargoFilters: Array<{
@@ -299,7 +353,7 @@ export class RoutesScene extends Phaser.Scene {
     const cargoDropdown = new Dropdown(this, {
       x: contentInnerX,
       y: filterY,
-      width: 130,
+      width: dw.cargo,
       height: dropH,
       fontSize: 11,
       options: allCargoFilters.map((f) => ({
@@ -323,9 +377,9 @@ export class RoutesScene extends Phaser.Scene {
       { label: "Long (>150)", value: "long" },
     ];
     const distDropdown = new Dropdown(this, {
-      x: contentInnerX + 130 + dropGap,
+      x: distX,
       y: filterY,
-      width: 145,
+      width: dw.distance,
       height: dropH,
       fontSize: 11,
       options: distanceBands.map((b) => ({
@@ -348,9 +402,9 @@ export class RoutesScene extends Phaser.Scene {
       { label: "Galactic", value: "galactic" },
     ];
     const scopeDropdown = new Dropdown(this, {
-      x: contentInnerX,
-      y: filterY + dropH + 4,
-      width: 145,
+      x: scopeX,
+      y: row2Y,
+      width: dw.scope,
       height: dropH,
       fontSize: 11,
       options: scopeBands.map((s) => ({
@@ -380,9 +434,9 @@ export class RoutesScene extends Phaser.Scene {
       ),
     );
     const empireDropdown = new Dropdown(this, {
-      x: contentInnerX + 145 + dropGap,
-      y: filterY + dropH + 4,
-      width: EMPIRE_DROPDOWN_W,
+      x: empireX,
+      y: row2Y,
+      width: dw.empire,
       height: dropH,
       fontSize: 11,
       options: empireOptions,
@@ -400,9 +454,9 @@ export class RoutesScene extends Phaser.Scene {
     // The same suggestion list also offers click-to-jump for fast picking
     // when the player remembers a name but not its empire.
     const systemSearch = new AutocompleteInput(this, {
-      x: contentInnerX + 145 + dropGap + EMPIRE_DROPDOWN_W + dropGap,
-      y: filterY + dropH + 4,
-      width: 180,
+      x: searchX,
+      y: row2Y,
+      width: dw.search,
       height: dropH,
       placeholder: "System search…",
       getSuggestions: (query) => {
@@ -429,20 +483,12 @@ export class RoutesScene extends Phaser.Scene {
     });
     finderContent.add(systemSearch);
 
-    // Finder table starts just below the two filter rows.
-    const finderTableTop = filterY + dropH + 4 + dropH + 8;
-    const finderTableHeight =
-      panelH -
-      38 -
-      tabBarHeight -
-      (finderTableTop - tabContentY) -
-      buttonAreaHeight -
-      8;
+    const finderTableTop = this.finderLayout.finderTableTop;
+    const finderTableHeight = this.finderLayout.finderTableHeight;
 
     // Active-routes tab has a fixed header area (summary + hint texts only).
-    const activeTableTop = tabContentY + summaryHeight;
-    const activeTableHeight =
-      panelH - 38 - tabBarHeight - summaryHeight - buttonAreaHeight - 8;
+    const activeTableTop = tabContentY + this.finderLayout.activeTableTop;
+    const activeTableHeight = this.finderLayout.activeTableHeight;
 
     // Feed the shared variables still referenced by routeTable / buttons below.
     tableTop = activeTableTop;
@@ -464,13 +510,20 @@ export class RoutesScene extends Phaser.Scene {
 
     // The Empire column takes whatever width the other columns leave over
     // (up to a full 24-character name) so names are shown whole, not sliced.
-    this.finderEmpireColW = Math.max(
-      EMPIRE_COL_MIN_W,
-      Math.min(
-        EMPIRE_COL_MAX_W,
-        contentInnerW - (FINDER_OTHER_COLS_W + EMPIRE_COL_SLACK),
-      ),
-    );
+    const cw = this.finderColumns.widths;
+    this.finderEmpireColW = cw.empire ?? EMPIRE_COL_MIN_W;
+    const fitCell = (value: unknown, width: number): string => {
+      const text = String(value ?? "");
+      const font = getTheme().fonts.body;
+      const maxChars = Math.max(
+        1,
+        Math.floor((width - 16) / (font.size * 0.62)),
+      );
+      return text.length <= maxChars
+        ? text
+        : `${text.slice(0, Math.max(1, maxChars - 1))}\u2026`;
+    };
+    const plan = this.finderColumns;
     this.finderTable = new DataTable(this, {
       x: 0,
       y: 0,
@@ -481,21 +534,34 @@ export class RoutesScene extends Phaser.Scene {
       rowTooltipFn: (row) =>
         (row["_unavailableReason"] as string | undefined) ?? null,
       columns: [
-        // Column widths sum to 632 — fits inside contentInnerW at the
-        // non-compact boundary (game width 1100 → contentInnerW ≈ 644).
-        // Trimmed from a 695-px set that clipped at narrow widths.
-        { key: "origin", label: "From", width: 84, sortable: true },
-        { key: "destination", label: "To", width: 84, sortable: true },
         {
-          key: "empire",
-          label: "Empire",
-          width: this.finderEmpireColW,
+          key: "origin",
+          label: "From",
+          width: cw.origin,
           sortable: true,
+          format: (v) => fitCell(v, cw.origin),
         },
+        {
+          key: "destination",
+          label: "To",
+          width: cw.destination,
+          sortable: true,
+          format: (v) => fitCell(v, cw.destination),
+        },
+        ...(plan.showEmpire
+          ? [
+              {
+                key: "empire",
+                label: "Empire",
+                width: cw.empire,
+                sortable: true,
+              },
+            ]
+          : []),
         {
           key: "cargo",
           label: "Cargo",
-          width: 74,
+          width: cw.cargo,
           sortable: true,
           format: (v) => getCargoShortLabel(v as string),
           iconFn: (v) => getCargoIconKey(v as string),
@@ -504,55 +570,67 @@ export class RoutesScene extends Phaser.Scene {
         {
           key: "restricted",
           label: "",
-          width: 22,
+          width: cw.restricted,
           align: "center",
           colorFn: () => getTheme().colors.loss,
         },
-        {
-          key: "tariff",
-          label: "Tariff",
-          width: 50,
-          align: "right",
-          sortable: true,
-          format: (v) =>
-            typeof v === "number" ? `${Math.round(v * 100)}%` : "\u2014",
-          colorFn: (v) => {
-            if (typeof v !== "number") return getTheme().colors.textDim;
-            if (v >= 0.15) return getTheme().colors.loss;
-            return getTheme().colors.textDim;
-          },
-        },
-        {
-          key: "price",
-          label: "Price",
-          width: 65,
-          align: "right",
-          sortable: true,
-          format: (v) => `§${(v as number).toFixed(0)}`,
-        },
+        ...(plan.showTariff
+          ? [
+              {
+                key: "tariff",
+                label: "Tariff",
+                width: cw.tariff,
+                align: "right" as const,
+                sortable: true,
+                format: (v: unknown) =>
+                  typeof v === "number" ? `${Math.round(v * 100)}%` : "\u2014",
+                colorFn: (v: unknown) => {
+                  if (typeof v !== "number") return getTheme().color.text.muted;
+                  if (v >= 0.15) return getTheme().colors.loss;
+                  return getTheme().color.text.secondary;
+                },
+              },
+            ]
+          : []),
+        ...(plan.showPrice
+          ? [
+              {
+                key: "price",
+                label: "Price",
+                width: cw.price,
+                align: "right" as const,
+                sortable: true,
+                format: (v: unknown) => `§${(v as number).toFixed(0)}`,
+              },
+            ]
+          : []),
         {
           key: "trend",
           label: "",
-          width: 24,
+          width: cw.trend,
           align: "center",
           colorFn: (v) => {
             const t = getTheme();
             if (v === "\u25B2") return t.colors.profit;
             if (v === "\u25BC") return t.colors.loss;
-            return t.colors.textDim;
+            return t.color.text.muted;
           },
         },
-        {
-          key: "dist",
-          label: "Dist",
-          width: 36,
-          align: "right",
-          sortable: true,
-        },
+        ...(plan.showDist
+          ? [
+              {
+                key: "dist",
+                label: "Dist",
+                width: cw.dist,
+                align: "right" as const,
+                sortable: true,
+              },
+            ]
+          : []),
         {
           key: "profit",
           label: "Profit/turn",
-          width: 75,
+          width: cw.profit,
           align: "right",
           sortable: true,
           format: (v) => formatCompact(v as number),
@@ -576,6 +654,37 @@ export class RoutesScene extends Phaser.Scene {
       },
     });
     this.finderScrollFrame.setContent(this.finderTable);
+
+    // Visible scrollbar for the content-sized table: ScrollFrame owns the
+    // clipping/scrolling but draws no chrome, so draw a track + thumb here.
+    const trackW = 6;
+    this.scrollTrack = this.add
+      .rectangle(
+        contentInnerX + contentInnerW - trackW,
+        finderTableTop,
+        trackW,
+        finderTableHeight,
+        getTheme().colors.scrollbarTrack,
+        0.55,
+      )
+      .setOrigin(0, 0)
+      .setVisible(false);
+    this.scrollThumb = this.add
+      .rectangle(
+        contentInnerX + contentInnerW - trackW,
+        finderTableTop,
+        trackW,
+        36,
+        getTheme().color.accent.primary,
+        0.95,
+      )
+      .setOrigin(0, 0)
+      .setVisible(false);
+    finderContent.add([this.scrollTrack, this.scrollThumb]);
+    this.finderTable.on("scrollIntoView", (range: { top: number }) => {
+      this.finderScrollTop = Math.max(range.top - 36, 0);
+      this.syncFinderScrollChrome();
+    });
 
     // Finder action buttons (laid out via flowButtonRow so they wrap if the
     // panel ever shrinks below the combined button width)
@@ -611,6 +720,38 @@ export class RoutesScene extends Phaser.Scene {
       12,
       6,
     );
+    // Primary CTA gets the accent fill/label treatment; Custom Route stays
+    // secondary so the hierarchy reads at a glance (and at phone scale).
+    this.createSelectedBtn.setActive(true);
+
+    // Track wheel-driven scrolling so the range label and thumb stay in sync
+    // with ScrollFrame (which has no public scroll-offset accessor).
+    const canvas = this.game.canvas;
+    this.canvasWheelHandler = (e: WheelEvent) => {
+      if (!this.finderContentRef?.visible) return;
+      const maxScroll = this.finderScrollFrame?.getMaxScroll() ?? 0;
+      if (maxScroll <= 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const gx = ((e.clientX - rect.left) * this.scale.width) / rect.width;
+      const gy = ((e.clientY - rect.top) * this.scale.height) / rect.height;
+      const m = this.finderScrollFrame.getWorldTransformMatrix();
+      if (
+        gx >= m.tx &&
+        gx <= m.tx + this.finderScrollFrame.width &&
+        gy >= m.ty &&
+        gy <= m.ty + this.finderScrollFrame.height
+      ) {
+        this.finderScrollTop = Phaser.Math.Clamp(
+          this.finderScrollTop + e.deltaY * 0.5,
+          0,
+          maxScroll,
+        );
+        this.syncFinderScrollChrome();
+      }
+    };
+    canvas.addEventListener("wheel", this.canvasWheelHandler, {
+      passive: true,
+    });
 
     // ════════════════════════════════════════════════════════════════
     // TAB 1 — ACTIVE ROUTES
@@ -830,6 +971,12 @@ export class RoutesScene extends Phaser.Scene {
     // Apply layout positions/sizes and register for future resizes.
     this.relayout();
     attachReflowHandler(this, () => this.relayout());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (this.canvasWheelHandler) {
+        this.game.canvas.removeEventListener("wheel", this.canvasWheelHandler);
+        this.canvasWheelHandler = null;
+      }
+    });
   }
 
   private relayout(): void {
@@ -863,32 +1010,30 @@ export class RoutesScene extends Phaser.Scene {
     this.tabGroup.setPosition(L.mainContentLeft, tabY);
     this.tabGroup.setSize(L.mainContentWidth, this.tabGroup.height);
 
-    // Recompute table sizing constants (must match create() formulas).
-    const tabBarHeight = 40;
-    const summaryHeight = 50;
-    const buttonAreaHeight = 52;
-    const dropH = 28;
-    const finderTableTop = summaryHeight - 4 + dropH + 4 + dropH + 8;
-    const finderTableHeight =
-      L.contentHeight -
-      38 -
-      tabBarHeight -
-      finderTableTop -
-      buttonAreaHeight -
-      8;
-    const activeTableTop = summaryHeight;
-    const activeTableHeight =
-      L.contentHeight -
-      38 -
-      tabBarHeight -
-      summaryHeight -
-      buttonAreaHeight -
-      8;
+    // Table geometry comes from the same pure helper used in create().
+    const innerW = L.mainContentWidth - 24;
+    this.finderLayout = getFinderLayoutMetrics(
+      L.contentHeight,
+      innerW,
+      L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+    );
+    const { finderTableTop, finderTableHeight } = this.finderLayout;
+    const { activeTableTop, activeTableHeight } = this.finderLayout;
 
     // Finder ScrollFrame + DataTable.
     this.finderScrollFrame.setPosition(12, finderTableTop);
-    this.finderScrollFrame.setSize(L.mainContentWidth - 24, finderTableHeight);
-    this.finderTable.setSize(L.mainContentWidth - 24, finderTableHeight);
+    this.finderScrollFrame.setSize(innerW, finderTableHeight);
+    this.finderTable.setSize(innerW, finderTableHeight);
+    this.finderRange.setPosition(12 + innerW, 6);
+    this.scrollTrack
+      .setPosition(12 + innerW - 6, finderTableTop)
+      .setSize(6, finderTableHeight);
+    this.finderScrollTop = Phaser.Math.Clamp(
+      this.finderScrollTop,
+      0,
+      this.finderScrollFrame.getMaxScroll(),
+    );
+    this.syncFinderScrollChrome();
 
     // Active Routes ScrollFrame + DataTable.
     this.routeScrollFrame.setPosition(12, activeTableTop);
@@ -990,9 +1135,16 @@ export class RoutesScene extends Phaser.Scene {
     const empTot = getAvailableRouteSlots(state);
     const galUsed = getUsedGalacticRouteSlots(state);
     const galTot = getAvailableGalacticRouteSlots(state);
-    this.finderSummary.setText(
-      `${profitableCount} ${filterLabel} routes found \u2022 Sys ${sysUsed}/${sysTot} \u00B7 Emp ${empUsed}/${empTot} \u00B7 Gal ${galUsed}/${galTot} \u2022 ${availableShips} idle ships \u2022 §${state.cash.toLocaleString("en-US")} cash \u2022 Enter to create`,
-    );
+    this.finderSummary.setColor(colorToString(getTheme().color.text.secondary));
+    if (this.finderLayout.short) {
+      this.finderSummary.setText(
+        `${profitableCount} ${filterLabel} routes found · Enter to create`,
+      );
+    } else {
+      this.finderSummary.setText(
+        `${profitableCount} ${filterLabel} · Sys ${sysUsed}/${sysTot} · Emp ${empUsed}/${empTot} · Gal ${galUsed}/${galTot} · ${availableShips} idle · §${state.cash.toLocaleString("en-US")} · Enter`,
+      );
+    }
 
     // When the user has narrowed the set with any filter, raise the cap so
     // the long tail of (e.g.) interstellar routes actually surfaces. The
@@ -1147,7 +1299,30 @@ export class RoutesScene extends Phaser.Scene {
       this.finderTable.setEmptyState(emptyText, emptyHint);
     }
 
+    this.finderDisplayedRows = rows.length;
     this.finderTable.setRows(rows);
+    this.finderScrollTop = 0;
+    this.syncFinderScrollChrome();
+  }
+
+  /** Keep the range readout and the custom scrollbar in sync with the table. */
+  private syncFinderScrollChrome(): void {
+    if (!this.scrollTrack || !this.finderScrollFrame) return;
+    const maxScroll = this.finderScrollFrame.getMaxScroll();
+    const height = this.finderLayout?.finderTableHeight ?? 0;
+    const visible = visibleFinderRows(height);
+    const label = getFinderRangeLabel(this.finderDisplayedRows, visible);
+    this.finderRange?.setText(label ?? "");
+    const scrollable = maxScroll > 0;
+    this.scrollTrack.setVisible(scrollable);
+    this.scrollThumb.setVisible(scrollable);
+    if (!scrollable) return;
+    const thumbH = Math.max(24, (height / (height + maxScroll)) * height);
+    const y =
+      this.finderLayout.finderTableTop +
+      (this.finderScrollTop / maxScroll) * (height - thumbH);
+    this.scrollThumb.setY(y);
+    this.scrollThumb.setSize(6, thumbH);
   }
 
   /**
@@ -1215,22 +1390,76 @@ export class RoutesScene extends Phaser.Scene {
           ? opp.shipName
           : "No ship available";
 
+    const originEmpireId = origin
+      ? getEmpireForPlanet(
+          origin.id,
+          state.galaxy.systems,
+          state.galaxy.planets,
+        )
+      : null;
+    const destEmpireId = getEmpireForPlanet(
+      dest.id,
+      state.galaxy.systems,
+      state.galaxy.planets,
+    );
+    const destEmpire = (state.galaxy.empires ?? []).find(
+      (e) => e.id === destEmpireId,
+    );
+    const interEmpire =
+      originEmpireId !== null &&
+      destEmpireId !== null &&
+      originEmpireId !== destEmpireId;
+    const policy = destEmpireId
+      ? (state.empireTradePolicies ?? ({} as Record<string, never>))[
+          destEmpireId
+        ]
+      : undefined;
+    const tariff =
+      interEmpire && destEmpire ? destEmpire.tariffRate : undefined;
+    const tariffTotal =
+      typeof tariff === "number" && policy?.tariffSurcharge
+        ? tariff + policy.tariffSurcharge
+        : tariff;
+    const violation =
+      originEmpireId && destEmpireId
+        ? checkTradePolicyViolation(
+            originEmpireId,
+            destEmpireId,
+            opp.bestCargoType,
+            state.empireTradePolicies ?? {},
+          )
+        : null;
+    const status = opp.alreadyActive
+      ? "Already active"
+      : violation
+        ? "\u26D4 Restricted"
+        : "Open";
+
     this.portrait.updatePortrait(
       "planet",
       destIndex,
       `${opp.originName} → ${dest.name}`,
       [
-        { label: "Type", value: dest.type },
         { label: "Cargo", value: getCargoLabel(opp.bestCargoType) },
+        {
+          label: "Profit/turn",
+          value: formatCompact(opp.estProfit),
+        },
+        {
+          label: "Tariff",
+          value:
+            typeof tariffTotal === "number"
+              ? `${Math.round(tariffTotal * 100)}%`
+              : "\u2014",
+        },
+        { label: "Status", value: status },
         {
           label: "Price",
           value: `§${opp.destPrice.toFixed(0)} ${trendArrow(opp.destTrend)}`,
         },
         { label: "Dist", value: opp.distance.toFixed(1) },
-        { label: "Trips", value: opp.tripsPerTurn.toString() },
         { label: "Revenue", value: formatCompact(opp.estRevenue) },
-        { label: "Fuel", value: formatCompact(opp.estFuelCost) },
-        { label: "Profit", value: formatCompact(opp.estProfit) },
+        { label: "Trips", value: opp.tripsPerTurn.toString() },
         { label: "Ship", value: shipInfo },
       ],
       { planetType: dest.type },
@@ -1634,9 +1863,17 @@ export class RoutesScene extends Phaser.Scene {
       this.selectedRouteHint?.setText(
         "Create a route from Route Finder, or use Create Route. Enter on a selected route opens the next useful step.",
       );
-      this.portrait?.updatePortrait("planet", 0, "Route Command", [], {
-        planetType: "frontier",
-      });
+      this.portrait?.updatePortrait(
+        "planet",
+        0,
+        "Route Command",
+        [
+          { label: "", value: "Pick a route in the" },
+          { label: "", value: "table to see cargo," },
+          { label: "", value: "tariff and profit." },
+        ],
+        { planetType: "frontier" },
+      );
       this.miniMap?.drawEmpty();
       return;
     }
