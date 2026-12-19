@@ -51,7 +51,7 @@ import {
 import type { SfxKey } from "../audio/AudioDirector.ts";
 import type { DialogueRequest } from "../data/types.ts";
 import type { RoutesScene } from "./RoutesScene.ts";
-import { shouldShowActionPrompt } from "./hudActionPrompt.ts";
+import { isLiveHudLabel, shouldShowActionPrompt } from "./hudActionPrompt.ts";
 
 /**
  * Compact "Charters: 3 (2P/1F) · Upkeep: §2,400" string for the HUD.
@@ -1023,6 +1023,7 @@ export class GameHUDScene extends Phaser.Scene {
    * cash text keeps growing cash/charter values from colliding.
    */
   private layoutTopRightCluster(statusChipW: number): void {
+    if (!this.isHudUiLive()) return;
     const L = getLayout();
     const centerY = L.hudTopBarHeight / 2;
     const rightEdge = L.contentLeft + L.maxContentWidth - 8;
@@ -2212,7 +2213,21 @@ export class GameHUDScene extends Phaser.Scene {
 
   // ── Action prompt & nav badges ─────────────────────────────
 
+  /**
+   * Content scenes can call back into `switchContentScene()` while the HUD is
+   * stopped (e.g. `__sft.actions.openScene()` stops every scene before
+   * starting the target). Phaser destroys a stopped scene's display objects,
+   * including the Text canvas/texture that `setLabelColor` uploads to. Guard
+   * every shared HUD helper so stale instances never touch destroyed Text
+   * objects — otherwise Phaser throws `Cannot read properties of null
+   * (reading 'drawImage')` inside `Frame.updateUVs`.
+   */
+  private isHudUiLive(): boolean {
+    return isLiveHudLabel(this.actionPromptLabel, this);
+  }
+
   private updateActionPrompt(): void {
+    if (!this.isHudUiLive()) return;
     const theme = getTheme();
     const state = gameStore.getState();
 
@@ -2268,8 +2283,6 @@ export class GameHUDScene extends Phaser.Scene {
 
     this.actionPromptBg.setVisible(false);
     this.actionPromptLabel.setVisible(false);
-    this.actionPromptLabel.setText("Ready");
-    this.actionPromptLabel.setLabelColor(theme.colors.profit);
   }
 
   /**

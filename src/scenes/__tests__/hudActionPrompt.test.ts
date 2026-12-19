@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldShowActionPrompt } from "../hudActionPrompt.ts";
+import { isLiveHudLabel, shouldShowActionPrompt } from "../hudActionPrompt.ts";
 
 const NON_MAP_SCENES = [
   "RoutesScene",
@@ -36,5 +36,25 @@ describe("HUD floating action prompt scope", () => {
         expect(shouldShowActionPrompt(scene, phase)).toBe(false);
       }
     }
+  });
+});
+
+describe("HUD shared helper liveness", () => {
+  const hud = { key: "GameHUDScene" };
+
+  it("accepts a label owned by the live HUD scene", () => {
+    expect(isLiveHudLabel({ scene: hud, isDestroyed: false }, hud)).toBe(true);
+  });
+
+  it("rejects a label whose scene was stopped and destroyed", () => {
+    expect(isLiveHudLabel({ scene: undefined, isDestroyed: true }, hud)).toBe(
+      false,
+    );
+    expect(isLiveHudLabel({ scene: hud, isDestroyed: true }, hud)).toBe(false);
+  });
+
+  it("rejects missing labels and labels from another scene", () => {
+    expect(isLiveHudLabel(undefined, hud)).toBe(false);
+    expect(isLiveHudLabel({ scene: { key: "Other" } }, hud)).toBe(false);
   });
 });
