@@ -406,6 +406,24 @@ export class GalaxyMapScene extends Phaser.Scene {
     );
   }
 
+  /**
+   * Hide just the "Jump to system…" search widget. SimPlaybackScene's
+   * top-centre "⟫ SIMULATING … ⟪" label sits in the same horizontal band;
+   * leaving the input visible produces text-on-text collision. The widget is
+   * restored when playback shuts down (via setHudVisible(true)).
+   */
+  setNavigationSearchVisible(visible: boolean): void {
+    this.navDropdown?.setVisible(visible);
+    // AutocompleteInput's inner TextInput is backed by a real DOM <input>,
+    // which is not hidden by the Phaser container's own visible flag. The
+    // first child is that TextInput; its setVisible override toggles the DOM
+    // element too, so no "Jump to system…" text survives over the sim label.
+    const textInput = this.navDropdown?.list[0] as
+      | Phaser.GameObjects.Container
+      | undefined;
+    textInput?.setVisible(visible);
+  }
+
   /** Show or hide the HUD chrome (title, slots, hints, sidebar, toggles,
    *  system hitboxes). GalaxyView2D galaxy rendering is intentionally left
    *  visible so SimPlaybackScene can use it as a live backdrop. */

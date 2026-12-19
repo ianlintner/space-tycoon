@@ -75,7 +75,7 @@ export function openDialogueModal(
     const layer = ui.openLayer({ key: "dialogue" });
     const theme = getTheme();
     const overlay = layer.createOverlay({
-      alpha: 0.65,
+      alpha: MODAL_SCRIM_ALPHA,
       color: theme.colors.modalOverlay,
       closeOnPointerUp: false,
       activationDelayMs: 300,
@@ -107,6 +107,105 @@ const OPTION_H = 88;
 const OPTION_GAP = 8;
 const BUTTON_H = 32;
 const FOOTER_GAP = 12;
+
+/** Opaque backing alpha — underlying scene text must never bleed through. */
+const MODAL_BACKING_ALPHA = 0.98;
+const MODAL_SCRIM_ALPHA = 0.82;
+
+/** Rough wrapped-line count used only for pre-measuring panel height. */
+export function estimateWrappedLines(
+  text: string,
+  width: number,
+  fontSize: number,
+): number {
+  if (!text) return 0;
+  const perLine = Math.max(1, Math.floor(width / (fontSize * 0.55)));
+  return text
+    .split("\n")
+    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
+}
+
+export interface OptionTextHeights {
+  label: number;
+  desc: number;
+  chips: number;
+}
+
+export interface OptionCardLayout {
+  /** Vertical offset of the description relative to the card top. */
+  descY: number;
+  /** Vertical offset of the effect-chip row relative to the card top. */
+  chipsY: number;
+  /** Measured card height (never smaller than OPTION_H). */
+  cardH: number;
+}
+
+/**
+ * Pure geometry for a choice card. Text heights come from Phaser's measured
+ * `Text.height` after word-wrap; keeping the arithmetic here makes the
+ * collision fix unit-testable without a WebGL canvas.
+ *
+ * Label → desc → chips are laid out in that order with fixed gaps, and the
+ * right column (percent, bar, Choose button) is included in the height floor.
+ */
+export function layoutOptionCard(heights: OptionTextHeights): OptionCardLayout {
+  const LABEL_Y = 8;
+  const LABEL_DESC_GAP = 4;
+  const DESC_CHIPS_GAP = 6;
+  const CHIPS_BOTTOM_PAD = 10;
+  const RIGHT_COLUMN_MIN_H = 8 + 28 + 6 + 26 + 10;
+
+  const descY = LABEL_Y + heights.label + LABEL_DESC_GAP;
+  const descBottom =
+    heights.desc > 0 ? descY + heights.desc : LABEL_Y + heights.label;
+  const chipsY = descBottom + DESC_CHIPS_GAP;
+  const chipsBottom = chipsY + (heights.chips > 0 ? heights.chips : 0);
+  const cardH = Math.max(
+    OPTION_H,
+    RIGHT_COLUMN_MIN_H,
+    chipsBottom + CHIPS_BOTTOM_PAD,
+  );
+  return { descY, chipsY, cardH };
+}
+
+export interface ChoiceStackLayout {
+  cards: OptionCardLayout[];
+  totalH: number;
+}
+
+/** Stack measured cards with OPTION_GAP between them (not a fixed stride). */
+export function layoutChoiceStack(
+  heights: OptionTextHeights[],
+): ChoiceStackLayout {
+  const cards = heights.map(layoutOptionCard);
+  const totalH =
+    cards.reduce((sum, c) => sum + c.cardH, 0) +
+    Math.max(0, cards.length - 1) * OPTION_GAP;
+  return { cards, totalH };
+}
+
+/**
+ * Body-area and panel heights for a dialogue. Choice modals need room for the
+ * measured option stack plus the intro text; flavour modals need the body text
+ * height. Clamped to the viewport so tall stacks stay reachable.
+ */
+export function computeDialoguePanelHeight(args: {
+  showChoices: boolean;
+  bodyTextH: number;
+  stackH: number;
+  viewportH: number;
+}): { bodyAreaH: number; panelH: number; panelY: number } {
+  const innerH = Math.max(
+    args.showChoices
+      ? args.bodyTextH + 80 + args.stackH + 16
+      : args.bodyTextH + 24,
+    PORTRAIT_SIZE + 64,
+  );
+  const panelH = HEADER_H + PADDING + innerH + PADDING + BUTTON_H + FOOTER_GAP;
+  const cappedPanelH = Math.min(panelH, args.viewportH - 48);
+  const panelY = Math.max(24, Math.floor((args.viewportH - cappedPanelH) / 2));
+  return { bodyAreaH: innerH, panelH: cappedPanelH, panelY };
+}
 
 // ---------------------------------------------------------------------------
 // Variant styling
@@ -279,6 +378,9 @@ class DialogueModalRenderer {
   private revealables: Phaser.GameObjects.GameObject[] = [];
   private skipZone?: Phaser.GameObjects.Rectangle;
   private resolved = false;
+  private panelGeometry!: ReturnType<typeof computeDialoguePanelHeight> & {
+    optionsYOffset: number;
+  };
 
   constructor(
     scene: Phaser.Scene,
@@ -327,23 +429,72 @@ class DialogueModalRenderer {
     const choiceEvent = this.options.choiceEvent;
     const showChoices =
       this.request.choiceEventId !== undefined && choiceEvent !== undefined;
-    const optionsCount = showChoices ? choiceEvent.options.length : 0;
 
-    const bodyAreaH = showChoices
-      ? optionsCount * OPTION_H +
-        Math.max(0, optionsCount - 1) * OPTION_GAP +
-        40
-      : 120;
-    const portraitColH = PORTRAIT_SIZE + 64; // portrait + name/title block
-    const innerH = Math.max(bodyAreaH, portraitColH);
-    const panelH =
-      HEADER_H + PADDING + innerH + PADDING + BUTTON_H + FOOTER_GAP;
+    // Measure the body text with its final (full) string so the panel grows
+    // for multi-paragraph intros instead of clipping behind the footer.
+    const bodyMeasure = this.scene.add.text(
+      0,
+      0,
+      this.request.resultText ?? this.request.introText,
+      {
+        fontSize: `${theme.fonts.body.size}px`,
+        fontFamily: theme.fonts.body.family,
+        wordWrap: {
+          width: style.width - PADDING * 3 - PORTRAIT_SIZE,
+          useAdvancedWrap: true,
+        },
+        lineSpacing: 4,
+      },
+    );
+    const bodyTextH = bodyMeasure.height;
+    bodyMeasure.destroy();
+    if (showChoices) {
+      const stackH = choiceEvent.options.reduce(
+        (sum, option) =>
+          sum +
+          layoutOptionCard({
+            label:
+              estimateWrappedLines(
+                option.label,
+                style.width - PADDING * 3 - PORTRAIT_SIZE - 122,
+                theme.fonts.body.size,
+              ) *
+              (theme.fonts.body.size + 4),
+            desc: option.outcomeDescription
+              ? estimateWrappedLines(
+                  option.outcomeDescription,
+                  style.width - PADDING * 3 - PORTRAIT_SIZE - 122,
+                  theme.fonts.caption.size,
+                ) *
+                (theme.fonts.caption.size + 4)
+              : 0,
+            chips:
+              option.effects.length + (option.scalingTags?.length ?? 0) > 0
+                ? theme.fonts.caption.size + 8
+                : 0,
+          }).cardH +
+          OPTION_GAP,
+        0,
+      );
+      const dims = computeDialoguePanelHeight({
+        showChoices,
+        bodyTextH,
+        stackH,
+        viewportH: L.gameHeight,
+      });
+      this.panelGeometry = { ...dims, optionsYOffset: 80 };
+    } else {
+      const dims = computeDialoguePanelHeight({
+        showChoices,
+        bodyTextH,
+        stackH: 0,
+        viewportH: L.gameHeight,
+      });
+      this.panelGeometry = { ...dims, optionsYOffset: 80 };
+    }
+    const { bodyAreaH, panelH, panelY } = this.panelGeometry;
     const panelW = style.width;
-
     const panelX = Math.floor((L.gameWidth - panelW) / 2);
-    const panelY = Math.max(24, Math.floor((L.gameHeight - panelH) / 2));
-
-    // ── Panel ────────────────────────────────────────────────────────────
     const panel = new Panel(this.scene, {
       x: panelX,
       y: panelY,
@@ -352,6 +503,21 @@ class DialogueModalRenderer {
     });
     panel.setDepth(DEPTH_MODAL);
     this.layer.track(panel);
+
+    // Solid navy backing behind the nine-slice panel: the panel texture has
+    // translucent edges, which let galaxy/tech-tree text bleed into the body.
+    const solidBacking = this.scene.add
+      .rectangle(
+        panelX + 2,
+        panelY + 2,
+        panelW - 4,
+        panelH - 4,
+        0x050b18,
+        MODAL_BACKING_ALPHA,
+      )
+      .setOrigin(0, 0)
+      .setDepth(DEPTH_MODAL - 1);
+    this.layer.track(solidBacking);
 
     // ── Header bar ───────────────────────────────────────────────────────
     const header = this.scene.add
@@ -374,7 +540,27 @@ class DialogueModalRenderer {
       .setDepth(DEPTH_MODAL + 2);
     this.layer.track(headerLabel);
 
-    if (style.showLive) {
+    if (showChoices) {
+      const badgeX = panelX + panelW - PADDING;
+      const badge = this.scene.add
+        .rectangle(badgeX, panelY + HEADER_H / 2, 132, 20, 0x1b2536, 0.96)
+        .setOrigin(1, 0.5)
+        .setDepth(DEPTH_MODAL + 2)
+        .setStrokeStyle(1, accent, 0.8);
+      this.layer.track(badge);
+      const badgeLabel = this.scene.add
+        .text(badgeX - 6, panelY + HEADER_H / 2, "DECISION REQUIRED", {
+          fontSize: "10px",
+          fontFamily: "monospace",
+          color: colorToString(accent),
+          fontStyle: "bold",
+        })
+        .setOrigin(1, 0.5)
+        .setDepth(DEPTH_MODAL + 3);
+      this.layer.track(badgeLabel);
+    }
+
+    if (style.showLive && !showChoices) {
       const live = this.scene.add
         .text(panelX + panelW - PADDING, panelY + HEADER_H / 2, "◉ LIVE", {
           fontSize: "11px",
@@ -394,7 +580,7 @@ class DialogueModalRenderer {
       });
     }
 
-    if (style.showAlertIcon) {
+    if (style.showAlertIcon && !showChoices) {
       const dot = this.scene.add
         .circle(
           panelX + panelW - PADDING - 6,
@@ -518,7 +704,7 @@ class DialogueModalRenderer {
     // Click anywhere on body area to skip typewriter. Disabled once the
     // typewriter finishes so it does not block choice card buttons.
     this.skipZone = this.scene.add
-      .rectangle(bodyX, bodyY, bodyW, innerH, 0x000000, 0)
+      .rectangle(bodyX, bodyY, bodyW, bodyAreaH, 0x000000, 0)
       .setOrigin(0, 0)
       .setDepth(DEPTH_MODAL + 4)
       .setInteractive({ useHandCursor: false });
@@ -561,15 +747,23 @@ class DialogueModalRenderer {
     startY: number,
     width: number,
   ): void {
-    const theme = getTheme();
     let cursorY = startY;
     for (const option of event.options) {
-      const card = this.renderOption(option, event, x, cursorY, width, theme);
+      const card = this.renderOption(
+        option,
+        event,
+        x,
+        cursorY,
+        width,
+        getTheme(),
+      );
       card.setDepth(DEPTH_MODAL + 2);
       card.setVisible(false);
       this.layer.track(card);
       this.revealables.push(card);
-      cursorY += OPTION_H + OPTION_GAP;
+      // Each card knows its own measured height: never advance by a fixed
+      // stride, or a tall card overlaps the next one.
+      cursorY += (card.getData("cardH") as number) + OPTION_GAP;
     }
   }
 
@@ -584,18 +778,85 @@ class DialogueModalRenderer {
     const success = event.optionSuccess?.[option.id] ?? 100;
     const card = this.scene.add.container(x, y);
 
-    const bg = this.scene.add
-      .rectangle(0, 0, width, OPTION_H, theme.colors.panelBg, 1)
-      .setOrigin(0, 0)
-      .setStrokeStyle(1, theme.colors.panelBorder);
-    card.add(bg);
-
     const colWidth = 110;
     const colX = width - colWidth - 12;
-    const colY = 8;
+    const leftPad = 12;
+    const leftWidth = width - colWidth - 32;
+
+    const labelText = this.scene.add.text(leftPad, 8, option.label, {
+      fontSize: `${theme.fonts.body.size}px`,
+      fontFamily: theme.fonts.body.family,
+      color: colorToString(theme.colors.text),
+      wordWrap: { width: leftWidth, useAdvancedWrap: true },
+    });
+    card.add(labelText);
+
+    const desc = option.outcomeDescription
+      ? this.scene.add.text(leftPad, 0, option.outcomeDescription, {
+          fontSize: `${theme.fonts.caption.size}px`,
+          fontFamily: theme.fonts.caption.family,
+          color: colorToString(theme.colors.textDim),
+          wordWrap: { width: leftWidth, useAdvancedWrap: true },
+        })
+      : undefined;
+    if (desc) card.add(desc);
+
+    // Chips are built first (off-card) purely to measure the tallest row.
+    // Wrapped chips stack in rows so long effect lists cannot spill right.
+    const chips: Phaser.GameObjects.Text[] = [];
+    let chipX = leftPad;
+    let chipY = 0;
+    const addChip = (label: string, color: number, fontSize: number) => {
+      const chip = this.scene.add.text(chipX, chipY, label, {
+        fontSize: `${fontSize}px`,
+        fontFamily: theme.fonts.caption.family,
+        color: colorToString(color),
+        backgroundColor: colorToString(theme.colors.headerBg),
+        padding: { left: 6, right: 6, top: 2, bottom: 2 },
+      });
+      if (chipX + chip.width > colX - 6 && chipX > leftPad) {
+        chipX = leftPad;
+        chipY += chip.height + 4;
+        chip.setPosition(chipX, chipY);
+      }
+      chipX += chip.width + 6;
+      chips.push(chip);
+      card.add(chip);
+    };
+    for (const eff of option.effects) {
+      const chipInfo = effectChip(eff, theme);
+      if (chipInfo)
+        addChip(chipInfo.label, chipInfo.color, theme.fonts.caption.size);
+    }
+    for (const tag of option.scalingTags ?? []) {
+      addChip(
+        `⚑ ${tagLabel(tag)}`,
+        theme.colors.accentHover,
+        theme.fonts.caption.size - 1,
+      );
+    }
+
+    const chipsH = chips.reduce(
+      (max, chip) => Math.max(max, chip.y + chip.height),
+      0,
+    );
+    const layout = layoutOptionCard({
+      label: labelText.height,
+      desc: desc?.height ?? 0,
+      chips: chipsH,
+    });
+    const cardH = layout.cardH;
+    card.setData("cardH", cardH);
+
+    const bg = this.scene.add
+      .rectangle(0, 0, width, cardH, 0x0a1426, 1)
+      .setOrigin(0, 0)
+      .setStrokeStyle(1, theme.colors.panelBorder);
+    // Insert the background at index 0 so it renders behind text and chips.
+    card.addAt(bg, 0);
 
     const successPct = this.scene.add
-      .text(colX + colWidth / 2, colY, `${success}%`, {
+      .text(colX + colWidth / 2, 8, `${success}%`, {
         fontSize: `${theme.fonts.heading.size}px`,
         fontFamily: theme.fonts.heading.family,
         color: colorToString(successColor(success, theme)),
@@ -605,7 +866,7 @@ class DialogueModalRenderer {
 
     const bar = new ProgressBar(this.scene, {
       x: colX,
-      y: colY + 28,
+      y: 36,
       width: colWidth,
       height: 6,
       value: success,
@@ -617,70 +878,17 @@ class DialogueModalRenderer {
 
     const chooseBtn = new Button(this.scene, {
       x: colX,
-      y: OPTION_H - 30,
+      y: cardH - 32,
       width: colWidth,
       height: 26,
       label: "Choose",
       onClick: () => this.handleChoose(event, option, success),
     });
-    // Explicitly depth the button above the skipZone (DEPTH_MODAL+4) so its
-    // hitZone wins in Phaser's top-only pointer dispatch once skipZone is
-    // disabled on typewriter completion.
     chooseBtn.setDepth(DEPTH_MODAL + 5);
     card.add(chooseBtn);
 
-    // Left side — label + chips
-    const leftPad = 12;
-    const leftWidth = width - colWidth - 32;
-
-    const labelText = this.scene.add.text(leftPad, 8, option.label, {
-      fontSize: `${theme.fonts.body.size}px`,
-      fontFamily: theme.fonts.body.family,
-      color: colorToString(theme.colors.text),
-      wordWrap: { width: leftWidth },
-    });
-    card.add(labelText);
-
-    if (option.outcomeDescription) {
-      const desc = this.scene.add.text(leftPad, 32, option.outcomeDescription, {
-        fontSize: `${theme.fonts.caption.size}px`,
-        fontFamily: theme.fonts.caption.family,
-        color: colorToString(theme.colors.textDim),
-        wordWrap: { width: leftWidth },
-      });
-      card.add(desc);
-    }
-
-    // Chip row
-    let chipY = OPTION_H - 26;
-    let chipX = leftPad;
-
-    for (const eff of option.effects) {
-      const chipInfo = effectChip(eff, theme);
-      if (!chipInfo) continue;
-      const chip = this.scene.add.text(chipX, chipY, chipInfo.label, {
-        fontSize: `${theme.fonts.caption.size}px`,
-        fontFamily: theme.fonts.caption.family,
-        color: colorToString(chipInfo.color),
-        backgroundColor: colorToString(theme.colors.headerBg),
-        padding: { left: 6, right: 6, top: 2, bottom: 2 },
-      });
-      card.add(chip);
-      chipX += chip.width + 6;
-    }
-
-    for (const tag of option.scalingTags ?? []) {
-      const chipText = `⚑ ${tagLabel(tag)}`;
-      const chip = this.scene.add.text(chipX, chipY, chipText, {
-        fontSize: `${theme.fonts.caption.size - 1}px`,
-        fontFamily: theme.fonts.caption.family,
-        color: colorToString(theme.colors.accentHover),
-        backgroundColor: colorToString(theme.colors.headerBg),
-        padding: { left: 6, right: 6, top: 2, bottom: 2 },
-      });
-      card.add(chip);
-      chipX += chip.width + 6;
-    }
+    if (desc) desc.y = layout.descY;
+    for (const chip of chips) chip.y += layout.chipsY;
 
     return card;
   }
