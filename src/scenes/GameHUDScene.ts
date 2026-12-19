@@ -51,7 +51,11 @@ import {
 import type { SfxKey } from "../audio/AudioDirector.ts";
 import type { DialogueRequest } from "../data/types.ts";
 import type { RoutesScene } from "./RoutesScene.ts";
-import { isLiveHudLabel, shouldShowActionPrompt } from "./hudActionPrompt.ts";
+import {
+  isLiveHudLabel,
+  isLiveHudSceneStatus,
+  shouldShowActionPrompt,
+} from "./hudActionPrompt.ts";
 
 /**
  * Compact "Charters: 3 (2P/1F) · Upkeep: §2,400" string for the HUD.
@@ -1079,6 +1083,7 @@ export class GameHUDScene extends Phaser.Scene {
   }
 
   private relayout(): void {
+    if (!this.isHudUiLive()) return;
     const L = getLayout();
 
     // ── Command ribbon ─────────────────────────────────────
@@ -1791,9 +1796,11 @@ export class GameHUDScene extends Phaser.Scene {
       sceneName === this.activeContentScene &&
       this.scene.isActive(sceneName)
     ) {
-      this.updateActionPrompt();
-      this.updateNavVisualState(sceneName, theme);
-      this.scene.bringToTop();
+      if (this.isHudUiLive()) {
+        this.updateActionPrompt();
+        this.updateNavVisualState(sceneName, theme);
+        this.scene.bringToTop();
+      }
       return;
     }
 
@@ -1835,10 +1842,6 @@ export class GameHUDScene extends Phaser.Scene {
 
     this.activeContentScene = sceneName;
     this.activeContentData = data;
-    // Scene scope changed — hide the map-only prompt before any new content
-    // scene renders its own headers over the old position.
-    this.updateActionPrompt();
-
     // Remember last-visited tab within its group, so re-clicking the group
     // icon (when no urgency fires) returns the player here.
     const group = findGroupForScene(sceneName);
@@ -1846,6 +1849,14 @@ export class GameHUDScene extends Phaser.Scene {
       this.lastVisitedByGroup.set(group.id, sceneName);
     }
 
+    // Every helper below mutates HUD display objects. A callback from a
+    // content scene can arrive after the Scene Manager stopped this HUD,
+    // which destroys its whole display list; skip all of them as a class.
+    if (!this.isHudUiLive()) return;
+
+    // Scene scope changed — hide the map-only prompt before any new content
+    // scene renders its own headers over the old position.
+    this.updateActionPrompt();
     this.updateNavVisualState(sceneName, theme);
     this.rebuildTabStrip();
     this.scene.bringToTop();
@@ -2223,7 +2234,10 @@ export class GameHUDScene extends Phaser.Scene {
    * (reading 'drawImage')` inside `Frame.updateUVs`.
    */
   private isHudUiLive(): boolean {
-    return isLiveHudLabel(this.actionPromptLabel, this);
+    return (
+      isLiveHudSceneStatus(this.sys.settings.status) &&
+      isLiveHudLabel(this.actionPromptLabel, this)
+    );
   }
 
   private updateActionPrompt(): void {
