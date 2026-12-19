@@ -285,3 +285,236 @@ test.describe("Layout bounds", () => {
     });
   }
 });
+
+/** Direct access to the HUD's layout objects for cross-scene regressions. */
+interface HudLayoutProbe {
+  activeScene: string;
+  phase: string;
+  promptVisible: boolean;
+  promptLabel: string;
+  cash: { x: number; y: number; width: number; height: number };
+  charters: { x: number; y: number; width: number; height: number };
+  research: { x: number; y: number; width: number; height: number };
+  chip: { x: number; y: number; width: number; height: number };
+  ticker: { x: number; y: number; width: number; height: number };
+  tickerText: { x: number; y: number; width: number; height: number } | null;
+}
+
+async function probeHudLayout(page: Page): Promise<HudLayoutProbe> {
+  return page.evaluate(() => {
+    const game = (window as unknown as { __SFT_GAME: Phaser.Game }).__SFT_GAME;
+    const hud = game.scene.getScene("GameHUDScene") as unknown as Record<
+      string,
+      any
+    >;
+    const rect = (obj: any) => {
+      const b = obj.getBounds();
+      return { x: b.x, y: b.y, width: b.width, height: b.height };
+    };
+    const tickerTexts = hud.children.list.filter(
+      (o: any) => o.type === "Text" && String(o.text).startsWith("[TOP]"),
+    );
+    return {
+      activeScene: String(hud.activeContentScene),
+      phase: String((window as any).__sft.state().phase),
+      promptVisible:
+        hud.actionPromptBg.visible === true &&
+        hud.actionPromptLabel.visible === true,
+      promptLabel: String(hud.actionPromptLabel.text),
+      cash: rect(hud.cashLabel),
+      charters: rect(hud.routeSlotLabel),
+      research: rect(hud.researchLabel),
+      chip: rect(hud.statusChipBg),
+      ticker: rect(hud.tickerBg),
+      tickerText: tickerTexts.length > 0 ? rect(tickerTexts[0]) : null,
+    };
+  });
+}
+
+function overlaps(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
+
+async function bootStartedGame(page: Page, sft: any): Promise<void> {
+  await sft.ready();
+  await page.waitForFunction(
+    () => (window.__sft?.currentScene().active ?? []).includes("MainMenuScene"),
+    undefined,
+    { timeout: 30_000 },
+  );
+  await detachGameContainer(page);
+  await sft.seed(SEED);
+  await sft.actions.newGame(SEED);
+  await page.waitForTimeout(800);
+  await sft.clickIfPresent("btn-launch");
+  await page.waitForTimeout(800);
+  await sft.actions.closeModal();
+  await page.waitForTimeout(300);
+  await sft.actions.closeModal();
+  await page.waitForTimeout(200);
+}
+
+async function switchHudScene(page: Page, scene: string): Promise<void> {
+  await page.evaluate((key) => {
+    const game = (window as unknown as { __SFT_GAME: Phaser.Game }).__SFT_GAME;
+    const hud = game.scene.getScene("GameHUDScene") as unknown as {
+      switchContentScene: (name: string) => void;
+    };
+    hud.switchContentScene(key);
+  }, scene);
+  await page.waitForTimeout(250);
+}
+
+test.describe("AUDIT-POLISH-1 HUD chrome", () => {
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+  ]) {
+    test(`action prompt is map-only and the right cluster is clear at ${viewport.width}x${viewport.height}`, async ({
+      page,
+      sft,
+    }) => {
+      await page.setViewportSize(viewport);
+      await bootStartedGame(page, sft);
+      await settleResize(page);
+      // TurnReportScene redirects back to the map when there is no turn
+      // history, so seed one deterministic result before the scene loop.
+      await page.evaluate(async () => {
+        const mod = await import("/src/data/GameStore.ts");
+        const state = mod.gameStore.getState();
+        mod.gameStore.update({
+          history: [
+            {
+              turn: state.turn,
+              revenue: 1000,
+              fuelCosts: 100,
+              maintenanceCosts: 50,
+              loanPayments: 0,
+              tariffCosts: 0,
+              otherCosts: 0,
+              netProfit: 850,
+              cashAtEnd: state.cash,
+              cargoDelivered: {},
+              passengersTransported: 0,
+              eventsOccurred: [],
+              routePerformance: [],
+              aiSummaries: [],
+            },
+          ],
+        });
+      });
+      await page.waitForTimeout(250);
+      await switchHudScene(page, "GalaxyMapScene");
+
+      const map = await probeHudLayout(page);
+      expect(map.promptVisible, `map prompt at ${viewport.width}`).toBe(true);
+      expect(map.promptLabel).not.toBe("");
+      expect(overlaps(map.charters, map.cash), "Charters overlaps cash").toBe(
+        false,
+      );
+      expect(overlaps(map.research, map.cash), "Research overlaps cash").toBe(
+        false,
+      );
+      expect(
+        overlaps(map.charters, map.research),
+        `Charters overlaps Research: ${JSON.stringify({ charters: map.charters, research: map.research })}`,
+      ).toBe(false);
+      expect(map.cash.y + map.cash.height).toBeLessThanOrEqual(
+        map.chip.y + map.chip.height,
+      );
+      expect(map.charters.y).toBeGreaterThanOrEqual(map.chip.y);
+      expect(map.research.y + map.research.height).toBeLessThanOrEqual(
+        map.chip.y + map.chip.height,
+      );
+
+      expect(map.tickerText, "ticker text").not.toBeNull();
+      const tickerText = map.tickerText!;
+      expect(tickerText.y).toBeGreaterThanOrEqual(map.ticker.y);
+      expect(tickerText.y + tickerText.height).toBeLessThanOrEqual(
+        map.ticker.y + map.ticker.height,
+      );
+
+      for (const scene of [
+        "RoutesScene",
+        "SimPlaybackScene",
+        "TurnReportScene",
+        "TechTreeScene",
+        "ContractsScene",
+        "FinanceScene",
+      ]) {
+        await switchHudScene(page, scene);
+        const probe = await probeHudLayout(page);
+        expect(
+          probe.promptVisible,
+          `action prompt must be hidden on ${scene}: ${JSON.stringify(probe)}`,
+        ).toBe(false);
+      }
+
+      await switchHudScene(page, "GalaxyMapScene");
+      const backOnMap = await probeHudLayout(page);
+      expect(
+        backOnMap.promptVisible,
+        "action prompt returns on the map in planning",
+      ).toBe(true);
+      expect(await sft.textOverflows()).toEqual([]);
+    });
+  }
+
+  test("audio mute toggle changes and persists state", async ({
+    page,
+    sft,
+  }) => {
+    await page.setViewportSize(VIEWPORT);
+    await bootStartedGame(page, sft);
+
+    const result = await page.evaluate(() => {
+      const game = (window as unknown as { __SFT_GAME: Phaser.Game })
+        .__SFT_GAME;
+      const hud = game.scene.getScene("GameHUDScene") as unknown as Record<
+        string,
+        any
+      >;
+      hud.toggleSettingsPanel("audio");
+      const panel = hud.settingsPanel;
+      const muteLabel = panel.tracked.find(
+        (o: any) => o.type === "Text" && o.text === "Mute All",
+      );
+      const valueLabel = panel.tracked.find(
+        (o: any) =>
+          o.type === "Text" && (o.text === "On" || o.text === "Muted"),
+      );
+      const button = panel.tracked.find(
+        (o: any) =>
+          o.hitZone && o.list?.some((c: any) => c.text === "Toggle Mute"),
+      );
+      const before = valueLabel?.text;
+      button?.hitZone.emit("pointerup");
+      const afterMute = valueLabel?.text;
+      const raw = localStorage.getItem("sft_audio_settings");
+      button?.hitZone.emit("pointerup");
+      const afterUnmute = valueLabel?.text;
+      panel.close();
+      return {
+        before,
+        afterMute,
+        afterUnmute,
+        raw,
+        muteLabelFound: Boolean(muteLabel),
+      };
+    });
+    expect(result.muteLabelFound, "Mute All row").toBe(true);
+    expect(result.before).toBe("On");
+    expect(result.afterMute).toBe("Muted");
+    expect(result.afterUnmute).toBe("On");
+    expect(result.raw).toContain('"musicVolume":0');
+    expect(result.raw).toContain('"sfxVolume":0');
+  });
+});

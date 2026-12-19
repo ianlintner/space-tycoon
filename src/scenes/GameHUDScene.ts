@@ -51,6 +51,7 @@ import {
 import type { SfxKey } from "../audio/AudioDirector.ts";
 import type { DialogueRequest } from "../data/types.ts";
 import type { RoutesScene } from "./RoutesScene.ts";
+import { shouldShowActionPrompt } from "./hudActionPrompt.ts";
 
 /**
  * Compact "Charters: 3 (2P/1F) · Upkeep: §2,400" string for the HUD.
@@ -474,7 +475,7 @@ export class GameHUDScene extends Phaser.Scene {
     this.apBadgeLabel.setOrigin(0, 0.5);
     this.apBadgeLabel.setDepth(24);
 
-    const statusChipW = Math.min(330, Math.max(220, L.maxContentWidth * 0.28));
+    const statusChipW = Math.min(420, Math.max(280, L.maxContentWidth * 0.36));
     this.statusChipBg = this.add
       .rectangle(
         L.contentLeft + L.maxContentWidth - 8,
@@ -733,7 +734,7 @@ export class GameHUDScene extends Phaser.Scene {
     // The map scene owns the two-line hint block from contentTop+10 to about
     // contentTop+40. Park the action chip below it (measured line height +
     // gutter) instead of dropping it into the same top-right corner.
-    const promptY = L.contentTop + 56;
+    const promptY = L.contentTop + 60;
 
     this.bottomBarBg = this.add
       .nineslice(
@@ -819,8 +820,7 @@ export class GameHUDScene extends Phaser.Scene {
     });
     this.researchLabel.setOrigin(1, 0.5);
     this.researchLabel.setDepth(24);
-    this.routeSlotLabel.setVisible(!L.isCompact);
-    this.researchLabel.setVisible(!L.isCompact);
+    this.layoutTopRightCluster(statusChipW);
 
     this.updateActionPrompt();
 
@@ -1016,6 +1016,33 @@ export class GameHUDScene extends Phaser.Scene {
     if (unregister) this.events.once("shutdown", unregister);
   }
 
+  /**
+   * Lay out the three top-right metrics as one cluster: cash on the right,
+   * charters/research stacked to its left, all vertically centred in the
+   * 34px status chip. Deriving the left column's right edge from the live
+   * cash text keeps growing cash/charter values from colliding.
+   */
+  private layoutTopRightCluster(statusChipW: number): void {
+    const L = getLayout();
+    const centerY = L.hudTopBarHeight / 2;
+    const rightEdge = L.contentLeft + L.maxContentWidth - 8;
+    const cashRight = rightEdge - 10;
+
+    this.statusChipBg.setPosition(rightEdge, centerY);
+    this.statusChipBg.setSize(statusChipW, 34);
+    this.cashLabel.setPosition(cashRight, centerY);
+
+    const metricRight = cashRight - this.cashLabel.displayWidth - 12;
+    const chipLeft = rightEdge - statusChipW;
+    const metricWidth = Math.max(96, metricRight - chipLeft - 12);
+    this.routeSlotLabel.setPosition(metricRight, centerY - 8);
+    this.routeSlotLabel.setSize(metricWidth, 14);
+    this.researchLabel.setPosition(metricRight, centerY + 8);
+    this.researchLabel.setSize(metricWidth, 14);
+    this.routeSlotLabel.setVisible(!L.isCompact);
+    this.researchLabel.setVisible(!L.isCompact);
+  }
+
   /** Right-align the chip to the turn label; fall back to short text if tight. */
   private layoutStandingsChip(): void {
     if (!this.standingsLabel) return;
@@ -1106,30 +1133,14 @@ export class GameHUDScene extends Phaser.Scene {
     this.companyLabel.setPosition(nameOffsetX, topMidY);
     this.turnLabel.setPosition(L.gameWidth / 2, topMidY);
     this.apBadgeLabel.setPosition(L.gameWidth / 2 + 80, topMidY);
-    const statusChipW = Math.min(330, Math.max(220, L.maxContentWidth * 0.28));
-    this.statusChipBg.setPosition(
-      L.contentLeft + L.maxContentWidth - 8,
-      topMidY,
-    );
-    this.statusChipBg.setSize(statusChipW, 34);
-    this.cashLabel.setPosition(L.contentLeft + L.maxContentWidth - 18, topMidY);
+    const statusChipW = Math.min(420, Math.max(280, L.maxContentWidth * 0.36));
+    this.layoutTopRightCluster(statusChipW);
     // Streak sits left of the status chip so it never covers the cash figure.
     this.streakLabel.setPosition(
       this.statusChipBg.x - this.statusChipBg.displayWidth - 8,
       topMidY,
     );
     this.layoutStandingsChip();
-    this.routeSlotLabel.setPosition(
-      L.contentLeft + L.maxContentWidth - 122,
-      topMidY - 8,
-    );
-    this.routeSlotLabel.setSize(statusChipW - 124, 14);
-    this.researchLabel.setPosition(
-      L.contentLeft + L.maxContentWidth - 122,
-      topMidY + 8,
-    );
-    this.routeSlotLabel.setVisible(!L.isCompact);
-    this.researchLabel.setVisible(!L.isCompact);
 
     // ── Nav sidebar background + accent line ──────────────
     const navSidebarTop = L.hudTopBarHeight;
@@ -1173,7 +1184,7 @@ export class GameHUDScene extends Phaser.Scene {
     this.bottomBarBg.setSize(L.gameWidth, 1);
 
     // Keep the prompt below the galaxy map's two-line hint block on resize.
-    const promptY = L.contentTop + 56;
+    const promptY = L.contentTop + 60;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
     this.actionPromptBg.setPosition(
@@ -1186,6 +1197,7 @@ export class GameHUDScene extends Phaser.Scene {
       promptY,
     );
     this.actionPromptLabel.setSize(340, 16);
+    this.updateActionPrompt();
 
     // End Turn cluster (button + small turn-info label) — right edge.
     const endTurnSize = END_TURN_SIZE;
@@ -1672,6 +1684,9 @@ export class GameHUDScene extends Phaser.Scene {
       this.researchLabel.setText("No research");
       this.researchLabel.setLabelColor(theme.colors.textDim);
     }
+    this.layoutTopRightCluster(
+      Math.min(420, Math.max(280, L.maxContentWidth * 0.36)),
+    );
 
     // Disable nav buttons during simulation and review phases
     const navEnabled = state.phase === "planning";
@@ -1775,6 +1790,7 @@ export class GameHUDScene extends Phaser.Scene {
       sceneName === this.activeContentScene &&
       this.scene.isActive(sceneName)
     ) {
+      this.updateActionPrompt();
       this.updateNavVisualState(sceneName, theme);
       this.scene.bringToTop();
       return;
@@ -1818,6 +1834,9 @@ export class GameHUDScene extends Phaser.Scene {
 
     this.activeContentScene = sceneName;
     this.activeContentData = data;
+    // Scene scope changed — hide the map-only prompt before any new content
+    // scene renders its own headers over the old position.
+    this.updateActionPrompt();
 
     // Remember last-visited tab within its group, so re-clicking the group
     // icon (when no urgency fires) returns the player here.
@@ -2197,22 +2216,12 @@ export class GameHUDScene extends Phaser.Scene {
     const theme = getTheme();
     const state = gameStore.getState();
 
-    if (state.phase === "simulation") {
-      this.actionPromptBg.setVisible(true);
-      this.actionPromptLabel.setVisible(true);
-      this.actionPromptLabel.setText(
-        `Simulating ${formatTurnShort(state.turn)}...`,
-      );
-      this.actionPromptLabel.setLabelColor(theme.colors.accent);
-      return;
-    }
-    if (state.phase === "review") {
-      this.actionPromptBg.setVisible(true);
-      this.actionPromptLabel.setVisible(true);
-      this.actionPromptLabel.setText(
-        `Quarter complete — review ${formatTurnShort(state.turn)}`,
-      );
-      this.actionPromptLabel.setLabelColor(theme.colors.textDim);
+    // The prompt lives in the persistent HUD overlay. Only the galaxy map in
+    // planning phase may show it: elsewhere it collides with scene-owned
+    // headers, tab strips, summaries and grade badges.
+    if (!shouldShowActionPrompt(this.activeContentScene, state.phase)) {
+      this.actionPromptBg.setVisible(false);
+      this.actionPromptLabel.setVisible(false);
       return;
     }
 
