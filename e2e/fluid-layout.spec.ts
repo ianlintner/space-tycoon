@@ -241,6 +241,17 @@ test.describe("Fluid layout visual QA", () => {
       await sft.actions.openScene("RoutesScene");
       await page.waitForTimeout(700);
       expect((await sft.currentScene()).active).toContain("RoutesScene");
+      // Selecting the first finder row must populate the lower-left panel.
+      const selected = await page.evaluate(() => {
+        const scene = (
+          window as unknown as { __SFT_GAME: Phaser.Game }
+        ).__SFT_GAME.scene.getScene("RoutesScene") as Phaser.Scene & {
+          selectFirstFinderRow(): boolean;
+        };
+        return scene.selectFirstFinderRow();
+      });
+      expect(selected, "first finder row is selectable").toBe(true);
+      await page.waitForTimeout(150);
 
       const metrics = await page.evaluate(() => {
         const game = (window as unknown as { __SFT_GAME?: Phaser.Game })
@@ -264,6 +275,12 @@ test.describe("Fluid layout visual QA", () => {
           ctaBounds: cta
             ? { x: cta.x, y: cta.y, w: cta.width, h: cta.height }
             : null,
+          portraitTitle:
+            (
+              scene as Phaser.Scene & {
+                portrait?: { nameLabel?: Phaser.GameObjects.Text };
+              }
+            ).portrait?.nameLabel?.text ?? "",
         };
       });
       expect(metrics, "RoutesScene exposes its finder layout").not.toBeNull();
@@ -278,6 +295,10 @@ test.describe("Fluid layout visual QA", () => {
       expect(metrics!.ctaBounds!.y + metrics!.ctaBounds!.h).toBeLessThanOrEqual(
         metrics!.canvasHeight + 12,
       );
+      expect(
+        metrics!.portraitTitle,
+        "sidebar shows details for the highlighted route",
+      ).toContain("→");
       await gameContainer.screenshot({
         path: path.join(proofDir, `routes-${res.label}.png`),
       });

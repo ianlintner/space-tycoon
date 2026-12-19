@@ -1303,6 +1303,22 @@ export class RoutesScene extends Phaser.Scene {
     this.finderTable.setRows(rows);
     this.finderScrollTop = 0;
     this.syncFinderScrollChrome();
+
+    // DataTable's autoFocus emits onRowSelect for the first row, but an empty
+    // result set emits nothing and would leave a stale route in the sidebar.
+    if (rows.length === 0) {
+      this.portrait.updatePortrait(
+        "planet",
+        0,
+        "Route Command",
+        [
+          { label: "", value: "Pick a route in the" },
+          { label: "", value: "table to see cargo," },
+          { label: "", value: "tariff and profit." },
+        ],
+        { planetType: "frontier" },
+      );
+    }
   }
 
   /** Keep the range readout and the custom scrollbar in sync with the table. */
