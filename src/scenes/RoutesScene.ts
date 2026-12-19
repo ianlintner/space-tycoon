@@ -81,7 +81,6 @@ import {
   getFinderLayoutMetrics,
   getFinderRangeLabel,
   planFinderColumns,
-  visibleFinderRows,
   COMPACT_LAYOUT_MAX_WIDTH,
 } from "./routesFinderLayout.ts";
 import type {
@@ -138,12 +137,8 @@ export class RoutesScene extends Phaser.Scene {
   private finderRange!: Phaser.GameObjects.Text;
   private scrollTrack!: Phaser.GameObjects.Rectangle;
   private scrollThumb!: Phaser.GameObjects.Rectangle;
-  private finderScrollTop = 0;
-  private finderDisplayedRows = 0;
   private finderLayout!: FinderLayoutMetrics;
   private finderColumns!: FinderColumnPlan;
-  private finderContentRef!: Phaser.GameObjects.Container;
-  private canvasWheelHandler: ((e: WheelEvent) => void) | null = null;
   private opportunities: RouteOpportunity[] = [];
   private finderCargoFilter: CargoTypeValue | null = null;
   private finderDistanceBand: DistanceBand = null;
@@ -238,7 +233,6 @@ export class RoutesScene extends Phaser.Scene {
     );
     // ── Build tab content containers ──
     const finderContent = this.add.container(0, 0);
-    this.finderContentRef = finderContent;
     const activeContent = this.add.container(0, 0);
 
     // ── Main Panel with TabGroup ──
@@ -681,10 +675,17 @@ export class RoutesScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setVisible(false);
     finderContent.add([this.scrollTrack, this.scrollThumb]);
-    this.finderTable.on("scrollIntoView", (range: { top: number }) => {
-      this.finderScrollTop = Math.max(range.top - 36, 0);
-      this.syncFinderScrollChrome();
-    });
+    // ScrollFrame already owns the wheel and scrollIntoView plumbing — it is
+    // the single source of truth for the scroll offset. The scene only mirrors
+    // its offset into the range label + custom thumb, never writes it back.
+    // (A scene-local scrollTop would drift from the real contentLayer offset
+    // and desync the "Showing 1–N of M" readout — see PR #371 review.)
+    this.finderScrollFrame.on(
+      "scrolled",
+      (_scrollY: number, _maxScroll: number) => {
+        this.syncFinderScrollChrome();
+      },
+    );
 
     // Finder action buttons (laid out via flowButtonRow so they wrap if the
     // panel ever shrinks below the combined button width)
@@ -723,35 +724,6 @@ export class RoutesScene extends Phaser.Scene {
     // Primary CTA gets the accent fill/label treatment; Custom Route stays
     // secondary so the hierarchy reads at a glance (and at phone scale).
     this.createSelectedBtn.setActive(true);
-
-    // Track wheel-driven scrolling so the range label and thumb stay in sync
-    // with ScrollFrame (which has no public scroll-offset accessor).
-    const canvas = this.game.canvas;
-    this.canvasWheelHandler = (e: WheelEvent) => {
-      if (!this.finderContentRef?.visible) return;
-      const maxScroll = this.finderScrollFrame?.getMaxScroll() ?? 0;
-      if (maxScroll <= 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const gx = ((e.clientX - rect.left) * this.scale.width) / rect.width;
-      const gy = ((e.clientY - rect.top) * this.scale.height) / rect.height;
-      const m = this.finderScrollFrame.getWorldTransformMatrix();
-      if (
-        gx >= m.tx &&
-        gx <= m.tx + this.finderScrollFrame.width &&
-        gy >= m.ty &&
-        gy <= m.ty + this.finderScrollFrame.height
-      ) {
-        this.finderScrollTop = Phaser.Math.Clamp(
-          this.finderScrollTop + e.deltaY * 0.5,
-          0,
-          maxScroll,
-        );
-        this.syncFinderScrollChrome();
-      }
-    };
-    canvas.addEventListener("wheel", this.canvasWheelHandler, {
-      passive: true,
-    });
 
     // ════════════════════════════════════════════════════════════════
     // TAB 1 — ACTIVE ROUTES
@@ -971,12 +943,6 @@ export class RoutesScene extends Phaser.Scene {
     // Apply layout positions/sizes and register for future resizes.
     this.relayout();
     attachReflowHandler(this, () => this.relayout());
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      if (this.canvasWheelHandler) {
-        this.game.canvas.removeEventListener("wheel", this.canvasWheelHandler);
-        this.canvasWheelHandler = null;
-      }
-    });
   }
 
   private relayout(): void {
@@ -1028,11 +994,7 @@ export class RoutesScene extends Phaser.Scene {
     this.scrollTrack
       .setPosition(12 + innerW - 6, finderTableTop)
       .setSize(6, finderTableHeight);
-    this.finderScrollTop = Phaser.Math.Clamp(
-      this.finderScrollTop,
-      0,
-      this.finderScrollFrame.getMaxScroll(),
-    );
+    // ScrollFrame setSize() clamps its own offset; just re-sync the chrome.
     this.syncFinderScrollChrome();
 
     // Active Routes ScrollFrame + DataTable.
@@ -1299,9 +1261,10 @@ export class RoutesScene extends Phaser.Scene {
       this.finderTable.setEmptyState(emptyText, emptyHint);
     }
 
-    this.finderDisplayedRows = rows.length;
     this.finderTable.setRows(rows);
-    this.finderScrollTop = 0;
+    // Reset the viewport to the top on a fresh data load. setScrollY emits the
+    // `scrolled` event, which re-syncs the range label + thumb to row 1.
+    this.finderScrollFrame.setScrollY(0);
     this.syncFinderScrollChrome();
 
     // DataTable's autoFocus emits onRowSelect for the first row, but an empty
@@ -1326,9 +1289,20 @@ export class RoutesScene extends Phaser.Scene {
     if (!this.scrollTrack || !this.finderScrollFrame) return;
     const maxScroll = this.finderScrollFrame.getMaxScroll();
     const height = this.finderLayout?.finderTableHeight ?? 0;
-    const visible = visibleFinderRows(height);
-    const label = getFinderRangeLabel(this.finderDisplayedRows, visible);
+    const scrollY = this.finderScrollFrame.getScrollY();
+
+    // Derive the visible 1-based row range from the real rendered row
+    // geometry (not a fixed 32px row model) so the range readout always
+    // matches the rows actually inside the viewport.
+    const headerH = this.finderTable?.contentHeaderHeight ?? 36;
+    const viewportBodyH = Math.max(0, height - headerH);
+    const range = this.finderTable?.getVisibleRowRange(scrollY, viewportBodyH);
+    const total = this.finderTable?.renderedRowCount ?? 0;
+    const label = range
+      ? getFinderRangeLabel(range.first, range.last, total)
+      : null;
     this.finderRange?.setText(label ?? "");
+
     const scrollable = maxScroll > 0;
     this.scrollTrack.setVisible(scrollable);
     this.scrollThumb.setVisible(scrollable);
@@ -1336,7 +1310,7 @@ export class RoutesScene extends Phaser.Scene {
     const thumbH = Math.max(24, (height / (height + maxScroll)) * height);
     const y =
       this.finderLayout.finderTableTop +
-      (this.finderScrollTop / maxScroll) * (height - thumbH);
+      (scrollY / maxScroll) * (height - thumbH);
     this.scrollThumb.setY(y);
     this.scrollThumb.setSize(6, thumbH);
   }

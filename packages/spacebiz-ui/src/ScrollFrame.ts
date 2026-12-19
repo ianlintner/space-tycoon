@@ -147,6 +147,7 @@ export class ScrollFrame extends Phaser.GameObjects.Container {
     this.contentLayer.y = this.padding - this.scrollY;
     this.syncContentScrollOffset();
     this.syncMaskPosition();
+    this.emit("scrolled", this.scrollY, this.maxScroll);
   }
 
   /**
@@ -171,6 +172,18 @@ export class ScrollFrame extends Phaser.GameObjects.Container {
 
   getMaxScroll(): number {
     return this.maxScroll;
+  }
+
+  /** Current vertical scroll offset (px into the content). Single source of
+   *  truth for scrollbar chrome / range readouts that mirror this frame. */
+  getScrollY(): number {
+    return this.scrollY;
+  }
+
+  /** Programmatic scroll to an offset. `scrollTo` already emits `scrolled`
+   *  so external chrome (scroll thumbs, range labels) stays in sync. */
+  setScrollY(y: number): void {
+    this.scrollTo(y);
   }
 
   /**
@@ -245,11 +258,11 @@ export class ScrollFrame extends Phaser.GameObjects.Container {
    * Should be called whenever the viewport or content size changes.
    */
   private clampScroll(): void {
-    if (this.scrollY > this.maxScroll) this.scrollY = this.maxScroll;
-    if (this.scrollY < 0) this.scrollY = 0;
+    this.scrollY = Phaser.Math.Clamp(this.scrollY, 0, this.maxScroll);
     this.contentLayer.y = this.padding - this.scrollY;
     this.syncContentScrollOffset();
     this.syncMaskPosition();
+    this.emit("scrolled", this.scrollY, this.maxScroll);
   }
 
   private syncMaskPosition(): void {

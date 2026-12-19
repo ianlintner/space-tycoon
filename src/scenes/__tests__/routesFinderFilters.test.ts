@@ -4,7 +4,6 @@ import {
   getFinderLayoutMetrics,
   getFinderRangeLabel,
   planFinderColumns,
-  visibleFinderRows,
 } from "../routesFinderLayout.ts";
 
 describe("Route Finder legibility layout", () => {
@@ -42,10 +41,20 @@ describe("Route Finder legibility layout", () => {
   });
 
   it("shows a range hint only when rows exceed the viewport", () => {
-    expect(getFinderRangeLabel(92, 11)).toBe("Showing 1–11 of 92 · Scroll ↕");
-    expect(getFinderRangeLabel(8, 11)).toBeNull();
-    expect(visibleFinderRows(126)).toBe(2);
-    expect(visibleFinderRows(234)).toBe(6);
+    expect(getFinderRangeLabel(1, 11, 92)).toBe(
+      "Showing 1–11 of 92 · Scroll ↕",
+    );
+    expect(getFinderRangeLabel(1, 8, 8)).toBeNull();
+    // Mid-scroll: first visible row moves down, label reflects the real range.
+    expect(getFinderRangeLabel(5, 15, 92)).toBe(
+      "Showing 5–15 of 92 · Scroll ↕",
+    );
+    // Empty table → no hint.
+    expect(getFinderRangeLabel(1, 1, 0)).toBeNull();
+    // Bounds are clamped into [1, total].
+    expect(getFinderRangeLabel(90, 200, 92)).toBe(
+      "Showing 90–92 of 92 · Scroll ↕",
+    );
   });
 });
 

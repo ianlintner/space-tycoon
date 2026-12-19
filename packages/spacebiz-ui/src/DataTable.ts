@@ -767,6 +767,42 @@ export class DataTable extends Phaser.GameObjects.Container {
     return this._contentHeight;
   }
 
+  /** Height of the fixed column-header strip (px). */
+  get contentHeaderHeight(): number {
+    return this.headerHeight;
+  }
+
+  /** Number of rows currently rendered into the body. */
+  get renderedRowCount(): number {
+    return this.rowEntries.length;
+  }
+
+  /**
+   * Compute the 1-based range of data rows currently inside the body
+   * viewport at scroll offset `scrollY`, using the real rendered row tops and
+   * heights (the same boundary rules as `setViewportScrollY`). Returns
+   * `{ first, last }` or null when no row is visible.
+   */
+  getVisibleRowRange(
+    scrollY: number,
+    viewportBodyHeight: number,
+  ): { first: number; last: number } | null {
+    let first = -1;
+    let last = -1;
+    for (let i = 0; i < this.rowEntries.length; i++) {
+      const entry = this.rowEntries[i];
+      if (
+        entry.top + entry.height > scrollY &&
+        entry.top < scrollY + viewportBodyHeight
+      ) {
+        if (first === -1) first = i;
+        last = i;
+      }
+    }
+    if (first === -1) return null;
+    return { first: first + 1, last: last + 1 };
+  }
+
   /**
    * Called by ScrollFrame in contentSized mode. The body scrolls with the
    * frame, but the column header counter-scrolls so it remains pinned to the

@@ -136,21 +136,20 @@ export function getFinderLayoutMetrics(
 }
 
 /**
- * Range text shown next to the table header. The first number is the first
- * displayed row; the second is the last row that can fit in the viewport.
- * Returns null when every displayed row is already visible.
+ * Range text shown next to the table header, describing which rows are
+ * currently visible. `firstRow`/`lastRow` are 1-based row indices derived
+ * from the real rendered row geometry (DataTable.getVisibleRowRange); both
+ * are clamped to `[1, totalRows]`. Returns null when there are no rows or
+ * every displayed row already fits on screen (nothing to scroll).
  */
 export function getFinderRangeLabel(
-  displayedRows: number,
-  visibleRows: number,
+  firstRow: number,
+  lastRow: number,
+  totalRows: number,
 ): string | null {
-  if (displayedRows <= 0 || visibleRows <= 0) return null;
-  if (displayedRows <= visibleRows) return null;
-  const last = Math.min(displayedRows, Math.max(1, visibleRows));
-  return `Showing 1–${last} of ${displayedRows} · Scroll ↕`;
-}
-
-/** Number of whole 32px data rows that fit below the table header. */
-export function visibleFinderRows(tableHeight: number): number {
-  return Math.max(1, Math.floor((tableHeight - 36) / 32));
+  if (totalRows <= 0) return null;
+  const first = Math.max(1, Math.min(totalRows, firstRow));
+  const last = Math.max(first, Math.min(totalRows, lastRow));
+  if (first <= 1 && last >= totalRows) return null;
+  return `Showing ${first}–${last} of ${totalRows} · Scroll ↕`;
 }
