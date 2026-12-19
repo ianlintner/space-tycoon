@@ -34,6 +34,54 @@ import type { GalaxyMapScene } from "./GalaxyMapScene.ts";
 
 const LARGE_PROFIT_THRESHOLD = 5000;
 
+export interface EventPopupTextHeights {
+  name: number;
+  desc: number;
+}
+
+export interface EventPopupPlacement {
+  x: number;
+  y: number;
+  cardH: number;
+}
+
+/**
+ * Pure geometry for the right-corner event toast stack. The stack starts
+ * below the FINANCIAL REPORT panel (never over it) and is clamped above the
+ * bottom speed controls. Each popup is measured, so a 4-line description
+ * expands its own card and shifts later cards down.
+ */
+export function getEventPopupPlacements(args: {
+  contentTop: number;
+  rightPanelH: number;
+  bottomLimitY: number;
+  viewportW: number;
+  popupW: number;
+  heights: EventPopupTextHeights[];
+}): EventPopupPlacement[] {
+  const { popupW, viewportW, rightPanelH, contentTop, bottomLimitY } = args;
+  const measured = args.heights.map(({ name, desc }) =>
+    Math.max(76, 12 + name + 6 + desc + 12),
+  );
+  const totalH =
+    measured.reduce((sum, h) => sum + h, 0) +
+    Math.max(0, measured.length - 1) * 10;
+  let cursorY = contentTop + rightPanelH + 16;
+  const belowSpace = bottomLimitY - cursorY;
+  // Tight viewport: move the stack left of the report panel with at least
+  // 12px clearance, keeping it inside the content area.
+  const besideReport = belowSpace < totalH;
+  const x = besideReport
+    ? viewportW - 12 - 220 - 12 - popupW
+    : viewportW - popupW - 12;
+  if (besideReport) cursorY = contentTop;
+  return measured.map((cardH) => {
+    const placement = { x, y: cursorY, cardH };
+    cursorY += cardH + 10;
+    return placement;
+  });
+}
+
 /**
  * Delay before SimPlaybackScene hands off to TurnReportScene. A skipped
  * playback hands off immediately; a natural finish keeps a short beat for the
@@ -77,6 +125,7 @@ export class SimPlaybackScene extends Phaser.Scene {
   private simLabel!: Phaser.GameObjects.Text;
   private rightPanelContainer!: Phaser.GameObjects.Container;
   private speedButtons: Button[] = [];
+  private eventPopupHeights: EventPopupTextHeights[] = [];
 
   constructor() {
     super({ key: "SimPlaybackScene" });
@@ -89,7 +138,7 @@ export class SimPlaybackScene extends Phaser.Scene {
     this.leaderCashTexts.clear();
     this.leaderProfitTexts.clear();
     this.speedButtons = [];
-
+    this.eventPopupHeights = [];
     // ── Simulate the turn (animation is purely cosmetic) ──────────────────────
     const state = gameStore.getState();
     const rng = new SeededRNG(state.seed + state.turn);
@@ -121,10 +170,13 @@ export class SimPlaybackScene extends Phaser.Scene {
       | GalaxyMapScene
       | undefined;
     galaxyScene?.setHudVisible(false);
+    galaxyScene?.setNavigationSearchVisible(false);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      (
-        this.scene.get("GalaxyMapScene") as GalaxyMapScene | undefined
-      )?.setHudVisible(true);
+      const restored = this.scene.get("GalaxyMapScene") as
+        | GalaxyMapScene
+        | undefined;
+      restored?.setHudVisible(true);
+      restored?.setNavigationSearchVisible(true);
     });
 
     // ── Revenue pop timers (projected onto galaxy route curves) ───────────────
@@ -503,7 +555,6 @@ export class SimPlaybackScene extends Phaser.Scene {
           this.showEventPopup(
             eventName,
             detail?.description ?? "",
-            index,
             detail?.category,
           );
         });
@@ -573,19 +624,12 @@ export class SimPlaybackScene extends Phaser.Scene {
   private showEventPopup(
     name: string,
     description: string,
-    index: number,
     category?: string,
   ): void {
     const theme = getTheme();
     const L = getLayout();
     const sfW = this.cameras.main.width;
-    const popupH = 76;
     const popupW = 310;
-    const startY = L.contentTop + 60 + index * (popupH + 10);
-    const container = this.add
-      .container(sfW + popupW, startY)
-      .setScrollFactor(0)
-      .setDepth(60);
     const isHazard = category === EventCategory.Hazard;
     const isOpportunity = category === EventCategory.Opportunity;
     const borderColor = isHazard
@@ -599,32 +643,59 @@ export class SimPlaybackScene extends Phaser.Scene {
     else if (isOpportunity) audio.sfx("event_opportunity");
     else audio.sfx("ui_click_secondary");
 
-    const bg = this.add
-      .rectangle(0, 0, popupW, popupH, theme.colors.panelBg, 0.94)
-      .setOrigin(0, 0);
-    const border = this.add
-      .rectangle(0, 0, 4, popupH, borderColor)
-      .setOrigin(0, 0);
     const truncName = name.length > 32 ? name.substring(0, 29) + "…" : name;
-    const nameText = this.add.text(12, 8, truncName, {
-      fontSize: `${theme.fonts.body.size + 1}px`,
-      fontFamily: theme.fonts.body.family,
-      color: colorToString(nameColor),
-    });
     const shortDesc =
       description.length > 110
         ? description.substring(0, 107) + "…"
         : description;
-    const descText = this.add.text(12, 30, shortDesc, {
+    const nameText = this.add.text(0, 0, truncName, {
+      fontSize: `${theme.fonts.body.size + 1}px`,
+      fontFamily: theme.fonts.body.family,
+      color: colorToString(nameColor),
+    });
+    const descText = this.add.text(0, 0, shortDesc, {
       fontSize: `${theme.fonts.caption.size}px`,
       fontFamily: theme.fonts.caption.family,
       color: colorToString(theme.colors.textDim),
-      wordWrap: { width: 286 },
+      wordWrap: { width: popupW - 24, useAdvancedWrap: true },
     });
+
+    // Measure before positioning. Cards already on screen keep their slot;
+    // this one is appended after the cumulative measured height.
+    const heights = [
+      ...this.eventPopupHeights,
+      { name: nameText.height, desc: descText.height },
+    ];
+    const placements = getEventPopupPlacements({
+      contentTop: L.contentTop,
+      rightPanelH: 240,
+      bottomLimitY: L.hudBottomBarTop - 44,
+      viewportW: sfW,
+      popupW,
+      heights,
+    });
+    const placement = placements[placements.length - 1];
+    if (!placement) return;
+    this.eventPopupHeights.push(heights[heights.length - 1]);
+    const { x, y, cardH } = placement;
+    descText.y = 12 + nameText.height + 6;
+
+    const container = this.add
+      .container(sfW + popupW, y)
+      .setScrollFactor(0)
+      .setDepth(60);
+    const bg = this.add
+      .rectangle(0, 0, popupW, cardH, 0x050c1a, 0.98)
+      .setOrigin(0, 0)
+      .setStrokeStyle(1, borderColor, 0.5);
+    const border = this.add
+      .rectangle(0, 0, 4, cardH, borderColor)
+      .setOrigin(0, 0);
     container.add([bg, border, nameText, descText]);
+    nameText.setPosition(12, 12);
     this.tweens.add({
       targets: container,
-      x: sfW - popupW - 12,
+      x,
       duration: 400,
       ease: "Back.easeOut",
     });
