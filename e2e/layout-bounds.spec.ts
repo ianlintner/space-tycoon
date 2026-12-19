@@ -298,6 +298,10 @@ interface HudLayoutProbe {
   chip: { x: number; y: number; width: number; height: number };
   ticker: { x: number; y: number; width: number; height: number };
   tickerText: { x: number; y: number; width: number; height: number } | null;
+  /** Bounds of the live HorizontalNewsTicker mask (viewport inset), if any. */
+  tickerMask: { x: number; y: number; width: number; height: number } | null;
+  /** Every visible HUD-owned Text string (for stale-copy + collision checks). */
+  hudTexts: string[];
 }
 
 async function probeHudLayout(page: Page): Promise<HudLayoutProbe> {
@@ -314,6 +318,35 @@ async function probeHudLayout(page: Page): Promise<HudLayoutProbe> {
     const tickerTexts = hud.children.list.filter(
       (o: any) => o.type === "Text" && String(o.text).startsWith("[TOP]"),
     );
+    // The live ticker exposes its inset mask/scroll geometry via getViewport();
+    // read it back so the E2E asserts containment on the real instance rather
+    // than only on the pure getTickerViewport function.
+    const tickerViewport =
+      typeof hud.newsTicker?.getViewport === "function"
+        ? hud.newsTicker.getViewport()
+        : null;
+    let tickerMask: HudLayoutProbe["tickerMask"] = null;
+    if (tickerViewport) {
+      tickerMask = {
+        x: tickerViewport.x,
+        y: tickerViewport.y,
+        width: tickerViewport.width,
+        height: tickerViewport.height,
+      };
+    }
+    const hudTexts: string[] = [];
+    const seen = new Set<unknown>();
+    const visit = (obj: any, depth: number) => {
+      if (!obj || depth > 12 || seen.has(obj)) return;
+      seen.add(obj);
+      const t = obj as Phaser.GameObjects.Text;
+      if (t.type === "Text" && t.text && t.visible && t.alpha > 0) {
+        hudTexts.push(t.text.replace(/\n/g, " "));
+      }
+      const c = obj as Phaser.GameObjects.Container;
+      if (c.list) for (const child of c.list) visit(child, depth + 1);
+    };
+    for (const o of hud.children.list) visit(o, 0);
     return {
       activeScene: String(hud.activeContentScene),
       phase: String((window as any).__sft.state().phase),
@@ -327,6 +360,8 @@ async function probeHudLayout(page: Page): Promise<HudLayoutProbe> {
       chip: rect(hud.statusChipBg),
       ticker: rect(hud.tickerBg),
       tickerText: tickerTexts.length > 0 ? rect(tickerTexts[0]) : null,
+      tickerMask,
+      hudTexts,
     };
   });
 }
@@ -373,6 +408,89 @@ async function switchHudScene(page: Page, scene: string): Promise<void> {
   await page.waitForTimeout(250);
 }
 
+/** The complete set of non-map content scenes the prompt must never cover. */
+const NON_MAP_SCENES = [
+  "RoutesScene",
+  "SimPlaybackScene",
+  "TurnReportScene",
+  "TechTreeScene",
+  "ContractsScene",
+  "FinanceScene",
+  "FleetScene",
+  "MarketScene",
+  "DiplomacyScene",
+  "EmpireScene",
+  "CompetitionScene",
+  "StationBuilderScene",
+];
+
+/**
+ * Any floating copy that previously leaked across scene boundaries. If a
+ * visible HUD label still contains one of these outside the map/planning
+ * context, the prompt scope fix is incomplete.
+ */
+const STALE_PROMPT_COPY = [
+  "Open Routes",
+  "Simulating",
+  "Quarter complete",
+  "contracts available",
+  "No active research",
+  "In debt",
+];
+
+/**
+ * Assert the HUD's right-cluster metrics (Charters/Research/Cash) do not
+ * overlap each other. Independent of the prompt, so it holds on the map too.
+ */
+function assertRightClusterClear(probe: HudLayoutProbe): void {
+  expect(overlaps(probe.charters, probe.cash), "Charters overlaps cash").toBe(
+    false,
+  );
+  expect(overlaps(probe.research, probe.cash), "Research overlaps cash").toBe(
+    false,
+  );
+  expect(
+    overlaps(probe.charters, probe.research),
+    "Charters overlaps Research",
+  ).toBe(false);
+}
+
+/**
+ * Assert the HUD's action prompt is clear on a non-map content scene: the
+ * prompt must be hidden and its stale copy gone from the visible HUD text.
+ */
+function assertHudChromeClear(probe: HudLayoutProbe, scene: string): void {
+  expect(
+    probe.promptVisible,
+    `action prompt must be hidden on ${scene}: ${JSON.stringify(probe)}`,
+  ).toBe(false);
+  const stale = STALE_PROMPT_COPY.filter((needle) =>
+    probe.hudTexts.some((t) => t.includes(needle)),
+  );
+  expect(stale, `stale floating prompt copy visible on ${scene}`).toEqual([]);
+  assertRightClusterClear(probe);
+}
+
+/** The live ticker's mask/scroll text must stay inside its strip bounds. */
+function assertTickerContained(probe: HudLayoutProbe): void {
+  expect(probe.tickerMask, "live ticker filter mask").not.toBeNull();
+  const mask = probe.tickerMask!;
+  expect(mask.x).toBeGreaterThanOrEqual(probe.ticker.x);
+  expect(mask.y).toBeGreaterThanOrEqual(probe.ticker.y);
+  expect(mask.x + mask.width).toBeLessThanOrEqual(
+    probe.ticker.x + probe.ticker.width,
+  );
+  expect(mask.y + mask.height).toBeLessThanOrEqual(
+    probe.ticker.y + probe.ticker.height,
+  );
+  expect(probe.tickerText, "ticker text").not.toBeNull();
+  const text = probe.tickerText!;
+  expect(text.y).toBeGreaterThanOrEqual(probe.ticker.y);
+  expect(text.y + text.height).toBeLessThanOrEqual(
+    probe.ticker.y + probe.ticker.height,
+  );
+}
+
 test.describe("AUDIT-POLISH-1 HUD chrome", () => {
   for (const viewport of [
     { width: 1280, height: 720 },
@@ -417,16 +535,7 @@ test.describe("AUDIT-POLISH-1 HUD chrome", () => {
       const map = await probeHudLayout(page);
       expect(map.promptVisible, `map prompt at ${viewport.width}`).toBe(true);
       expect(map.promptLabel).not.toBe("");
-      expect(overlaps(map.charters, map.cash), "Charters overlaps cash").toBe(
-        false,
-      );
-      expect(overlaps(map.research, map.cash), "Research overlaps cash").toBe(
-        false,
-      );
-      expect(
-        overlaps(map.charters, map.research),
-        `Charters overlaps Research: ${JSON.stringify({ charters: map.charters, research: map.research })}`,
-      ).toBe(false);
+      assertRightClusterClear(map);
       expect(map.cash.y + map.cash.height).toBeLessThanOrEqual(
         map.chip.y + map.chip.height,
       );
@@ -434,28 +543,12 @@ test.describe("AUDIT-POLISH-1 HUD chrome", () => {
       expect(map.research.y + map.research.height).toBeLessThanOrEqual(
         map.chip.y + map.chip.height,
       );
+      assertTickerContained(map);
 
-      expect(map.tickerText, "ticker text").not.toBeNull();
-      const tickerText = map.tickerText!;
-      expect(tickerText.y).toBeGreaterThanOrEqual(map.ticker.y);
-      expect(tickerText.y + tickerText.height).toBeLessThanOrEqual(
-        map.ticker.y + map.ticker.height,
-      );
-
-      for (const scene of [
-        "RoutesScene",
-        "SimPlaybackScene",
-        "TurnReportScene",
-        "TechTreeScene",
-        "ContractsScene",
-        "FinanceScene",
-      ]) {
+      for (const scene of NON_MAP_SCENES) {
         await switchHudScene(page, scene);
         const probe = await probeHudLayout(page);
-        expect(
-          probe.promptVisible,
-          `action prompt must be hidden on ${scene}: ${JSON.stringify(probe)}`,
-        ).toBe(false);
+        assertHudChromeClear(probe, scene);
       }
 
       await switchHudScene(page, "GalaxyMapScene");
@@ -467,6 +560,69 @@ test.describe("AUDIT-POLISH-1 HUD chrome", () => {
       expect(await sft.textOverflows()).toEqual([]);
     });
   }
+
+  test("real End Turn → SimPlaybackScene hides the floating prompt", async ({
+    page,
+    sft,
+  }) => {
+    await page.setViewportSize(VIEWPORT);
+    await bootStartedGame(page, sft);
+    await settleResize(page);
+    // A real `+=` End Turn requires at least one active route, otherwise
+    // handleEndTurn() opens the "no routes" confirm modal instead of going
+    // to SimPlaybackScene. Seed a minimal valid route from the live galaxy's
+    // first two planets so the simulator has real endpoints.
+    await page.evaluate(async () => {
+      const mod = await import("/src/data/GameStore.ts");
+      const state = mod.gameStore.getState();
+      const [a, b] = state.galaxy.planets;
+      if (!a || !b) return;
+      mod.gameStore.update({
+        activeRoutes: [
+          {
+            id: "e2e-endturn-route",
+            originPlanetId: a.id,
+            destinationPlanetId: b.id,
+            distance: 1,
+            cargoType: "food",
+          },
+        ],
+      });
+    });
+    await page.waitForTimeout(250);
+
+    await sft.actions.endTurn();
+    await page.waitForFunction(
+      () =>
+        (window.__sft?.currentScene().active ?? []).includes(
+          "SimPlaybackScene",
+        ),
+      undefined,
+      { timeout: 15_000 },
+    );
+    await page.waitForTimeout(400);
+
+    const probe = await probeHudLayout(page);
+    expect(probe.activeScene, "sim playback is the content scene").toBe(
+      "SimPlaybackScene",
+    );
+    expect(probe.phase, "real End Turn flips phase to simulation").toBe(
+      "simulation",
+    );
+    expect(
+      probe.promptVisible,
+      "floating prompt hidden during real sim playback",
+    ).toBe(false);
+    const stale = probe.hudTexts.filter(
+      (t) => t.includes("Simulating") || t.includes("Open Routes"),
+    );
+    expect(
+      stale,
+      "no duplicate sim-header or prompt copy during playback",
+    ).toEqual([]);
+    assertRightClusterClear(probe);
+    assertTickerContained(probe);
+  });
 
   test("audio mute toggle changes and persists state", async ({
     page,

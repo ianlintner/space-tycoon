@@ -246,6 +246,16 @@ export class HorizontalNewsTicker {
     return this;
   }
 
+  /**
+   * The ticker's current mask/scroll viewport (the inset area the marquee
+   * text is clipped to). Exposed so E2E layout probes can assert the live
+   * instantiated ticker keeps its scrolling text inside the strip, rather
+   * than relying on the pure `getTickerViewport` geometry alone.
+   */
+  getViewport(): TickerViewport {
+    return getTickerViewport(this.x, this.y, this.width, this.height);
+  }
+
   private rebuild(): void {
     this.buildMask();
     this.buildInteractiveZone();
