@@ -9,6 +9,42 @@ const FONT_SIZE = 14;
 const UNDERLINE_HEIGHT = 1;
 const UNDERLINE_OFFSET_Y = 2;
 
+/** Inset the scrolling text away from the frame and the strip's bottom edge. */
+export const TICKER_SIDE_INSET = 12;
+export const TICKER_VERTICAL_PADDING = 3;
+
+export interface TickerViewport {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  centerY: number;
+}
+
+/**
+ * Pure geometry for the ticker's usable area. Keeping this separate makes the
+ * containment bounds unit-testable without a Phaser runtime.
+ */
+export function getTickerViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): TickerViewport {
+  const sideInset = Math.min(TICKER_SIDE_INSET, Math.max(0, width / 4));
+  const verticalPadding = Math.min(
+    TICKER_VERTICAL_PADDING,
+    Math.max(0, height / 4),
+  );
+  return {
+    x: x + sideInset,
+    y: y + verticalPadding,
+    width: Math.max(0, width - sideInset * 2),
+    height: Math.max(0, height - verticalPadding * 2),
+    centerY: y + height / 2,
+  };
+}
+
 export interface ItemOffset {
   item: TickerItem;
   startX: number;
@@ -69,6 +105,7 @@ export class HorizontalNewsTicker {
   private onItemClick: ((item: TickerItem) => void) | null = null;
 
   private maskShape: Phaser.GameObjects.Graphics | null = null;
+  private edgeFade: Phaser.GameObjects.Graphics | null = null;
   private marqueeText: Phaser.GameObjects.Text | null = null;
   private scrollTween: Phaser.Tweens.Tween | null = null;
   private hitZone: Phaser.GameObjects.Rectangle | null = null;
@@ -96,26 +133,42 @@ export class HorizontalNewsTicker {
 
   private buildMask(): void {
     this.maskShape?.destroy();
+    this.edgeFade?.destroy();
+    const vp = getTickerViewport(this.x, this.y, this.width, this.height);
     this.maskShape = this.scene.add.graphics();
     this.maskShape.fillStyle(0xffffff, 1);
-    this.maskShape.fillRect(this.x, this.y, this.width, this.height);
+    this.maskShape.fillRect(vp.x, vp.y, vp.width, vp.height);
     this.maskShape.setVisible(false);
+
+    // Soft fade at both ends, drawn below the marquee text so clipped glyphs
+    // dissolve into the strip instead of ending in an abrupt vertical cut.
+    const theme = getTheme();
+    const bg = theme.colors.background;
+    this.edgeFade = this.scene.add.graphics().setDepth(299);
+    const fadeW = Math.min(TICKER_SIDE_INSET, vp.x - this.x + 2);
+    if (fadeW > 0) {
+      this.edgeFade.fillGradientStyle(bg, bg, bg, bg, 0.95, 0, 0.95, 0);
+      this.edgeFade.fillRect(this.x, this.y, fadeW, this.height);
+      this.edgeFade.fillGradientStyle(bg, bg, bg, bg, 0, 0.95, 0, 0.95);
+      this.edgeFade.fillRect(
+        this.x + this.width - fadeW,
+        this.y,
+        fadeW,
+        this.height,
+      );
+    }
   }
 
   private buildInteractiveZone(): void {
     this.hitZone?.destroy();
     this.underlineGfx?.destroy();
 
+    const vp = getTickerViewport(this.x, this.y, this.width, this.height);
     this.underlineGfx = this.scene.add.graphics();
     this.underlineGfx.setDepth(301);
 
     this.hitZone = this.scene.add
-      .rectangle(
-        this.x + this.width / 2,
-        this.y + this.height / 2,
-        this.width,
-        this.height,
-      )
+      .rectangle(vp.x + vp.width / 2, vp.centerY, vp.width, vp.height)
       .setAlpha(0.001)
       .setInteractive({ useHandCursor: true })
       .setDepth(302);
@@ -142,13 +195,14 @@ export class HorizontalNewsTicker {
 
     const screenX = found.startX + this.marqueeText.x;
     const itemW = found.endX - found.startX;
-    if (screenX + itemW < this.x || screenX > this.x + this.width) return;
+    const vp = getTickerViewport(this.x, this.y, this.width, this.height);
+    if (screenX + itemW < vp.x || screenX > vp.x + vp.width) return;
 
     const theme = getTheme();
     this.underlineGfx.fillStyle(theme.colors.accent, 0.8);
     this.underlineGfx.fillRect(
       screenX,
-      this.y + this.height - UNDERLINE_OFFSET_Y - UNDERLINE_HEIGHT,
+      vp.y + vp.height - UNDERLINE_OFFSET_Y - UNDERLINE_HEIGHT,
       itemW,
       UNDERLINE_HEIGHT,
     );
@@ -190,6 +244,16 @@ export class HorizontalNewsTicker {
     this.y = y;
     this.rebuild();
     return this;
+  }
+
+  /**
+   * The ticker's current mask/scroll viewport (the inset area the marquee
+   * text is clipped to). Exposed so E2E layout probes can assert the live
+   * instantiated ticker keeps its scrolling text inside the strip, rather
+   * than relying on the pure `getTickerViewport` geometry alone.
+   */
+  getViewport(): TickerViewport {
+    return getTickerViewport(this.x, this.y, this.width, this.height);
   }
 
   private rebuild(): void {
@@ -305,6 +369,8 @@ export class HorizontalNewsTicker {
     this.marqueeText = null;
     this.maskShape?.destroy();
     this.maskShape = null;
+    this.edgeFade?.destroy();
+    this.edgeFade = null;
     this.hitZone?.destroy();
     this.hitZone = null;
     this.underlineGfx?.destroy();
