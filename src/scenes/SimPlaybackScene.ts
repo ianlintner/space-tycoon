@@ -678,7 +678,7 @@ export class SimPlaybackScene extends Phaser.Scene {
     if (!placement) return;
     this.eventPopupHeights.push(heights[heights.length - 1]);
     const { x, y, cardH } = placement;
-    descText.y = 12 + nameText.height + 6;
+    descText.setPosition(12, 12 + nameText.height + 6);
 
     const container = this.add
       .container(sfW + popupW, y)
