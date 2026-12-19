@@ -41,16 +41,18 @@ export function planFinderColumns(
         profit: 96,
       }
     : {
-        origin: 84,
-        destination: 84,
-        empire: 110,
-        cargo: 74,
+        // From/To need room for 12-character system names ("Velura Prime")
+        // without ellipses; the text-integrity suite forbids any truncation.
+        origin: 110,
+        destination: 110,
+        empire: 80,
+        cargo: 68,
         restricted: 22,
-        tariff: 58,
-        price: 65,
+        tariff: 52,
+        price: 58,
         trend: 24,
-        dist: 36,
-        profit: 88,
+        dist: 32,
+        profit: 82,
       };
   // DataTable reserves 4px for its legacy scrollbar and scales all columns
   // proportionally to fill the remainder when no column declares `flex`.
