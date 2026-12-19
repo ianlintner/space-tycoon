@@ -210,6 +210,178 @@ test.describe("Fluid layout visual QA", () => {
     expect(box!.height).toBeGreaterThanOrEqual(viewportHeight * 0.9);
   });
 
+  test("RoutesScene: readable table and range indicator at desktop and 844x390", async ({
+    page,
+    sft,
+  }) => {
+    test.setTimeout(300_000);
+    const proofDir = path.join(
+      process.cwd(),
+      "docs",
+      "pr-screenshots",
+      "pr-audit-polish-3",
+    );
+    fs.mkdirSync(proofDir, { recursive: true });
+
+    await sft.seed(2026);
+    await sft.actions.newGame(2026);
+    await sft.readyWithWidgets();
+    await sft.clickIfPresent("btn-launch");
+    await page.waitForTimeout(800);
+    await detachGameContainer(page);
+    const gameContainer = page.locator("#game-container");
+
+    for (const res of [
+      { label: "1440x900", width: 1440, height: 900 },
+      { label: "1280x720", width: 1280, height: 720 },
+      { label: "844x390", width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize({ width: res.width, height: res.height });
+      await settleResize(page);
+      await sft.actions.openScene("RoutesScene");
+      await page.waitForTimeout(700);
+      expect((await sft.currentScene()).active).toContain("RoutesScene");
+      // Selecting the first finder row must populate the lower-left panel.
+      const selected = await page.evaluate(() => {
+        const scene = (
+          window as unknown as { __SFT_GAME: Phaser.Game }
+        ).__SFT_GAME.scene.getScene("RoutesScene") as Phaser.Scene & {
+          selectFirstFinderRow(): boolean;
+        };
+        return scene.selectFirstFinderRow();
+      });
+      expect(selected, "first finder row is selectable").toBe(true);
+      await page.waitForTimeout(150);
+
+      const metrics = await page.evaluate(() => {
+        const game = (window as unknown as { __SFT_GAME?: Phaser.Game })
+          .__SFT_GAME;
+        if (!game) return null;
+        const scene = game.scene.getScene("RoutesScene") as Phaser.Scene & {
+          finderScrollFrame?: { width: number; height: number };
+          finderRange?: Phaser.GameObjects.Text;
+          createSelectedBtn?: Phaser.GameObjects.Container;
+        };
+        if (!scene) return null;
+        const frame = scene.finderScrollFrame;
+        const range = scene.finderRange;
+        const cta = scene.createSelectedBtn;
+        return {
+          canvasWidth: scene.scale.width,
+          canvasHeight: scene.scale.height,
+          frameWidth: frame?.width ?? 0,
+          frameHeight: frame?.height ?? 0,
+          rangeText: range?.text ?? "",
+          ctaBounds: cta
+            ? { x: cta.x, y: cta.y, w: cta.width, h: cta.height }
+            : null,
+          portraitTitle:
+            (
+              scene as Phaser.Scene & {
+                portrait?: { nameLabel?: Phaser.GameObjects.Text };
+              }
+            ).portrait?.nameLabel?.text ?? "",
+        };
+      });
+      expect(metrics, "RoutesScene exposes its finder layout").not.toBeNull();
+      expect(metrics!.frameWidth).toBeGreaterThan(300);
+      expect(metrics!.frameHeight).toBeGreaterThan(120);
+      expect(metrics!.frameWidth).toBeLessThan(metrics!.canvasWidth);
+      expect(metrics!.ctaBounds).not.toBeNull();
+      expect(metrics!.ctaBounds!.x + metrics!.ctaBounds!.w).toBeLessThanOrEqual(
+        metrics!.canvasWidth + 12,
+      );
+      expect(metrics!.ctaBounds!.y + metrics!.ctaBounds!.h).toBeLessThanOrEqual(
+        metrics!.canvasHeight + 12,
+      );
+      expect(
+        metrics!.portraitTitle,
+        "sidebar shows details for the highlighted route",
+      ).toContain("→");
+
+      // ── Scroll behavior: emit a real wheel event over the finder table and
+      // assert the ScrollFrame's scroll offset advances AND the range label
+      // moves off row 1, proving the chrome tracks the actual viewport. ──
+      const scrollProbe = await page.evaluate<
+        | { skipped: true; maxScroll: number }
+        | {
+            skipped: false;
+            maxScroll: number;
+            before: number;
+            after: number;
+            rangeAfter: string;
+          }
+        | null
+      >(() => {
+        const game = (window as unknown as { __SFT_GAME?: Phaser.Game })
+          .__SFT_GAME;
+        const scene = game?.scene.getScene("RoutesScene") as
+          | (Phaser.Scene & {
+              finderScrollFrame?: {
+                getScrollY: () => number;
+                getMaxScroll: () => number;
+                getWorldTransformMatrix: () => { tx: number; ty: number };
+                width: number;
+                height: number;
+              };
+              finderRange?: Phaser.GameObjects.Text;
+            })
+          | null;
+        const frame = scene?.finderScrollFrame;
+        if (!frame) return null;
+        const max = frame.getMaxScroll();
+        if (max <= 0) {
+          return { skipped: true, maxScroll: max };
+        }
+        const before = frame.getScrollY();
+        const rect = game!.canvas.getBoundingClientRect();
+        const sx = game!.scale.width / rect.width;
+        const sy = game!.scale.height / rect.height;
+        const m = frame.getWorldTransformMatrix();
+        // A point inside the finder viewport, in CSS pixels.
+        const targetX = (m.tx + frame.width / 2) / sx;
+        const targetY = (m.ty + frame.height / 2) / sy;
+        const wheel = new WheelEvent("wheel", {
+          deltaY: 120,
+          clientX: targetX,
+          clientY: targetY,
+          bubbles: true,
+        });
+        game!.canvas.dispatchEvent(wheel);
+        const after = frame.getScrollY();
+        const rangeAfter = scene?.finderRange?.text ?? "";
+        return {
+          skipped: false,
+          maxScroll: max,
+          before,
+          after,
+          rangeAfter,
+        };
+      });
+
+      if (scrollProbe?.skipped) {
+        // Short layout may fit all rows; then there is nothing to scroll.
+        // Assert the range label is empty in that case (no false affordance).
+        expect(scrollProbe.maxScroll).toBe(0);
+        expect(metrics!.rangeText).toBe("");
+      } else {
+        expect(scrollProbe).not.toBeNull();
+        expect(
+          scrollProbe!.after,
+          "wheel scroll advances the ScrollFrame offset",
+        ).toBeGreaterThan(scrollProbe!.before);
+        // The range label must report a scrolled (non-"row 1") range once the
+        // viewport has moved, proving the chrome tracks the real offset.
+        expect(scrollProbe!.rangeAfter).toMatch(
+          /Showing (?!1–)\d+–\d+ of \d+ · Scroll/,
+        );
+      }
+      await gameContainer.screenshot({
+        path: path.join(proofDir, `routes-${res.label}.png`),
+      });
+    }
+  });
+
   // One test per resolution (instead of one 7x13 mega-loop) so a slow CI
   // runner only has to fit ~13 scene captures into each test's budget, a
   // failure names the resolution, and the two shards' workers can balance them.

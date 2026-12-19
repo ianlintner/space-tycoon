@@ -291,6 +291,46 @@ describe("ScrollFrame", () => {
 
     expect(child.setViewportScrollY).toHaveBeenLastCalledWith(100);
   });
+
+  it("getScrollY reflects the last scroll offset and setScrollY scrolls", () => {
+    const frame = new ScrollFrame(scene as never, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+    });
+    frame.setContent(makeChildOfHeight(scene, 500) as unknown as never);
+
+    expect(frame.getScrollY()).toBe(0);
+    frame.scrollTo(120);
+    expect(frame.getScrollY()).toBe(120);
+
+    frame.setScrollY(40);
+    expect(frame.getScrollY()).toBe(40);
+  });
+
+  it("emits `scrolled` with (scrollY, maxScroll) on every scroll change", () => {
+    const frame = new ScrollFrame(scene as never, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+    });
+    frame.setContent(makeChildOfHeight(scene, 500) as unknown as never);
+
+    const seen: Array<{ y: number; max: number }> = [];
+    frame.on("scrolled", (y: number, max: number) => seen.push({ y, max }));
+
+    frame.scrollTo(50);
+    frame.scrollTo(200);
+    frame.setScrollY(0);
+
+    expect(seen).toEqual([
+      { y: 50, max: 300 },
+      { y: 200, max: 300 },
+      { y: 0, max: 300 },
+    ]);
+  });
 });
 
 describe("ScrollFrame.setSize", () => {
