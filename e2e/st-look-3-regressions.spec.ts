@@ -238,4 +238,81 @@ test.describe("ST-LOOK-3 regressions", () => {
     for (const b of r.btns) expect(hit(p, b), JSON.stringify(r)).toBe(false);
     expect(hit(p, r.rank), JSON.stringify(r)).toBe(false);
   });
+
+  test("portrait prompt keeps Full Screen unbroken and explains rejection", async ({
+    page,
+    sft,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sft.ready();
+    const prompt = page.locator("[data-phone-prompt]");
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText(
+      "Rotate your phone or tap Full Screen to play",
+    );
+    const span = prompt.locator(".phone-prompt__title .nowrap");
+    await expect(span).toHaveText("Full Screen");
+    expect(await span.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe(
+      "nowrap",
+    );
+
+    const note = page.locator("[data-phone-fullscreen-fallback]");
+    await expect(note).toBeHidden();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("fullscreenerror")),
+    );
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("rotate your phone sideways to play");
+  });
+
+  test("main menu scrim, primary CTA and dense dock survive reflow", async ({
+    page,
+    sft,
+  }) => {
+    for (const [w, h] of [
+      [1280, 720],
+      [1440, 900],
+      [844, 390],
+    ]) {
+      await page.setViewportSize({ width: w, height: h });
+      await sft.ready();
+      await page.waitForFunction(
+        () => {
+          const game = (window as unknown as { __SFT_GAME?: Phaser.Game })
+            .__SFT_GAME;
+          const scene = game?.scene.getScene("MainMenuScene") as
+            | (Phaser.Scene & { primaryCtaRing?: Phaser.GameObjects.Graphics })
+            | undefined;
+          return Boolean(scene?.primaryCtaRing);
+        },
+        undefined,
+        { timeout: 30_000 },
+      );
+      const report = await page.evaluate(() => {
+        const game = (window as unknown as { __SFT_GAME: Phaser.Game })
+          .__SFT_GAME;
+        const scene = game.scene.getScene("MainMenuScene") as any;
+        const ring = scene.primaryCtaRing as Phaser.GameObjects.Graphics;
+        return {
+          title: scene.titleText.text,
+          dockAlpha: scene.dockBg.fillAlpha,
+          ringCommands: ring.commandBuffer.length,
+          btn: {
+            x: scene.newGameButton.x,
+            y: scene.newGameButton.y,
+            w: scene.newGameButton.widthPx,
+            h: scene.newGameButton.heightPx,
+          },
+          W: game.scale.gameSize.width,
+          H: game.scale.gameSize.height,
+        };
+      });
+      expect(report.title).toBe("STAR FREIGHT TYCOON");
+      expect(report.dockAlpha).toBeGreaterThanOrEqual(0.88);
+      expect(report.ringCommands).toBeGreaterThan(0);
+      expect(report.btn.x).toBeGreaterThanOrEqual(0);
+      expect(report.btn.x + report.btn.w).toBeLessThanOrEqual(report.W);
+      expect(report.btn.y + report.btn.h).toBeLessThanOrEqual(report.H);
+    }
+  });
 });

@@ -356,9 +356,10 @@ function renderSite(): void {
                     <div class="phone-prompt" data-phone-prompt>
                       <div class="phone-prompt__card">
                         <span class="phone-prompt__icon" aria-hidden="true">↻</span>
-                        <p class="phone-prompt__title">Rotate your phone or tap Full Screen to play</p>
+                        <p class="phone-prompt__title">Rotate your phone or tap <span class="nowrap">Full Screen</span> to play</p>
                         <p class="phone-prompt__hint">Turn your device sideways for the full command deck, or stay here and go full screen.</p>
                         <button class="phone-prompt__button" type="button" data-phone-fullscreen>Full Screen</button>
+                        <p class="phone-prompt__fallback" data-phone-fullscreen-fallback role="status" hidden>Fullscreen unavailable on this browser — rotate your phone sideways to play.</p>
                       </div>
                     </div>
                   </div>
@@ -778,11 +779,18 @@ function setupFullscreenControl(): void {
   const phoneButton = document.querySelector<HTMLButtonElement>(
     "[data-phone-fullscreen]",
   );
+  const fallbackNote = document.querySelector<HTMLElement>(
+    "[data-phone-fullscreen-fallback]",
+  );
   const game = activeGame;
 
   if (!frame || !toggle || !game) {
     return;
   }
+
+  const showFallback = (): void => {
+    if (fallbackNote) fallbackNote.hidden = false;
+  };
 
   // Phaser's Device.Fullscreen probes vendor-prefixed APIs at boot — defer
   // to it instead of document.fullscreenEnabled, which lies in some embed
@@ -790,6 +798,7 @@ function setupFullscreenControl(): void {
   if (!game.scale.fullscreen.available) {
     toggle.hidden = true;
     if (phoneButton) phoneButton.hidden = true;
+    showFallback();
     return;
   }
 
@@ -809,6 +818,7 @@ function setupFullscreenControl(): void {
     toggle.textContent = "Exit Full Screen";
     toggle.setAttribute("aria-pressed", "true");
     frame.classList.add("is-browser-fullscreen");
+    if (fallbackNote) fallbackNote.hidden = true;
     // Phone browsers can rotate into landscape automatically. Rejections are
     // normal on desktop and where the API needs a user gesture — ignore them.
     try {
@@ -837,6 +847,9 @@ function setupFullscreenControl(): void {
   let inFlight = false;
   const trigger = (): void => {
     if (inFlight) return;
+    const wasFullscreen =
+      document.fullscreenElement != null ||
+      frame.classList.contains("is-browser-fullscreen");
     inFlight = true;
     try {
       game.scale.toggleFullscreen({ navigationUI: "hide" });
@@ -846,7 +859,21 @@ function setupFullscreenControl(): void {
         inFlight = false;
       }, 0);
     }
+    // Safari/iOS can reject requestFullscreen without a promise surfacing
+    // through Phaser. If we asked to enter fullscreen and it never happened,
+    // show an actionable inline hint instead of failing silently.
+    if (!wasFullscreen) {
+      setTimeout(() => {
+        const entered =
+          document.fullscreenElement != null ||
+          frame.classList.contains("is-browser-fullscreen");
+        if (!entered) showFallback();
+      }, 800);
+    }
   };
+
+  const onFullscreenError = (): void => showFallback();
+  document.addEventListener("fullscreenerror", onFullscreenError);
   toggle.addEventListener("pointerup", trigger);
   toggle.addEventListener("click", trigger);
   if (phoneButton) {
@@ -857,6 +884,7 @@ function setupFullscreenControl(): void {
   disposers.push(() => {
     game.scale.off(Phaser.Scale.Events.ENTER_FULLSCREEN, onEnter);
     game.scale.off(Phaser.Scale.Events.LEAVE_FULLSCREEN, onLeave);
+    document.removeEventListener("fullscreenerror", onFullscreenError);
     toggle.removeEventListener("pointerup", trigger);
     toggle.removeEventListener("click", trigger);
     phoneButton?.removeEventListener("pointerup", trigger);

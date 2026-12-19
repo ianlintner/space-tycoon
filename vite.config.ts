@@ -13,36 +13,12 @@ function readGitValue(command: string): string | undefined {
   }
 }
 
-function normalizeGitHubRemote(remote: string | undefined): string | undefined {
-  if (!remote) {
-    return undefined;
-  }
+import { resolveBuildInfo } from "./src/buildInfo.ts";
 
-  const sshMatch = /^git@github\.com:(.+?)(?:\.git)?$/.exec(remote);
-  if (sshMatch) {
-    return `https://github.com/${sshMatch[1]}`;
-  }
-
-  if (remote.startsWith("https://github.com/")) {
-    return remote.replace(/\.git$/, "");
-  }
-
-  return undefined;
-}
-
-const commitSha =
-  process.env.GITHUB_SHA ?? readGitValue("git rev-parse HEAD") ?? "unknown";
-const shortCommit = commitSha === "unknown" ? "unknown" : commitSha.slice(0, 7);
-const buildNumber =
-  process.env.GITHUB_RUN_NUMBER ?? process.env.BUILD_NUMBER ?? "local";
-const repository = process.env.GITHUB_REPOSITORY;
-const githubBaseUrl = repository
-  ? `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}`
-  : normalizeGitHubRemote(readGitValue("git config --get remote.origin.url"));
-const commitUrl =
-  githubBaseUrl && commitSha !== "unknown"
-    ? `${githubBaseUrl}/commit/${commitSha}`
-    : githubBaseUrl;
+const { buildNumber, commitSha, shortCommit, githubUrl } = resolveBuildInfo({
+  env: process.env,
+  readGitValue,
+});
 
 export default defineConfig({
   // Configurable via VITE_BASE_PATH (or `vite build --base=...`). The game is
@@ -66,7 +42,7 @@ export default defineConfig({
       buildNumber,
       commitSha,
       shortCommit,
-      githubUrl: commitUrl ?? "",
+      githubUrl: githubUrl || "",
     }),
   },
   build: {
