@@ -29,8 +29,13 @@ export class MainMenuScene extends Phaser.Scene {
   // Decorative layer (rebuilt on every relayout — raw Phaser objects without setSize)
   private decorativeLayer: Phaser.GameObjects.GameObject[] = [];
 
-  // Title — single text element floating over the video backdrop
+  // Title — single text element with a dark scrim so it stays crisp where
+  // the station/planet highlights cross the letters.
   private titleText!: Phaser.GameObjects.Text;
+  private titleScrim!: Phaser.GameObjects.Graphics;
+
+  // Primary CTA ring — emphasizes New Game (or Continue when a save exists).
+  private primaryCtaRing!: Phaser.GameObjects.Graphics;
 
   // Bottom command dock — flat translucent scrim + thin accent line
   private dockBg!: Phaser.GameObjects.Rectangle;
@@ -71,7 +76,15 @@ export class MainMenuScene extends Phaser.Scene {
     this.continueSource = getContinueSource();
     this.canResumeSandbox = hasResumableSandbox();
 
-    // Slick cinematic title: thin, widely-tracked, off-white over the video.
+    // Soft dark halo behind the title: layered ellipses approximate a radial
+    // scrim so bright planet/station highlights never wash out the letters.
+    this.titleScrim = this.add.graphics();
+    for (let i = 5; i >= 1; i--) {
+      this.titleScrim.fillStyle(0x020711, 0.11 * (1 - i / 7));
+      this.titleScrim.fillEllipse(0, 0, 1080 + i * 34, 108 + i * 17);
+    }
+
+    // Slick cinematic title: thin, tightly-tracked, off-white over the video.
     // No panel, no strap, no subtitle — the video does the talking.
     const textDpr = Math.min(
       typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
@@ -82,11 +95,11 @@ export class MainMenuScene extends Phaser.Scene {
         fontFamily: "monospace",
         fontSize: "44px",
         color: "#f4f8fc",
-        letterSpacing: 14,
+        letterSpacing: 11,
       })
       .setOrigin(0.5, 0.5)
-      .setAlpha(0.95)
-      .setShadow(0, 2, "rgba(0,0,0,0.7)", 12, false, true)
+      .setAlpha(1)
+      .setShadow(0, 2, "rgba(0,0,0,0.95)", 14, false, true)
       .setResolution(textDpr);
     addFloatTween(this, this.titleText, {
       dx: 0,
@@ -96,10 +109,15 @@ export class MainMenuScene extends Phaser.Scene {
     });
 
     // Bottom command dock — flat scrim with a hairline accent edge.
-    this.dockBg = this.add.rectangle(0, 0, 10, 10, 0x05101a, 0.8).setOrigin(0);
+    // Denser scrim so environmental "TERMINAL 7" signage cannot bleed
+    // through behind the button row.
+    this.dockBg = this.add.rectangle(0, 0, 10, 10, 0x05101a, 0.9).setOrigin(0);
     this.dockAccent = this.add
       .rectangle(0, 0, 10, 1, theme.colors.accent, 0.55)
       .setOrigin(0);
+
+    // Bright cyan/teal ring marks the recommended primary action.
+    this.primaryCtaRing = this.add.graphics();
 
     // Eyebrow label, wide-tracked uppercase
     this.deckText = this.add
@@ -161,7 +179,8 @@ export class MainMenuScene extends Phaser.Scene {
       y: 0,
       width: 220,
       height: 52,
-      label: "Continue",
+      label: this.continueSource ? "Continue" : "Continue (No Save)",
+      testId: "btn-continue",
       disabled: !this.continueSource,
       onClick: () => {
         const source = this.continueSource;
@@ -233,8 +252,10 @@ export class MainMenuScene extends Phaser.Scene {
     // setSize() — destroy and rebuild on each reflow.
     this.rebuildDecorativeLayer();
 
-    // Title — centered horizontally near the top of the frame.
+    // Title — centered horizontally near the top of the frame. The scrim
+    // centers on the same point and is rebuilt with the decorative layer.
     this.titleText.setPosition(cx, 84);
+    this.titleScrim.setPosition(cx, 84);
 
     // Bottom command dock — full-width scrim, content centered.
     const panelW = 820;
@@ -273,6 +294,22 @@ export class MainMenuScene extends Phaser.Scene {
       );
       this.resumeSandboxButton.setSize(btnWidth, btnHeight);
     }
+
+    // Primary CTA ring: New Game without a save, Continue with one.
+    // Drawn as an outer stroke so the Button's own fill remains visible.
+    const primaryX = this.continueSource
+      ? btnStartX + (btnWidth + btnGap)
+      : btnStartX;
+    const accent = getTheme().colors.accent;
+    this.primaryCtaRing.clear();
+    this.primaryCtaRing.lineStyle(2, accent, 0.85);
+    this.primaryCtaRing.strokeRoundedRect(
+      primaryX - 4,
+      btnY - 4,
+      btnWidth + 8,
+      btnHeight + 8,
+      6,
+    );
 
     if (this.styleGuideButton) {
       const sgBtnW = 120;
