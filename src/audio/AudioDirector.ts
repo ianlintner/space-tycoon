@@ -570,6 +570,12 @@ class AudioDirector {
     // the file is still loading (or 404'd), silently fall back to a
     // synthesized confirmation so the UI doesn't feel mute.
     if (FILE_SFX_KEYS.has(key)) {
+      // Load on first use instead of preloading all twelve files during boot.
+      // The synthesized fallback plays immediately, so the first interaction
+      // is never silent; later uses get the file-backed variant from cache.
+      if (!this.fileSfxBuffers.has(key)) {
+        void this.preloadFileSfx(key, `audio/dialogue/${key}.ogg`);
+      }
       const buffer = this.fileSfxBuffers.get(key);
       if (buffer) {
         this.playFileSfxBuffer(buffer);
@@ -1144,11 +1150,13 @@ class AudioDirector {
     }
 
     try {
-      const bgm = new Audio(
-        EXTERNAL_BGM_PLAYLIST[this.externalBgmTrackIndex].url,
-      );
+      // Create the element WITHOUT a src. Assigning src (or calling load())
+      // before the first gesture makes browsers fetch a ~4 MB MP3 range
+      // during boot, blowing the first-load budget. The track URL is set in
+      // playExternalBgmIfNeeded(), which only runs after a user gesture.
+      const bgm = new Audio();
       bgm.loop = false;
-      bgm.preload = "none"; // fetch happens lazily inside load()/play()
+      bgm.preload = "none";
       bgm.volume = 0;
       bgm.addEventListener("ended", () => this.onExternalTrackEnded());
       this.externalBgm = bgm;
@@ -1162,11 +1170,15 @@ class AudioDirector {
   private async playExternalBgmIfNeeded(): Promise<void> {
     if (!this.externalBgm || !this.enabled) return;
     if (!this.externalBgm.paused) return;
+    const url = EXTERNAL_BGM_PLAYLIST[this.externalBgmTrackIndex]?.url;
+    if (!url) return;
+    if (this.externalBgm.src !== url) {
+      this.externalBgm.src = url;
+    }
     // Always reset before play — avoids stale partial-range state left by
-    // the preload="metadata" background fetch in production (Azure SWA range
-    // responses leave the element unable to stream without a load() reset).
-    // switchExternalTrack() already calls load() before delegating here,
-    // so a double load() on manual track switch is harmless.
+    // range responses (Azure SWA leaves the element unable to stream without
+    // a load() reset). switchExternalTrack() already calls load() before
+    // delegating here, so a double load() on manual track switch is harmless.
     this.externalBgm.load();
     try {
       await this.externalBgm.play();
@@ -1195,11 +1207,14 @@ class AudioDirector {
   private switchExternalTrack(): void {
     if (!this.externalBgm) return;
     const track = EXTERNAL_BGM_PLAYLIST[this.externalBgmTrackIndex];
+    if (!track) return;
     const shouldPlay = this.enabled;
 
     this.externalBgm.pause();
     this.externalBgm.src = track.url;
-    this.externalBgm.currentTime = 0;
+    // currentTime is only meaningful once metadata has loaded. Setting it on
+    // a fresh (src just assigned) element throws InvalidStateError in Chrome.
+    // playExternalBgmIfNeeded() calls load() and starts from 0 anyway.
     this.externalBgm.load();
 
     if (shouldPlay) {

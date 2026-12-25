@@ -36,9 +36,16 @@ matches the card's "44 to 50 MB" observation.
 
 ## After (this branch)
 
-Total: 7,254,940 bytes (6.92 MiB) before New Game is pressed.
-`npm run test` budget spec (dev server, unminified Phaser) measured 7,255,833 bytes
-before New Game and 7,284,281 bytes through the end of turn 1 — both under 8/15 MiB.
+Total: 6,900,043 bytes (6.58 MiB) before New Game is pressed, measured against
+the production `vite build` + `vite preview` artifact in an empty context.
+Through the end of turn 1: 6,931,257 bytes (6.61 MiB) with the QA driver, or
+11,179,961 bytes (10.67 MiB) after a real pointer click starts the soundtrack
+(one ~4.28 MB MP3 on first gesture). Both are under the 8 / 15 MiB limits.
+
+The budget spec builds `dist-budget/` and serves it on a dedicated preview port
+(4179 by default) instead of measuring the Vite dev server: dev serves an
+unminified 4.92 MB `phaser.js` plus a 1.33 MB raw `flavorTemplates.ts`, which
+pushed CI's old dev-mode trace to 16–20 MB regardless of app changes.
 
 | File                                            |     Bytes |
 | ----------------------------------------------- | --------: |
@@ -101,7 +108,12 @@ src/generation/__tests__/GalaxyGenerator.test.ts` 0 (19 tests).
 
 - Video: `video/video_01.mp4` is requested during title boot; other three clips are
   not requested until a clip completes.
-- Music: no MP3 is requested; the AudioDirector synthesises music in WebAudio.
+- Music: the `AudioDirector` synthesises its score, but the optional
+  soundtrack playlist also exists. Before the fix, constructing the
+  `HTMLAudioElement` with a `src` fetched a ~4 MB MP3 during boot. Now the
+  element has no `src` until the first user gesture; a probe confirmed no MP3
+  before the gesture and exactly one (~4.28 MB) after. Dialogue SFX are also
+  loaded on first use instead of all twelve at boot.
 - Portrait: first-use `fetch` of `portraits/ceo/ceo-01.webp` returned in 12 ms
   (network), decode to texture in ~1.1 s on this software-rendered VM. The UI shows
   the existing `panel-bg` placeholder while loading, so there is no blank panel;

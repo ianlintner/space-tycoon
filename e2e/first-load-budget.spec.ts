@@ -1,29 +1,88 @@
 import { test, expect } from "./fixtures/sft.ts";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import path from "node:path";
 
 /**
- * First-load byte budget. Empty browser context (no cache) measures every
- * byte requested before the title screen is actionable, then through the
- * first completed turn. Counts response body bytes, not decoded blob URLs.
+ * First-load byte budget. Measures the PRODUCTION build (vite preview), not
+ * the unminified Vite dev server: in dev, Phaser alone is 4.9 MB unbundled and
+ * raw TS modules add another 1.3 MB, which would mask the real app payload.
+ * Empty browser context (no cache), every same-origin response counted once
+ * before the title screen is actionable and through the first completed turn.
+ * Blob: URLs decoded from fetched images are excluded (double counting).
  */
 test.use({ video: "off" });
 
 const PRE_NEW_GAME_LIMIT = 8 * 1024 * 1024;
 const FIRST_TURN_LIMIT = 15 * 1024 * 1024;
+const PORT = Number(process.env.SFT_BUDGET_PORT ?? 4179);
+const BASE = `http://localhost:${PORT}`;
+const ROOT = path.resolve(import.meta.dirname, "..");
 
 type Download = { path: string; status: number; bytes: number };
+
+let preview: ChildProcess | null = null;
+
+async function startPreview(): Promise<void> {
+  // Build once from the current checkout. The default Playwright webServer
+  // may still be the dev server; this spec deliberately measures the real
+  // production artifact the card's budget applies to.
+  execFileSync("npx", ["vite", "build", "--outDir", "dist-budget"], {
+    cwd: ROOT,
+    stdio: "pipe",
+    timeout: 300_000,
+  });
+  preview = spawn(
+    "npx",
+    [
+      "vite",
+      "preview",
+      "--outDir",
+      "dist-budget",
+      "--port",
+      String(PORT),
+      "--strictPort",
+    ],
+    { cwd: ROOT, stdio: "ignore", detached: false },
+  );
+  for (let i = 0; i < 90; i++) {
+    try {
+      const response = await fetch(`${BASE}/?debug=1`);
+      if (response.ok) {
+        await response.arrayBuffer();
+        return;
+      }
+    } catch {
+      // preview not up yet
+    }
+    await sleep(500);
+  }
+  throw new Error("vite preview did not start for the load-budget spec");
+}
+
+test.beforeAll(async ({}, testInfo) => {
+  // Building from scratch can exceed the 60 s default hook timeout on CI.
+  testInfo.setTimeout(360_000);
+  await startPreview();
+});
+
+test.afterAll(async () => {
+  preview?.kill("SIGTERM");
+  preview = null;
+});
 
 test("first-load budget: <=8 MB before New Game, <=15 MB after turn 1", async ({
   page,
   sft,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   const downloads = new Map<string, Download>();
 
   page.on("response", async (response) => {
     const url = new URL(response.url());
-    // Only same-origin bytes; ignore blob: URLs created from fetched images.
     if (!["127.0.0.1", "localhost"].includes(url.hostname)) return;
-    const path = url.pathname + url.search;
+    if (url.port !== String(PORT)) return;
+    const key = url.pathname + url.search;
     let bytes = Number(response.headers()["content-length"] ?? 0);
     if (!bytes) {
       try {
@@ -32,15 +91,13 @@ test("first-load budget: <=8 MB before New Game, <=15 MB after turn 1", async ({
         return;
       }
     }
-    const prev = downloads.get(path);
+    const prev = downloads.get(key);
     if (!prev || prev.bytes < bytes) {
-      downloads.set(path, { path, status: response.status(), bytes });
+      downloads.set(key, { path: key, status: response.status(), bytes });
     }
   });
 
-  // Fixture already navigated with a warm page; reload in the same empty
-  // context so the whole boot is counted.
-  await page.reload();
+  await page.goto(`${BASE}/?debug=1`);
   await sft.ready();
   await page.waitForFunction(
     () =>
