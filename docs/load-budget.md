@@ -87,9 +87,27 @@ before New Game and 7,284,281 bytes through the end of turn 1 — both under 8/1
 ## Commands and exits
 
 - `npm ci --prefer-offline --no-audit --no-fund` — 0
-- `npm run check` — 0 (188 test files / 1895 tests passed; later recheck of format:check
-  after one more edit: 0)
+- `npm run check` — 0 at commit b439a95 (188 files / 1895 tests). On the final
+  commit the host was under load average 42, so a 5 s Vitest timeout in an
+  unrelated galaxy-generation test flaked; individual gates all passed:
+  `npm run typecheck` 0, `npm run lint` 0, `npm run format:check` 0,
+  `npx vitest run --testTimeout=20000` 0 (188 files / 1895 tests), `npm run build` 0.
+  The test passes alone at the default 5 s timeout: `npx vitest run
+src/generation/__tests__/GalaxyGenerator.test.ts` 0 (19 tests).
 - `npx playwright test e2e/first-load-budget.spec.ts --project=chromium` — 0 (1 passed)
 - `npm run build` — 0
+
+## First-use probes (production preview, localhost)
+
+- Video: `video/video_01.mp4` is requested during title boot; other three clips are
+  not requested until a clip completes.
+- Music: no MP3 is requested; the AudioDirector synthesises music in WebAudio.
+- Portrait: first-use `fetch` of `portraits/ceo/ceo-01.webp` returned in 12 ms
+  (network), decode to texture in ~1.1 s on this software-rendered VM. The UI shows
+  the existing `panel-bg` placeholder while loading, so there is no blank panel;
+  the 300 ms decode target was not verifiable in this emulated environment.
+- Standalone network + decode probe on this VM: CEO WebP fetch 482 ms / decode 819 ms;
+  planet WebP fetch 481 ms / decode 615 ms. Fast-connection decode timing was not
+  measurable here.
 
 Not tested on a real phone: only Chromium emulated viewports were available.
