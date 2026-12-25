@@ -295,6 +295,26 @@ const EXTERNAL_BGM_PLAYLIST: ExternalBgmTrack[] = [
   { url: audioUrl("lastport.mp3"), label: "Last Port" },
 ];
 
+/**
+ * Decide whether the click path should start a file-based SFX load. A key
+ * that already decoded, is in flight, or permanently failed must not be
+ * re-requested; failures are negatively cached so a 404 / undecodable Ogg
+ * cannot cause a network retry on every dialogue click.
+ */
+export function shouldStartFileSfxLoad(
+  key: SfxKey,
+  buffers: ReadonlyMap<SfxKey, unknown>,
+  failures: ReadonlySet<SfxKey>,
+  inFlight: ReadonlyMap<SfxKey, unknown>,
+): boolean {
+  return (
+    FILE_SFX_KEYS.has(key) &&
+    !buffers.has(key) &&
+    !failures.has(key) &&
+    !inFlight.has(key)
+  );
+}
+
 /** Fisher-Yates shuffle (in-place). */
 function shufflePlaylist(list: ExternalBgmTrack[]): void {
   for (let i = list.length - 1; i > 0; i--) {
@@ -325,6 +345,9 @@ class AudioDirector {
   private sfxBus: GainNode | null = null;
   /** Cache of decoded file-based SFX buffers keyed by SfxKey. */
   private readonly fileSfxBuffers = new Map<SfxKey, AudioBuffer>();
+  /** Keys whose file-based SFX failed to load/decode — avoids a retry storm
+   *  on every dialogue click when a file 404s or the browser can't decode it. */
+  private readonly fileSfxFailures = new Set<SfxKey>();
   /** In-flight load promises for file-based SFX (dedup). */
   private readonly fileSfxLoadPromises = new Map<
     SfxKey,
@@ -573,7 +596,17 @@ class AudioDirector {
       // Load on first use instead of preloading all twelve files during boot.
       // The synthesized fallback plays immediately, so the first interaction
       // is never silent; later uses get the file-backed variant from cache.
-      if (!this.fileSfxBuffers.has(key)) {
+      // A key that failed to load/decode is skipped for the rest of the
+      // session (e.g. Safari without Ogg support) so every click doesn't
+      // re-fetch and re-fail. An explicit preloadFileSfx() call can retry.
+      if (
+        shouldStartFileSfxLoad(
+          key,
+          this.fileSfxBuffers,
+          this.fileSfxFailures,
+          this.fileSfxLoadPromises,
+        )
+      ) {
         void this.preloadFileSfx(key, `audio/dialogue/${key}.ogg`);
       }
       const buffer = this.fileSfxBuffers.get(key);
@@ -649,7 +682,14 @@ class AudioDirector {
 
     const promise = this.fetchAndDecode(url).then((buffer) => {
       this.fileSfxLoadPromises.delete(key);
-      if (buffer) this.fileSfxBuffers.set(key, buffer);
+      if (buffer) {
+        this.fileSfxBuffers.set(key, buffer);
+        this.fileSfxFailures.delete(key);
+      } else {
+        // Negative cache: the click path won't retry a missing/undecodable
+        // file on every interaction. Explicit preloadFileSfx() calls retry.
+        this.fileSfxFailures.add(key);
+      }
       return buffer;
     });
     this.fileSfxLoadPromises.set(key, promise);
@@ -1172,7 +1212,12 @@ class AudioDirector {
     if (!this.externalBgm.paused) return;
     const url = EXTERNAL_BGM_PLAYLIST[this.externalBgmTrackIndex]?.url;
     if (!url) return;
-    if (this.externalBgm.src !== url) {
+    // HTMLMediaElement.src is always absolute; resolve our (possibly relative)
+    // playlist URL against the page before comparing so a same-track resume
+    // doesn't needlessly reassign src. Assignment/load still happen for a
+    // fresh element or a real track switch.
+    const resolved = new URL(url, window.location.href).href;
+    if (this.externalBgm.src !== resolved) {
       this.externalBgm.src = url;
     }
     // Always reset before play — avoids stale partial-range state left by

@@ -36,9 +36,11 @@ matches the card's "44 to 50 MB" observation.
 
 ## After (this branch)
 
-Total: 6,900,043 bytes (6.58 MiB) before New Game is pressed, measured against
-the production `vite build` + `vite preview` artifact in an empty context.
-Through the end of turn 1: 6,931,257 bytes (6.61 MiB) with the QA driver, or
+Total: 6,900,292 bytes (6.58 MiB) before New Game is pressed, measured against
+the production `vite build` + `vite preview` artifact in a fresh browser
+context with an empty cache (the budget spec does not use the shared `sft`
+fixture, which would pre-warm shared public asset URLs via the dev server).
+Through the end of turn 1: 6,921,098 bytes (6.60 MiB) with the QA driver, or
 11,179,961 bytes (10.67 MiB) after a real pointer click starts the soundtrack
 (one ~4.28 MB MP3 on first gesture). Both are under the 8 / 15 MiB limits.
 
@@ -47,35 +49,40 @@ The budget spec builds `dist-budget/` and serves it on a dedicated preview port
 unminified 4.92 MB `phaser.js` plus a 1.33 MB raw `flavorTemplates.ts`, which
 pushed CI's old dev-mode trace to 16–20 MB regardless of app changes.
 
-| File                                            |     Bytes |
-| ----------------------------------------------- | --------: |
-| `/video/video_01.mp4`                           | 2,074,468 |
-| `/assets/src-Byw7Qtvz.js`                       | 1,617,437 |
-| `/assets/main-Cn4WWgwF.js`                      | 1,356,347 |
-| `/portraits/planets/planet-coreWorld.webp`      |    76,928 |
-| `/portraits/adviser/rex-success.webp`           |    66,160 |
-| `/portraits/adviser/rex-analyzing.webp`         |    60,500 |
-| `/portraits/planets/planet-techWorld.webp`      |    59,514 |
-| `/portraits/adviser/rex-standby.webp`           |    55,220 |
-| `/portraits/planets/planet-luxuryWorld.webp`    |    53,198 |
-| `/portraits/rooms/room-advancedTerminal.webp`   |    52,890 |
-| `/portraits/adviser/rex-alert.webp`             |    52,082 |
-| `/portraits/planets/planet-agricultural.webp`   |    51,516 |
-| `/audio/dialogue/result_negative_narrative.ogg` |    48,554 |
-| `/portraits/rooms/room-improvedTerminal.webp`   |    46,178 |
-| `/portraits/rooms/room-foodTerminal.webp`       |    44,970 |
-| `/dilemmas/dilemma_data_breach.webp`            |    44,328 |
-| `/dilemmas/dilemma_retrofit_offer.webp`         |    43,740 |
-| `/portraits/rooms/room-repairBay.webp`          |    43,448 |
-| `/dilemmas/dilemma_engineer_strike.webp`        |    43,034 |
-| `/dilemmas/dilemma_quarantine_outbreak.webp`    |    42,454 |
+| File                                          |     Bytes |
+| --------------------------------------------- | --------: |
+| `/video/video_01.mp4`                         | 2,074,468 |
+| `/assets/src-Byw7Qtvz.js`                     | 1,617,437 |
+| `/assets/main-CJ1pS2KI.js`                    | 1,356,345 |
+| `/portraits/planets/planet-coreWorld.webp`    |    76,928 |
+| `/portraits/adviser/rex-success.webp`         |    66,160 |
+| `/portraits/adviser/rex-analyzing.webp`       |    60,500 |
+| `/portraits/planets/planet-techWorld.webp`    |    59,514 |
+| `/portraits/adviser/rex-standby.webp`         |    55,220 |
+| `/portraits/planets/planet-luxuryWorld.webp`  |    53,198 |
+| `/portraits/rooms/room-advancedTerminal.webp` |    52,890 |
+| `/portraits/adviser/rex-alert.webp`           |    52,082 |
+| `/portraits/planets/planet-agricultural.webp` |    51,516 |
+| `/portraits/rooms/room-improvedTerminal.webp` |    46,178 |
+| `/portraits/rooms/room-foodTerminal.webp`     |    44,970 |
+| `/dilemmas/dilemma_data_breach.webp`          |    44,328 |
+| `/dilemmas/dilemma_retrofit_offer.webp`       |    43,740 |
+| `/portraits/rooms/room-repairBay.webp`        |    43,448 |
+| `/dilemmas/dilemma_engineer_strike.webp`      |    43,034 |
+| `/dilemmas/dilemma_quarantine_outbreak.webp`  |    42,454 |
+| `/portraits/planets/planet-frontier.webp`     |    41,154 |
+
+No dialogue SFX (`/audio/dialogue/*.ogg`) or soundtrack MP3 appears in this
+trace: both now load on first use.
 
 ## Re-check of card claims against current main
 
 - `public/concepts/assistant/headshots_animations.png` (8.1 MB) is present but is not
   referenced by any source file and was not requested in the trace. No split was needed.
-- The seven ~4 MB soundtrack MP3s under `public/concepts/audio/` are not referenced
-  by audio code (music is synthesised in WebAudio) and were not requested.
+- The seven ~4 MB soundtrack MP3s under `public/concepts/audio/` are an
+  optional playlist in `AudioDirector` (not the synthesised score). Previously
+  the boot-time `Audio` element fetched one before New Game; now none is
+  requested until the first user gesture, and only one at a time.
 - `video_04.mp4` (4.6 MB) was not the initial clip in this trace, but the old code picked
   an initial clip at random, so it could be the first request. Now the smallest clip
   (2.07 MB) is the first; later clips load only when the first finishes.
