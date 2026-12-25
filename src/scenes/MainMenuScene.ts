@@ -162,16 +162,26 @@ export class MainMenuScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setResolution(textDpr);
 
+    const startNewGame = (): void => {
+      this.dismissVideo();
+      this.scene.start("GalaxySetupScene");
+    };
+
+    // The DOM Play buttons in the frame header dispatch this event so direct
+    // visitors can start a run without hunting for the in-canvas button.
+    const onPlayNow = (): void => startNewGame();
+    window.addEventListener("sft:play-now", onPlayNow);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
+      window.removeEventListener("sft:play-now", onPlayNow),
+    );
+
     this.newGameButton = new Button(this, {
       x: 0,
       y: 0,
       width: 220,
       height: 52,
       label: "New Game",
-      onClick: () => {
-        this.dismissVideo();
-        this.scene.start("GalaxySetupScene");
-      },
+      onClick: startNewGame,
     });
 
     this.continueButton = new Button(this, {

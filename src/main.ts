@@ -322,6 +322,7 @@ function renderPlayShell(): void {
                   <div class="game-frame__status">
                     ${SHOW_DEV_CHROME ? renderBuildLink("build-chip") : ""}
                     <span class="launch-state">Ready for Launch</span>
+                    <button class="game-frame__control game-frame__play" type="button" data-play-now>▶ Play</button>
                     <button class="game-frame__control" type="button" data-fullscreen-toggle aria-pressed="false">Full Screen</button>
                   </div>
                 </div>
@@ -400,6 +401,7 @@ function renderSite(): void {
                   <div class="game-frame__status">
                     ${SHOW_DEV_CHROME ? renderBuildLink("build-chip") : ""}
                     <span class="launch-state">Ready for Launch</span>
+                    <button class="game-frame__control game-frame__play" type="button" data-play-now>▶ Play</button>
                     <button class="game-frame__control" type="button" data-fullscreen-toggle aria-pressed="false">Full Screen</button>
                   </div>
                 </div>
@@ -628,6 +630,11 @@ function scrollToSection(id: string): void {
 }
 
 function setupNavigation(): void {
+  document.querySelectorAll("[data-play-now]").forEach((button) => {
+    button.addEventListener("click", () => {
+      window.dispatchEvent(new Event("sft:play-now"));
+    });
+  });
   document
     .querySelector("[data-scroll-to-game]")
     ?.addEventListener("click", () => {
