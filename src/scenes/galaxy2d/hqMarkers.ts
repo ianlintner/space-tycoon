@@ -1,10 +1,33 @@
-import type { AICompany, GameState } from "../../data/types.ts";
+import type { AICompany, GameState, StarSystem } from "../../data/types.ts";
 
 export interface ResolvedHQMarker {
   systemId: string;
   companyId: string;
   name: string;
   isPlayer: boolean;
+}
+
+/**
+ * Cheap change-key for the resolved HQ marker set. `GalaxyMapScene` compares
+ * it against the last-built key so HQ markers refresh when the *inputs* to
+ * `resolveHQMarkers` change (companies, homeworlds, first routes) — not only
+ * when the galaxy geometry is replaced.
+ */
+export function buildHQMarkersKey(state: GameState): string {
+  return JSON.stringify({
+    p: state.homeworldPlanetId ?? null,
+    n: state.companyName,
+    s: state.galaxy.systems.length,
+    pl: state.galaxy.planets.length,
+    ai: state.aiCompanies.map((ai) => [
+      ai.id,
+      ai.name,
+      ai.empireId,
+      ai.homeworldPlanetId ?? null,
+      ai.bankrupt === true,
+      ai.activeRoutes[0]?.originPlanetId ?? null,
+    ]),
+  });
 }
 
 function systemForPlanet(
@@ -19,49 +42,47 @@ function systemForPlanet(
     : null;
 }
 
-/** Is this system already claimed as another company's HQ? */
-function isOccupied(
+function sortWithInhabitedFirst(
   state: GameState,
-  systemId: string,
-  used: Set<string>,
-  ignoreEmpireId?: string,
-): boolean {
-  if (used.has(systemId)) return true;
-  const system = state.galaxy.systems.find((s) => s.id === systemId);
-  if (!system) return true;
-  const ownerEmpire = system.empireId;
-  if (!ownerEmpire) return false;
-  if (ignoreEmpireId && ownerEmpire === ignoreEmpireId) return false;
-  // An empire-less/other company's homeworld is occupied; empty neutral
-  // systems are the fallback pool.
-  return state.aiCompanies.some(
-    (ai) => !ai.bankrupt && ai.empireId === ownerEmpire,
-  );
+  systems: readonly StarSystem[],
+): StarSystem[] {
+  const inhabited = new Set(state.galaxy.planets.map((p) => p.systemId));
+  return [...systems].sort((a, b) => {
+    const ai = inhabited.has(a.id) ? 0 : 1;
+    const bi = inhabited.has(b.id) ? 0 : 1;
+    if (ai !== bi) return ai - bi;
+    return a.id.localeCompare(b.id);
+  });
 }
 
-function fallbackSystem(state: GameState, ai: AICompany, used: Set<string>) {
-  const owned = state.galaxy.systems
-    .filter((s) => s.empireId === ai.empireId)
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const inhabited = owned.filter((s) =>
-    state.galaxy.planets.some((p) => p.systemId === s.id),
-  );
-  for (const sys of [...inhabited, ...owned]) {
-    if (!used.has(sys.id)) return sys.id;
-  }
-  const unoccupied = state.galaxy.systems
-    .filter((s) => !isOccupied(state, s.id, used))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  return unoccupied[0]?.id ?? null;
+function byId(a: StarSystem, b: StarSystem): number {
+  return a.id.localeCompare(b.id);
 }
 
 /**
  * Deterministically resolve the HQ system for the player and every active
- * rival. Barren-start and replacement rivals without a homeworld planet or
- * a valid first route are still given a marker.
+ * rival.
+ *
+ * Rivals are resolved in two phases so the result never depends on the order
+ * of `state.aiCompanies`:
+ *   1. Claim each rival's explicit home (homeworld planet, else first active
+ *      route's origin planet) first, so a fallback picked for one rival can
+ *      never steal a homeworld another rival legitimately owns.
+ *   2. For rivals still without a system, walk their empire's systems
+ *      (inhabited first, then id) for an unclaimed one, then any unclaimed
+ *      system in the galaxy (inhabited first, then id).
+ *
+ * "Occupied" means "already claimed by another marker", not "inside another
+ * rival's empire" — an empire with several systems has room for several HQs,
+ * and a rival with no usable home must still get a marker whenever any
+ * system is free.
+ *
+ * Barren-start rivals (no homeworld planet) and replacement rivals (no
+ * `homeworldPlanetId` assigned by AISimulator) therefore still get a marker.
  */
 export function resolveHQMarkers(state: GameState): ResolvedHQMarker[] {
   const used = new Set<string>();
+  const claimed = new Map<string, string>(); // companyId → systemId
   const markers: ResolvedHQMarker[] = [];
 
   const playerSystem = systemForPlanet(state, state.homeworldPlanetId);
@@ -75,17 +96,51 @@ export function resolveHQMarkers(state: GameState): ResolvedHQMarker[] {
     });
   }
 
-  for (const ai of state.aiCompanies) {
-    if (ai.bankrupt) continue;
-    let systemId = systemForPlanet(state, ai.homeworldPlanetId);
-    if (!systemId || isOccupied(state, systemId, used, ai.empireId)) {
-      systemId = systemForPlanet(state, ai.activeRoutes[0]?.originPlanetId);
+  const activeRivals = state.aiCompanies
+    .filter((ai) => !ai.bankrupt)
+    .slice()
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  // Phase 1 — explicit homes, in stable company-id order.
+  for (const ai of activeRivals) {
+    const home = systemForPlanet(state, ai.homeworldPlanetId);
+    if (home && !used.has(home)) {
+      used.add(home);
+      claimed.set(ai.id, home);
+      continue;
     }
-    if (!systemId || isOccupied(state, systemId, used, ai.empireId)) {
-      systemId = fallbackSystem(state, ai, used);
+    const routeOrigin = systemForPlanet(
+      state,
+      ai.activeRoutes[0]?.originPlanetId,
+    );
+    if (routeOrigin && !used.has(routeOrigin)) {
+      used.add(routeOrigin);
+      claimed.set(ai.id, routeOrigin);
+    }
+  }
+
+  // Phase 2 — deterministic fallback for rivals with no usable home.
+  const fallbackFor = (ai: AICompany): string | null => {
+    const owned = state.galaxy.systems
+      .filter((s) => s.empireId === ai.empireId)
+      .sort(byId);
+    for (const sys of sortWithInhabitedFirst(state, owned)) {
+      if (!used.has(sys.id)) return sys.id;
+    }
+    const anywhere = sortWithInhabitedFirst(state, state.galaxy.systems);
+    for (const sys of anywhere) {
+      if (!used.has(sys.id)) return sys.id;
+    }
+    return null;
+  };
+
+  for (const ai of activeRivals) {
+    let systemId = claimed.get(ai.id) ?? null;
+    if (!systemId) {
+      systemId = fallbackFor(ai);
+      if (systemId) used.add(systemId);
     }
     if (!systemId) continue;
-    used.add(systemId);
     markers.push({
       systemId,
       companyId: ai.id,

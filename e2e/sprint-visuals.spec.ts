@@ -4,6 +4,23 @@ import * as path from "node:path";
 
 test.use({ video: "off" });
 
+/**
+ * Ticket 1 (ST-SPRINT) — visible rival network, company legend, and a readable
+ * race report at turn 5. This is a *visual acceptance* spec: besides the CTA
+ * label/navigation assertions it proves the screenshot actually contains the
+ * elements the ticket requires (player routes, >=2 distinct rival networks,
+ * HQ markers + badges, the Race Standings card, unclipped Rex text) and that
+ * the Continue CTA is reachable with a real pointer click.
+ */
+
+type WidgetInfo = {
+  testId: string;
+  label: string;
+  visible: boolean;
+  enabled: boolean;
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+
 type QAWindow = {
   __sft?: {
     state<T>(): T;
@@ -14,15 +31,25 @@ type QAWindow = {
     };
     click(id: string): unknown;
     clickIfPresent(id: string): unknown;
-    list(): Array<{
-      testId: string;
-      label: string;
-      visible: boolean;
-      enabled: boolean;
-    }>;
+    list(): WidgetInfo[];
     currentScene(): { active: string[] };
     modalStack(): unknown[];
   };
+  __SFT_GAME?: {
+    scene: {
+      getScene(key: string): unknown;
+      getScenes(active: boolean): Array<{ scene: { key: string } }>;
+    };
+  };
+};
+
+type MapSceneProbe = {
+  hqSprites: number;
+  hqBadgesVisible: number;
+  hqBadgeTexts: string[];
+  playerHQ: boolean;
+  routeOwners: string[];
+  legendTexts: string[];
 };
 
 const MODALS = [
@@ -41,6 +68,9 @@ const MODALS = [
 ];
 
 const screenshotDir = path.resolve("test-results/st-sprint");
+// CI uploads e2e/screenshots/** on every run (it only uploads test-results/
+// on failure), so mirror the two required PNGs there to keep them retained.
+const retainedDir = path.resolve("e2e/screenshots/st-sprint");
 
 test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   page,
@@ -49,6 +79,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   test.setTimeout(600_000);
   await page.setViewportSize({ width: 1280, height: 720 });
   fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
 
   const active = () =>
     page.evaluate(
@@ -58,6 +89,8 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     page.evaluate(() =>
       (window as unknown as QAWindow).__sft?.state<{ turn: number }>(),
     );
+  const widgets = () =>
+    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
   const dismissDialogue = async () => {
     for (const id of MODALS) {
       await page.evaluate((testId) => {
@@ -100,17 +133,32 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   );
   await dismissDialogue();
 
+  // Seed ONE real player route so the map screenshot shows a player network.
+  // Same minimal shape layout-bounds.spec.ts uses to let End Turn run.
+  await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const [a, b] = st.galaxy.planets;
+    if (!a || !b) return;
+    mod.gameStore.update({
+      activeRoutes: [
+        {
+          id: "e2e-sprint-route",
+          originPlanetId: a.id,
+          destinationPlanetId: b.id,
+          distance: 1,
+          cargoType: "food",
+        },
+      ],
+    });
+  });
+  await page.waitForTimeout(250);
+
   // Advance four real turns. Each end-turn runs the full simulation path and
   // leaves us on TurnReportScene; Continue returns to GalaxyMapScene.
   const endTurn = async () => {
     const ended = await page.evaluate(() => {
-      const game = (
-        window as unknown as {
-          __SFT_GAME?: {
-            scene: { getScene(key: string): unknown };
-          };
-        }
-      ).__SFT_GAME;
+      const game = (window as unknown as QAWindow).__SFT_GAME;
       const hud = game?.scene.getScene("GameHUDScene") as {
         handleEndTurn?: () => void;
       } | null;
@@ -169,7 +217,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     await dismissDialogue();
   }
 
-  // A fifth end-turn puts the report at Q1 Y2 once state.turn is 5.
+  // A fifth end-turn puts the report at Q1 Y2 once state.turn is 6.
   await endTurn();
   await dismissDialogue();
   await finishPlayback();
@@ -177,17 +225,192 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
 
   const before = await state();
   expect(before?.turn).toBe(6);
-  const label = await page.evaluate(() => {
-    const widgets = (window as unknown as QAWindow).__sft!.list();
-    return widgets.find((w) => w.testId === "btn-report-continue")?.label;
+  const reportWidgets = await widgets();
+  const continueWidget = reportWidgets.find(
+    (w) => w.testId === "btn-report-continue",
+  );
+  expect(continueWidget?.label).toBe("Continue to Q2 Y2 ▶");
+  expect(continueWidget?.visible).toBe(true);
+  expect(continueWidget?.bounds).toBeDefined();
+
+  // ── Report visual acceptance ────────────────────────────────────────────
+  // Read the live scene to prove the Race Standings card is on screen with a
+  // real leader margin (not "+0 lead"), and that all its text sits inside
+  // the 1280×720 viewport and clear of the HUD ticker strip at y=696.
+  const reportProbe = await page.evaluate(() => {
+    const game = (
+      window as unknown as {
+        __SFT_GAME?: {
+          scene: { getScene(k: string): unknown };
+        };
+      }
+    ).__SFT_GAME;
+    const scene = game?.scene.getScene("TurnReportScene") as unknown as {
+      children?: { list: Array<unknown> };
+    } | null;
+    const texts: Array<{
+      text: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      visible: boolean;
+    }> = [];
+    const visit = (obj: unknown): void => {
+      const o = obj as {
+        type?: string;
+        text?: string;
+        visible?: boolean;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+        scaleX?: number;
+        scaleY?: number;
+        getWorldTransformMatrix?: () => {
+          tx: number;
+          ty: number;
+        };
+        list?: unknown[];
+      };
+      if (!o) return;
+      if (typeof o.text === "string" && o.type === "Text") {
+        const m = o.getWorldTransformMatrix?.();
+        const sx = o.scaleX ?? 1;
+        const sy = o.scaleY ?? 1;
+        texts.push({
+          text: o.text,
+          x: m ? m.tx : (o.x ?? 0),
+          y: m ? m.ty : (o.y ?? 0),
+          w: (o.width ?? 0) * sx,
+          h: (o.height ?? 0) * sy,
+          visible: o.visible !== false,
+        });
+      }
+      if (Array.isArray(o.list)) for (const c of o.list) visit(c);
+    };
+    for (const c of scene?.children?.list ?? []) visit(c);
+    const visible = texts.filter((t) => t.visible);
+    const standings = visible.filter(
+      (t) => /^★? ?#\d /.test(t.text) || t.text.startsWith("Race Standings"),
+    );
+    const cont = visible.find((t) => t.text.includes("Continue to "));
+    const tickerTop = 720 - 24;
+    return {
+      standingsTexts: standings.map((t) => t.text),
+      standingsMaxBottom: Math.max(0, ...standings.map((t) => t.y + t.h)),
+      standingsMinX: Math.min(1280, ...standings.map((t) => t.x)),
+      standingsMaxX: Math.max(0, ...standings.map((t) => t.x + t.w)),
+      continueBottom: cont ? cont.y + cont.h : 0,
+      continueX: cont?.x ?? 0,
+      tickerTop,
+      viewportMaxX: 1280,
+    };
   });
-  expect(label).toBe("Continue to Q2 Y2 ▶");
+  expect(
+    reportProbe.standingsTexts.filter((t) => t.startsWith("Race Standings"))
+      .length,
+    "Race Standings card title is rendered",
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    reportProbe.standingsTexts.filter((t) => /^★? ?#\d /.test(t)).length,
+    "Race Standings lists at least two companies",
+  ).toBeGreaterThanOrEqual(2);
+  expect(
+    reportProbe.standingsTexts.some(
+      (t) => t.includes(" lead") || t.includes(" to #1") || t.includes("tied"),
+    ),
+    "Race Standings shows a leader margin or gap (not a blank/zero lead)",
+  ).toBe(true);
+  expect(
+    reportProbe.standingsMaxBottom,
+    "Race Standings card stays above the HUD ticker",
+  ).toBeLessThanOrEqual(reportProbe.tickerTop);
+  expect(
+    reportProbe.standingsMaxX,
+    "Race Standings card stays inside the 1280 viewport",
+  ).toBeLessThanOrEqual(reportProbe.viewportMaxX);
+  expect(
+    reportProbe.continueBottom,
+    "Continue CTA bottom must not spill into the HUD ticker strip",
+  ).toBeLessThanOrEqual(reportProbe.tickerTop);
+
+  // ── Open Rex's drawer so the screenshot proves unclipped adviser text ───
+  const adviser = await page.evaluate(() => {
+    const game = (
+      window as unknown as {
+        __SFT_GAME?: {
+          scene: {
+            getScene(k: string): unknown;
+            getScenes(active: boolean): Array<{ scene: { key: string } }>;
+          };
+        };
+      }
+    ).__SFT_GAME;
+    const activeKeys =
+      game?.scene.getScenes(true).map((s) => s.scene.key) ?? [];
+    if (!activeKeys.includes("GameHUDScene")) return { opened: false };
+    const hud = game?.scene.getScene("GameHUDScene") as unknown as {
+      adviserPanel?: {
+        openDrawer?: () => void;
+        showMessage?: (m: unknown) => void;
+        showSingle?: (text: string, tone?: string) => void;
+        msgLabel?: { text: string; height: number };
+        panelHeight?: number;
+        contentHeight?: number;
+      };
+    };
+    const panel = hud?.adviserPanel;
+    if (!panel || typeof panel.openDrawer !== "function") {
+      return { opened: false };
+    }
+    // A multi-sentence rival taunt is what used to clip mid-sentence: seed one
+    // directly into the drawer so the capture exercises the wrapped path.
+    const taunt =
+      "Rival One just undercut your freight lane and poached two of your contracts. " +
+      "They are bragging about it on every open channel. Do something about it, or " +
+      "they will be the ones writing the history of this sector.";
+    if (typeof panel.showSingle === "function")
+      panel.showSingle(taunt, "rival");
+    panel.openDrawer?.();
+    return { opened: true, textLength: taunt.length };
+  });
+  if (adviser.opened) {
+    await page.waitForTimeout(700);
+    const clipping = await page.evaluate(() => {
+      const game = (
+        window as unknown as {
+          __SFT_GAME?: {
+            scene: { getScene(k: string): unknown };
+          };
+        }
+      ).__SFT_GAME;
+      const hud = game?.scene.getScene("GameHUDScene") as unknown as {
+        adviserPanel?: {
+          msgLabel?: { text: string; height: number };
+          panelHeight?: number;
+          contentHeight?: number;
+        };
+      };
+      const p = hud?.adviserPanel;
+      if (!p?.msgLabel) return { ok: true, detail: "no msgLabel" };
+      const h = p.msgLabel.height;
+      const room = p.contentHeight ?? p.panelHeight ?? Infinity;
+      return { ok: h <= room, h, room, text: p.msgLabel.text.slice(0, 40) };
+    });
+    expect(
+      clipping.ok,
+      `Rex's wrapped text must fit its panel (msgLabel h=${clipping.h} room=${clipping.room})`,
+    ).toBe(true);
+  }
 
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t1-report-q5.png"),
   });
 
-  await sft.click("btn-report-continue");
+  // ── Real pointer click on the Continue CTA ──────────────────────────────
+  const b = continueWidget!.bounds!;
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   await waitScene("GalaxyMapScene");
   // Rex can queue a direct transmission on the first map frame; clear any
   // late-arriving dialogue before capturing the map state.
@@ -198,9 +421,84 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   const after = await state();
   expect(after?.turn).toBe(before?.turn);
   await dismissDialogue();
+
+  // ── Map visual acceptance ───────────────────────────────────────────────
+  const mapProbe: MapSceneProbe = await page.evaluate(() => {
+    const game = (
+      window as unknown as {
+        __SFT_GAME?: {
+          scene: { getScene(k: string): unknown };
+        };
+      }
+    ).__SFT_GAME;
+    const scene = game?.scene.getScene("GalaxyMapScene") as unknown as {
+      view3D?: {
+        hqMarkerSprites?: Array<{ visible: boolean }>;
+        hqBadgeLabels?: Array<{ visible: boolean; text: string }>;
+        hqMarkerIsPlayer?: boolean[];
+        routes?: { routeOwners?: string[] };
+      };
+      sidebar?: { children?: { list: unknown[] } };
+    } | null;
+    const v = scene?.view3D;
+    const badges = (v?.hqBadgeLabels ?? []).filter((b) => b?.visible);
+    const legendTexts: string[] = [];
+    const visit = (o: unknown): void => {
+      const t = o as { type?: string; text?: string; list?: unknown[] };
+      if (!t) return;
+      if (t.type === "Text" && typeof t.text === "string")
+        legendTexts.push(t.text);
+      if (Array.isArray(t.list)) for (const c of t.list) visit(c);
+    };
+    for (const c of scene?.sidebar?.children?.list ?? []) visit(c);
+    return {
+      hqSprites: (v?.hqMarkerSprites ?? []).filter((s) => s?.visible).length,
+      hqBadgesVisible: badges.length,
+      hqBadgeTexts: badges.map((b) => b.text),
+      playerHQ: (v?.hqMarkerIsPlayer ?? []).some(Boolean),
+      routeOwners: [...(v?.routes?.routeOwners ?? [])],
+      legendTexts,
+    };
+  });
+  expect(
+    mapProbe.hqSprites,
+    "HQ markers are visible on the map",
+  ).toBeGreaterThanOrEqual(2);
+  expect(mapProbe.playerHQ, "player HQ marker exists").toBe(true);
+  expect(
+    mapProbe.hqBadgeTexts.some((t) => t.includes("YOUR HQ")),
+    "YOUR HQ badge visible",
+  ).toBe(true);
+  expect(
+    mapProbe.hqBadgeTexts.filter((t) => t.startsWith("◆")).length,
+    "at least one rival HQ tag visible",
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    new Set(mapProbe.routeOwners).size,
+    "at least two distinct company networks are rendered",
+  ).toBeGreaterThanOrEqual(2);
+  expect(
+    mapProbe.routeOwners.includes("player"),
+    "the player's own network is rendered",
+  ).toBe(true);
+  expect(
+    mapProbe.legendTexts.some((t) => /#\d/.test(t)),
+    "sidebar legend shows company ranks",
+  ).toBe(true);
+
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t1-map-q5.png"),
   });
+  // Mirror to the always-uploaded e2e/screenshots dir.
+  for (const name of [
+    "st-sprint-t1-report-q5.png",
+    "st-sprint-t1-map-q5.png",
+  ]) {
+    fs.copyFileSync(
+      path.join(screenshotDir, name),
+      path.join(retainedDir, name),
+    );
+  }
 
   expect(await active()).toContain("GalaxyMapScene");
 });

@@ -731,7 +731,20 @@ export class GalaxyView2D {
     // Projected BEFORE the empire labels so the badge rects they produce are
     // fresh when empire names look for a clear slot (otherwise a badge lands
     // on top of an empire name and the text-integrity net fails).
+    //
+    // Badges are placed player-first and must clear BOTH the chrome
+    // (`reservedRects`) AND each other: a second badge that would overprint an
+    // already-placed badge lifts upward in steps and, if still blocked, hides
+    // (the HQ marker itself always stays).
+    const badgeOrder: number[] = [];
     for (let i = 0; i < this.hqMarkerSprites.length; i++) {
+      if (this.hqMarkerIsPlayer[i] === true) badgeOrder.push(i);
+    }
+    for (let i = 0; i < this.hqMarkerSprites.length; i++) {
+      if (this.hqMarkerIsPlayer[i] !== true) badgeOrder.push(i);
+    }
+    const placedBadgeRects: LabelRect[] = [];
+    for (const i of badgeOrder) {
       const sprite = this.hqMarkerSprites[i];
       const badge = this.hqBadgeLabels[i];
       this.clearHQBadgeRect(i);
@@ -768,34 +781,49 @@ export class GalaxyView2D {
       sprite.setDepth(HQ_MARKER_DEPTH);
       sprite.setVisible(true);
       if (badge) {
-        badge.setPosition(
-          proj.x,
-          proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2,
-        );
+        const baseY = proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2;
+        badge.setPosition(proj.x, baseY);
         badge.setDepth(HQ_MARKER_DEPTH + 1);
         const w = badge.width * badge.scaleX;
         const h = badge.height * badge.scaleY;
-        const rect: LabelRect = {
-          x0: badge.x - w / 2,
-          x1: badge.x + w / 2,
-          y0: badge.y - h,
-          y1: badge.y,
+        const obstacles = [...this.reservedRects, ...placedBadgeRects];
+        const collides = (ry: number): boolean => {
+          const r: LabelRect = {
+            x0: proj.x - w / 2,
+            x1: proj.x + w / 2,
+            y0: ry - h,
+            y1: ry,
+          };
+          return obstacles.some(
+            (o) => r.x0 < o.x1 && o.x0 < r.x1 && r.y0 < o.y1 && o.y0 < r.y1,
+          );
         };
-        // Chrome (sidebar, toolbar, HUD hints) sits above the map: a badge
-        // that would print into it is hidden; the HQ marker stays.
-        const occluded = this.reservedRects.some(
-          (o) =>
-            rect.x0 < o.x1 &&
-            o.x0 < rect.x1 &&
-            rect.y0 < o.y1 &&
-            o.y0 < rect.y1,
-        );
-        if (occluded) {
+        // Try the default slot, then lift in ~half-badge steps so a rival tag
+        // stacked near the player's HQ never overprints it.
+        let placedY: number | null = null;
+        const step = Math.max(10, Math.round(h + 2));
+        for (let k = 0; k <= 4; k++) {
+          const candidate = baseY - k * step;
+          if (candidate - h < 0) break;
+          if (!collides(candidate)) {
+            placedY = candidate;
+            break;
+          }
+        }
+        if (placedY === null) {
           badge.setVisible(false);
           this.clearHQBadgeRect(i);
         } else {
+          badge.setPosition(proj.x, placedY);
+          const rect: LabelRect = {
+            x0: proj.x - w / 2,
+            x1: proj.x + w / 2,
+            y0: placedY - h,
+            y1: placedY,
+          };
           badge.setVisible(true);
           this.hqBadgeRects[i] = rect;
+          placedBadgeRects.push(rect);
         }
       }
     }

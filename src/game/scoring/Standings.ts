@@ -1,5 +1,6 @@
 import type { GameState } from "../../data/types.ts";
 import { rankCompanies } from "./ScoreCalculator.ts";
+import type { CompanyRanking } from "./ScoreCalculator.ts";
 
 /** Rivals tab (and therefore the standings view) unlocks on this turn. */
 export const STANDINGS_UNLOCK_TURN = 5;
@@ -16,20 +17,29 @@ export interface StandingsSnapshot {
   leaderIsPlayer: boolean;
 }
 
+/**
+ * Score margin the outright leader holds over the best other company. Works
+ * whoever leads (player or rival) and returns 0 for a tie at #1, because
+ * every tied #1 row shares the same score (competition ranking). Callers
+ * should only print "+N lead" when this is > 0.
+ */
+export function leaderMargin(rankings: readonly CompanyRanking[]): number {
+  const top = rankings[0]?.score;
+  if (top === undefined) return 0;
+  const runnerUp = rankings.find((r) => r.score < top);
+  return runnerUp ? Math.max(0, top - runnerUp.score) : 0;
+}
+
 /** Derived from the shared rankCompanies() — no second scoring path. */
 export function getStandings(state: GameState): StandingsSnapshot {
   const rankings = rankCompanies(state);
   const player = rankings.find((r) => r.isPlayer) ?? rankings[0];
   const leader = rankings[0];
-  const runnerUp = rankings.find((r) => !r.isPlayer);
   return {
     rank: player.rank,
     of: rankings.length,
     gapToLeader: Math.max(0, leader.score - player.score),
-    leadOverSecond:
-      player.rank === 1 && runnerUp
-        ? Math.max(0, player.score - runnerUp.score)
-        : 0,
+    leadOverSecond: player.rank === 1 ? leaderMargin(rankings) : 0,
     leaderName: leader.name,
     leaderNetWorth: leader.netWorth,
     leaderIsPlayer: leader.isPlayer,

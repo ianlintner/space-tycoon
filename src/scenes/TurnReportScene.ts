@@ -59,6 +59,9 @@ function getTurnGrade(
 const TR_PL_ROW_GAP = 20;
 // Height of the tab strip that replaces the old panel-stacking layout.
 const TR_TAB_H = 30;
+// Height of the Continue CTA on the Turn Report (kept as a const so
+// continueButtonY() and the Button config can never disagree).
+const CONTINUE_BTN_HEIGHT = 38;
 
 type TRTab = "financials" | "routes" | "rivals" | "world";
 
@@ -100,7 +103,16 @@ export class TurnReportScene extends Phaser.Scene {
   // Game-over / navigation buttons.
   private resultsButton?: Button;
   private continueButton?: Button;
-  private standingsObjects: Phaser.GameObjects.GameObject[] = [];
+  // Race Standings card — a container so relayout() can reposition/resize it
+  // against the current panel bounds (it used to be positioned once and went
+  // offscreen after a canvas resize).
+  private standingsCard?: Phaser.GameObjects.Container;
+  private standingsBg?: Phaser.GameObjects.Rectangle;
+  private standingsTitle?: Phaser.GameObjects.Text;
+  private standingsRows: Array<{
+    swatch: Phaser.GameObjects.Rectangle;
+    text: Phaser.GameObjects.Text;
+  }> = [];
 
   constructor() {
     super({ key: "TurnReportScene" });
@@ -669,16 +681,16 @@ export class TurnReportScene extends Phaser.Scene {
     }
 
     // ── Race Standings card (Financials, lower-right) ────────────────────────
-    this.buildRaceStandings(state, panelY, panelH, L);
+    this.buildRaceStandings(state);
 
     // Prominent non-mutating Continue CTA. It only navigates; the turn has
     // already been advanced by TurnSimulator before this report was opened.
     if (!state.gameOver) {
       this.continueButton = new Button(this, {
         x: L.mainContentLeft + L.mainContentWidth / 2 - 110,
-        y: panelY + panelH - 26,
+        y: this.continueButtonY(L),
         width: 220,
-        height: 38,
+        height: CONTINUE_BTN_HEIGHT,
         label: `Continue to ${formatTurnShort(state.turn)} ▶`,
         testId: "btn-report-continue",
         fontSize: 14,
@@ -790,11 +802,17 @@ export class TurnReportScene extends Phaser.Scene {
     });
   }
 
+  /**
+   * Build the Race Standings card as a container so `relayout()` can place it
+   * inside the current Financials panel bounds. Rows are laid out relative to
+   * the container origin; `relayoutStandingsCard()` sets the container's
+   * position and the background width/height.
+   *
+   * Standings are computed from the same scored rankings the rest of the game
+   * uses (`rankCompanies`), so a rival leading shows its true margin over #2.
+   */
   private buildRaceStandings(
     state: ReturnType<typeof gameStore.getState>,
-    panelY: number,
-    panelH: number,
-    L: ReturnType<typeof getLayout>,
   ): void {
     const theme = getTheme();
     const rankings = rankCompanies(state);
@@ -803,49 +821,46 @@ export class TurnReportScene extends Phaser.Scene {
     const prevRank =
       history.length >= 2 ? history[history.length - 2] : undefined;
     const leaderScore = rankings[0]?.score ?? 0;
-    const cardW = Math.min(300, Math.floor(L.mainContentWidth * 0.46));
-    const cardX = L.mainContentLeft + L.mainContentWidth - cardW - 12;
-    const cardY = panelY + Math.floor(panelH * 0.34);
-    const cardH = Math.min(
-      panelH - (cardY - panelY) - 34,
-      18 + rankings.length * 15,
-    );
 
+    const card = this.add.container(0, 0).setDepth(10);
     const bg = this.add
-      .rectangle(cardX, cardY, cardW, cardH, theme.colors.headerBg, 0.96)
+      .rectangle(0, 0, 10, 10, theme.colors.headerBg, 0.96)
       .setOrigin(0, 0)
-      .setStrokeStyle(1, theme.colors.accent, 0.55)
-      .setDepth(10);
-    this.standingsObjects.push(bg);
+      .setStrokeStyle(1, theme.colors.accent, 0.55);
+    card.add(bg);
     const title = this.add
-      .text(
-        cardX + 8,
-        cardY + 5,
-        `Race Standings · ${formatStandingsChipText(standings)}`,
-        {
-          fontSize: "11px",
-          fontFamily: theme.fonts.caption.family,
-          color: colorToString(theme.colors.accent),
-        },
-      )
+      .text(8, 5, `Race Standings · ${formatStandingsChipText(standings)}`, {
+        fontSize: "11px",
+        fontFamily: theme.fonts.caption.family,
+        color: colorToString(theme.colors.accent),
+      })
       .setDepth(11);
-    this.standingsObjects.push(title);
+    card.add(title);
 
+    const rows: typeof this.standingsRows = [];
     rankings.forEach((r, i) => {
-      const y = cardY + 20 + i * 15;
-      if (y + 13 > cardY + cardH) return;
+      const y = 20 + i * 15;
       const swatch = this.add
-        .rectangle(cardX + 10, y + 6, 7, 7, getCompanyColor(r.companyId))
+        .rectangle(10, y + 6, 7, 7, getCompanyColor(r.companyId))
         .setAngle(r.isPlayer ? 0 : 45)
         .setDepth(11);
       const delta = r.isPlayer ? formatRankDelta(prevRank, r.rank) : "";
-      const gap =
-        i === 0
-          ? `+${standings.leadOverSecond} lead`
-          : `−${Math.max(0, leaderScore - r.score)} to #1`;
+      // #1's margin is computed against the best *other* company (works for
+      // a rival leader too). A tie at #1 reads "tied lead" rather than "+0".
+      let gap: string;
+      if (i === 0) {
+        gap =
+          standings.leadOverSecond > 0
+            ? `+${standings.leadOverSecond} lead`
+            : r.rank === 1
+              ? "tied lead"
+              : "";
+      } else {
+        gap = `−${Math.max(0, leaderScore - r.score)} to #1`;
+      }
       const text = this.add
         .text(
-          cardX + 20,
+          20,
           y,
           `${r.isPlayer ? "★" : "◆"} #${r.rank} ${r.name.slice(0, 16)}  ${gap}${delta ? ` ${delta}` : ""}`,
           {
@@ -857,8 +872,44 @@ export class TurnReportScene extends Phaser.Scene {
           },
         )
         .setDepth(11);
-      this.standingsObjects.push(swatch, text);
+      card.add([swatch, text]);
+      rows.push({ swatch, text });
     });
+
+    this.standingsCard = card;
+    this.standingsBg = bg;
+    this.standingsTitle = title;
+    this.standingsRows = rows;
+  }
+
+  /**
+   * Position the Race Standings card in the lower-right of the Financials
+   * panel, above the Continue CTA, and size its background to the row count.
+   * Hides the card when the panel is too small to host it without overlap.
+   */
+  private relayoutStandingsCard(
+    L: ReturnType<typeof getLayout>,
+    panelY: number,
+    panelH: number,
+    continueTop: number,
+  ): void {
+    if (!this.standingsCard || !this.standingsBg) return;
+    const rowCount = this.standingsRows.length;
+    const naturalH = 22 + rowCount * 15 + 4;
+    const cardW = Math.min(300, Math.floor(L.mainContentWidth * 0.46));
+    // Bottom stays clear of the Continue button row and the panel edge.
+    const maxBottom = Math.min(panelY + panelH - 10, continueTop - 8);
+    const cardY = maxBottom - naturalH;
+    const minY = panelY + 34; // below the panel title underline
+    const visible = naturalH <= 140 && cardY >= minY;
+    this.standingsCard.setVisible(visible);
+    if (!visible) return;
+    const cardX = L.mainContentLeft + L.mainContentWidth - cardW - 12;
+    this.standingsCard.setPosition(cardX, cardY);
+    this.standingsBg.setSize(cardW, naturalH);
+    this.standingsTitle?.setText(
+      `Race Standings · ${formatStandingsChipText(getStandings(gameStore.getState()))}`,
+    );
   }
 
   private setActiveTab(tab: TRTab): void {
@@ -866,9 +917,7 @@ export class TurnReportScene extends Phaser.Scene {
     this.activeTab = tab;
 
     this.plPanel?.setVisible(tab === "financials");
-    for (const o of this.standingsObjects) {
-      (o as Phaser.GameObjects.Text).setVisible(tab === "financials");
-    }
+    this.standingsCard?.setVisible(tab === "financials");
     this.continueButton?.setVisible(tab === "financials");
     this.routePanel?.setVisible(tab === "routes");
     this.routeTableFrame?.setVisible(tab === "routes");
@@ -977,9 +1026,26 @@ export class TurnReportScene extends Phaser.Scene {
 
     // Game-over button (below active panel).
     this.resultsButton?.setPosition(L.gameWidth / 2 - 80, panelY + panelH + 8);
+    const continueY = this.continueButtonY(L);
     this.continueButton?.setPosition(
       L.mainContentLeft + L.mainContentWidth / 2 - 110,
-      panelY + panelH - 26,
+      continueY,
     );
+    // Fit the Race Standings card into the Financials panel above the CTA
+    // (the card is built once; resize must re-place it inside bounds).
+    this.relayoutStandingsCard(L, panelY, panelH, continueY);
+  }
+
+  /**
+   * Top Y for the Continue button: bottom-center of the content area, but
+   * never spilling into the HUD news ticker strip that sits under the
+   * content (`hudBottomBarTop`). Computed on every layout pass.
+   */
+  private continueButtonY(L: ReturnType<typeof getLayout>): number {
+    const panelY = L.contentTop + TR_TAB_H;
+    const panelH = L.contentHeight - TR_TAB_H;
+    const lowest = panelY + panelH - CONTINUE_BTN_HEIGHT - 6;
+    const tickerSafe = L.hudBottomBarTop - CONTINUE_BTN_HEIGHT - 6;
+    return Math.min(lowest, tickerSafe);
   }
 }
