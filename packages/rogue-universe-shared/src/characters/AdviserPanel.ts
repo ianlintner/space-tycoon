@@ -60,6 +60,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
   private portraitGfx: Phaser.GameObjects.Graphics | null = null;
   private nameLabel: Phaser.GameObjects.Text;
   private msgLabel: Phaser.GameObjects.Text;
+  private separatorLine!: Phaser.GameObjects.Rectangle;
   private bg: Phaser.GameObjects.NineSlice;
   private accentBar: Phaser.GameObjects.Rectangle;
   private shadow: Phaser.GameObjects.Rectangle;
@@ -358,10 +359,11 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     this.add(this.nameLabel);
 
     const separatorY = textAreaTop + NAME_HEIGHT - 2;
-    scene.add
+    this.separatorLine = scene.add
       .rectangle(textX, separatorY, textW, 1, theme.colors.accent)
       .setOrigin(0, 0)
       .setAlpha(0.25);
+    this.add(this.separatorLine);
 
     const msgY = textAreaTop + NAME_HEIGHT + 2;
     this.msgLabel = scene.add
@@ -920,6 +922,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     // Text area follows the new width.
     const textW = width - MSG_PADDING * 2 - 8;
     this.msgLabel.setStyle({ wordWrap: { width: textW } });
+    this.separatorLine?.setSize(textW, 1);
 
     if (this.navLabel) {
       this.navLabel.setX(bx + width - MSG_PADDING);
@@ -935,6 +938,16 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     // bg/shadow/solidBg/hitZone all stay in sync.
     if (height >= this.minPanelHeight) {
       this.resizePanel(height);
+    }
+    if (this.fullText.length > 0) {
+      const previous = this.msgLabel.text;
+      this.msgLabel.setText(this.fullText);
+      const requiredHeight =
+        this.msgLabel.y +
+        this.msgLabel.height +
+        (this.isCompact ? MSG_PADDING : MSG_PADDING + 24);
+      this.msgLabel.setText(previous);
+      this.resizePanel(Math.max(this.minPanelHeight, height, requiredHeight));
     }
 
     // Keep closedX = openX + width invariant after a width change so the

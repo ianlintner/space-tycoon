@@ -59,11 +59,11 @@ describe("GalaxySidebarPanel", () => {
     panel.setSidebarData(makeData());
 
     // The container holds: bg + title + 4 stat labels + player name line
-    // + empires header + (1 swatch + 1 text + 1 stats) per visible empire row.
+    // + companies header + empires header + (1 swatch + 1 text + 1 stats) per visible empire row.
     const childCount = panel.list.length;
-    // 1 (bg) + 1 (title) + 4 (stats) + 1 (player name) + 1 (header) = 8 chrome
+    // 1 (bg) + 1 (title) + 4 (stats) + 1 (player name) + 2 headers = 9 chrome
     // 3 empires * 3 row objects = 9 dynamic
-    expect(childCount).toBe(8 + 9);
+    expect(childCount).toBe(9 + 9);
   }, 15000);
 
   it("renders a long player empire name in full, without char-count truncation", async () => {
@@ -126,7 +126,58 @@ describe("GalaxySidebarPanel", () => {
 
     expect(afterCount).toBeLessThan(beforeCount);
     // 8 chrome + 3 dynamic for the single row = 11
-    expect(afterCount).toBe(11);
+    expect(afterCount).toBe(12);
+  }, 15000);
+
+  it("renders the company legend and fires the click callback", async () => {
+    mounted = await mountComponent(
+      (scene) =>
+        new GalaxySidebarPanel(scene, { x: 0, y: 0, width: 240, height: 600 }),
+    );
+    const panel = mounted.component;
+    const clicks: string[] = [];
+    panel.setSidebarData(
+      makeData({
+        companies: [
+          {
+            id: "player",
+            name: "You",
+            color: 0xffe89a,
+            rank: 1,
+            routeCount: 4,
+            isPlayer: true,
+          },
+          {
+            id: "ai-1",
+            name: "Rival One",
+            color: 0xff7060,
+            rank: 2,
+            routeCount: 3,
+            isPlayer: false,
+          },
+        ],
+        activeCompanyId: "ai-1",
+        onCompanyClick: (id) => clicks.push(id),
+      }),
+    );
+    const texts = panel.list
+      .filter((o) => "text" in o && typeof o.text === "string")
+      .map((o) => (o as unknown as { text: string }).text);
+    expect(texts).toContain("COMPANIES");
+    expect(
+      texts.some(
+        (t) =>
+          t.includes("Rival One") && t.includes("#2") && t.includes("3 routes"),
+      ),
+    ).toBe(true);
+    const row = panel.list.find(
+      (o) =>
+        "text" in o &&
+        typeof o.text === "string" &&
+        o.text.includes("Rival One"),
+    ) as unknown as { emit: (event: string) => void };
+    row.emit("pointerdown");
+    expect(clicks).toEqual(["ai-1"]);
   }, 15000);
 
   it("setSize updates the background rectangle dimensions", async () => {

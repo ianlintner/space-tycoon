@@ -250,6 +250,21 @@ test.describe("Full loop", () => {
         if (!(await activeScenes()).includes("SimPlaybackScene")) break;
         await page.waitForTimeout(500);
       }
+      // Playback can outlast the 30s poll above on a loaded software-GL
+      // runner; wait for the HUD's End Turn button to actually come back
+      // (phase back to planning) before the next loop iteration clicks it.
+      await page
+        .waitForFunction(
+          () =>
+            (window as unknown as QAWindow).__sft
+              ?.list()
+              .some(
+                (w) => w.testId === "btn-end-turn" && w.visible && w.enabled,
+              ) ?? false,
+          undefined,
+          { timeout: 60_000, polling: 200 },
+        )
+        .catch(() => undefined);
       await page.waitForTimeout(300);
       if (
         !standingsChecked &&

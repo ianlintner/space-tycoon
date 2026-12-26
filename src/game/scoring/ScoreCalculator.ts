@@ -143,6 +143,8 @@ function computeAINetWorth(company: AICompany): number {
 }
 
 export interface CompanyRanking {
+  /** Stable identity for UI matching ("player" or an AI company id). */
+  companyId: string;
   /** Competition rank: tied scores share the same rank. */
   rank: number;
   name: string;
@@ -175,6 +177,7 @@ export function rankCompanies(state: GameState): CompanyRanking[] {
   const rankings: CompanyRanking[] = [
     {
       rank: 1,
+      companyId: "player",
       name: state.companyName,
       isPlayer: true,
       netWorth: Math.round(playerNetWorth),
@@ -194,6 +197,7 @@ export function rankCompanies(state: GameState): CompanyRanking[] {
     );
     rankings.push({
       rank: 1,
+      companyId: ai.id,
       name: ai.name,
       isPlayer: false,
       netWorth: Math.round(aiNetWorth),

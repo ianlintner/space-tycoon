@@ -1,4 +1,5 @@
 import * as Phaser from "phaser";
+import { getCompanyColor } from "./companyColors.ts";
 import earcut from "earcut";
 import type {
   BorderPort,
@@ -110,12 +111,12 @@ const STATION_SIZE_PX_CAP = 30;
 // Highlight + origin rings — drawn under stars but above hyperlanes.
 const RING_DEPTH = 750;
 
-const HQ_MARKER_TEX_PLAYER = "galaxy2d:hq-marker:player";
-const HQ_MARKER_TEX_RIVAL = "galaxy2d:hq-marker:rival";
+const HQ_MARKER_TEX_PLAYER = "galaxy2d:hq-marker:player-v2";
+const HQ_MARKER_TEX_RIVAL = "galaxy2d:hq-marker:rival-v2";
 
 /**
- * Build a small chevron icon as a canvas texture, cached per (player|rival).
- * The player marker is bright cyan-white; rivals are muted gold.
+ * Player HQ is a prominent double-ringed star inside a hexagon; rivals are
+ * diamonds, tinted by their company color at render time.
  */
 function getOrCreateHQMarkerTexture(
   scene: Phaser.Scene,
@@ -124,26 +125,64 @@ function getOrCreateHQMarkerTexture(
   const key = isPlayer ? HQ_MARKER_TEX_PLAYER : HQ_MARKER_TEX_RIVAL;
   if (scene.textures.exists(key)) return key;
 
-  const size = 32;
+  const size = 48;
   const tex = scene.textures.createCanvas(key, size, size);
   if (!tex) return key;
   const ctx = tex.getContext();
-  const fill = isPlayer
-    ? "rgba(180, 240, 255, 0.95)"
-    : "rgba(210, 170, 80, 0.9)";
-  const stroke = "rgba(0, 0, 0, 0.85)";
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.clearRect(0, 0, size, size);
 
-  // Downward-pointing chevron — wide top edge tapers to a point at the bottom.
+  // Dark backing keeps the marker legible over bright stars and nebulae.
+  ctx.strokeStyle = "rgba(2, 8, 18, 0.9)";
+  ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.moveTo(4, 6);
-  ctx.lineTo(size - 4, 6);
-  ctx.lineTo(size / 2, size - 4);
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = stroke;
+  ctx.arc(cx, cy, isPlayer ? 17 : 11, 0, Math.PI * 2);
   ctx.stroke();
+
+  if (isPlayer) {
+    // Outer hex ring + inner bright ring + four-point star.
+    ctx.strokeStyle = "rgba(120, 232, 255, 0.98)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 2;
+      const x = cx + Math.cos(a) * 20;
+      const y = cy + Math.sin(a) * 20;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 226, 140, 0.98)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(240, 255, 255, 1)";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 13);
+    ctx.lineTo(cx + 4, cy - 4);
+    ctx.lineTo(cx + 13, cy);
+    ctx.lineTo(cx + 4, cy + 4);
+    ctx.lineTo(cx, cy + 13);
+    ctx.lineTo(cx - 4, cy + 4);
+    ctx.lineTo(cx - 13, cy);
+    ctx.lineTo(cx - 4, cy - 4);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // White diamond; tinted with the company color by the sprite.
+    ctx.fillStyle = "rgba(255, 255, 255, 1)";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 12);
+    ctx.lineTo(cx + 12, cy);
+    ctx.lineTo(cx, cy + 12);
+    ctx.lineTo(cx - 12, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   tex.refresh();
   return key;
@@ -159,6 +198,8 @@ export interface GalaxyView2DOptions {
 export interface HQMarker3D {
   systemId: string;
   isPlayer: boolean;
+  companyId?: string;
+  name?: string;
 }
 
 /** Axis-aligned screen rect used to keep map labels from overprinting. */
@@ -229,11 +270,15 @@ export class GalaxyView2D {
   private readonly empireLabels = new Map<string, Phaser.GameObjects.Text>();
   private empireLabelsVisible = true;
   private hyperlanesVisible = true;
+  private hyperlaneOpacityScale = 1;
   private systemsVisible = true;
 
   // HQ markers — small chevron sprites above home systems.
   private readonly hqMarkerSprites: Phaser.GameObjects.Image[] = [];
   private readonly hqMarkerSystemIds: string[] = [];
+  private readonly hqBadgeLabels: Phaser.GameObjects.Text[] = [];
+  private readonly hqBadgeRects: LabelRect[] = [];
+  private readonly hqMarkerIsPlayer: boolean[] = [];
 
   // Empire territory polygons (Voronoi cells) — translucent fills.
   private fillTerritoryGfx: Phaser.GameObjects.Graphics | null = null;
@@ -681,6 +726,82 @@ export class GalaxyView2D {
       }
     }
 
+    // HQ markers — projected above the home system. Hidden in system view
+    // because the station orbit replaces them as the in-system indicator.
+    // Projected BEFORE the empire labels so the badge rects they produce are
+    // fresh when empire names look for a clear slot (otherwise a badge lands
+    // on top of an empire name and the text-integrity net fails).
+    for (let i = 0; i < this.hqMarkerSprites.length; i++) {
+      const sprite = this.hqMarkerSprites[i];
+      const badge = this.hqBadgeLabels[i];
+      this.clearHQBadgeRect(i);
+      badge?.setVisible(false);
+      if (systemMode) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const sysId = this.hqMarkerSystemIds[i];
+      const world = this.systemPositions.get(sysId);
+      if (!world) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const proj = projectToScreenDesignInto(
+        this.scratchNdcA,
+        world,
+        viewProj,
+        this.viewport,
+      );
+      if (!proj.visible) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const scale = perspectiveScale(world, viewMat, focalLength);
+      if (scale <= 0) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const player = this.hqMarkerIsPlayer[i] === true;
+      const size = HQ_MARKER_WORLD_SIZE * scale * (player ? 1.5 : 1.2);
+      sprite.setPosition(proj.x, proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale);
+      sprite.setDisplaySize(size, size);
+      sprite.setDepth(HQ_MARKER_DEPTH);
+      sprite.setVisible(true);
+      if (badge) {
+        badge.setPosition(
+          proj.x,
+          proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2,
+        );
+        badge.setDepth(HQ_MARKER_DEPTH + 1);
+        const w = badge.width * badge.scaleX;
+        const h = badge.height * badge.scaleY;
+        const rect: LabelRect = {
+          x0: badge.x - w / 2,
+          x1: badge.x + w / 2,
+          y0: badge.y - h,
+          y1: badge.y,
+        };
+        // Chrome (sidebar, toolbar, HUD hints) sits above the map: a badge
+        // that would print into it is hidden; the HQ marker stays.
+        const occluded = this.reservedRects.some(
+          (o) =>
+            rect.x0 < o.x1 &&
+            o.x0 < rect.x1 &&
+            rect.y0 < o.y1 &&
+            o.y0 < rect.y1,
+        );
+        if (occluded) {
+          badge.setVisible(false);
+          this.clearHQBadgeRect(i);
+        } else {
+          badge.setVisible(true);
+          this.hqBadgeRects[i] = rect;
+        }
+      }
+    }
+
+    // Hide system labels that would overprint an HQ badge or each other. Runs
+    // after the badge rects are projected so the first-frame check is fresh.
     this.declutterSystemLabels();
 
     // Empire labels — projected at empire centroid, depth-sorted behind stars.
@@ -770,42 +891,6 @@ export class GalaxyView2D {
       label.setVisible(empireAlpha > 0.01);
     }
 
-    // HQ markers — projected above the home system. Hidden in system view
-    // because the station orbit replaces them as the in-system indicator.
-    for (let i = 0; i < this.hqMarkerSprites.length; i++) {
-      const sprite = this.hqMarkerSprites[i];
-      if (systemMode) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const sysId = this.hqMarkerSystemIds[i];
-      const world = this.systemPositions.get(sysId);
-      if (!world) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const proj = projectToScreenDesignInto(
-        this.scratchNdcA,
-        world,
-        viewProj,
-        this.viewport,
-      );
-      if (!proj.visible) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const scale = perspectiveScale(world, viewMat, focalLength);
-      if (scale <= 0) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const size = HQ_MARKER_WORLD_SIZE * scale;
-      sprite.setPosition(proj.x, proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale);
-      sprite.setDisplaySize(size, size);
-      sprite.setDepth(HQ_MARKER_DEPTH);
-      sprite.setVisible(true);
-    }
-
     // Highlight + origin rings — redrawn each frame at projected positions.
     if (this.ringsGfx) {
       this.ringsGfx.clear();
@@ -874,7 +959,7 @@ export class GalaxyView2D {
           this.hyperlanesGfx.lineStyle(
             HYPERLANE_LINE_WIDTH,
             seg.color,
-            HYPERLANE_LINE_ALPHA,
+            HYPERLANE_LINE_ALPHA * this.hyperlaneOpacityScale,
           );
           this.hyperlanesGfx.lineBetween(ax, ay, b.x, b.y);
         }
@@ -1301,8 +1386,12 @@ export class GalaxyView2D {
     for (const sprite of this.hqMarkerSprites) {
       sprite.destroy();
     }
+    for (const badge of this.hqBadgeLabels) badge.destroy();
     this.hqMarkerSprites.length = 0;
     this.hqMarkerSystemIds.length = 0;
+    this.hqBadgeLabels.length = 0;
+    this.hqBadgeRects.length = 0;
+    this.hqMarkerIsPlayer.length = 0;
 
     if (this.ringsGfx) {
       this.ringsGfx.destroy();
@@ -1399,6 +1488,12 @@ export class GalaxyView2D {
   setRouteViewMode(mode: RouteViewMode): void {
     if (this.destroyed) return;
     this.routes.setViewMode(mode);
+    this.background.setTerritoryGlowOpacityScale(
+      mode === "political" ? 1 : mode === "cargo" ? 0.45 : 0.55,
+    );
+    // In default mode the freight network is the primary visual layer, so
+    // hyperlanes step back; political mode restores the full infrastructure.
+    this.hyperlaneOpacityScale = mode === "default" ? 0.55 : 1;
   }
 
   setRouteOwnerColors(map: Map<string, number>): void {
@@ -1438,6 +1533,10 @@ export class GalaxyView2D {
     }
     this.hqMarkerSprites.length = 0;
     this.hqMarkerSystemIds.length = 0;
+    this.hqMarkerIsPlayer.length = 0;
+    for (const badge of this.hqBadgeLabels) badge.destroy();
+    this.hqBadgeLabels.length = 0;
+    this.hqBadgeRects.length = 0;
     this.playerHQSystemId = null;
 
     for (const m of markers) {
@@ -1445,11 +1544,33 @@ export class GalaxyView2D {
       if (!this.systemPositions.has(m.systemId)) continue;
       const key = getOrCreateHQMarkerTexture(this.scene, m.isPlayer);
       const img = this.scene.add.image(0, 0, key);
+      if (!m.isPlayer && m.companyId) {
+        img.setTint(getCompanyColor(m.companyId));
+      }
       img.setVisible(false);
       img.setDepth(HQ_MARKER_DEPTH);
       this.galaxyContainer.add(img);
       this.hqMarkerSprites.push(img);
       this.hqMarkerSystemIds.push(m.systemId);
+      this.hqMarkerIsPlayer.push(m.isPlayer);
+
+      const tag = m.isPlayer
+        ? "YOUR HQ"
+        : `◆ ${(m.name ?? m.companyId ?? "RIVAL").slice(0, 12)}`;
+      const badge = this.scene.add
+        .text(0, 0, tag, {
+          fontSize: "11px",
+          fontFamily: "monospace",
+          color: m.isPlayer ? "#b8f4ff" : "#ffffff",
+          backgroundColor: "rgba(4, 10, 22, 0.85)",
+          padding: { x: 3, y: 1 },
+        })
+        .setOrigin(0.5, 1)
+        .setVisible(false);
+      badge.setDepth(HQ_MARKER_DEPTH + 1);
+      this.galaxyContainer.add(badge);
+      this.hqBadgeLabels.push(badge);
+      this.hqBadgeRects.push({ x0: 0, x1: 0, y0: 0, y1: 0 });
     }
   }
 
@@ -1680,6 +1801,20 @@ export class GalaxyView2D {
   }
 
   /**
+   * Zero an HQ badge's reserved rect so a badge hidden this frame (off-screen,
+   * system mode, destroyed marker) does not keep blocking labels from a stale
+   * position.
+   */
+  private clearHQBadgeRect(i: number): void {
+    const rect = this.hqBadgeRects[i];
+    if (!rect) return;
+    rect.x0 = 0;
+    rect.x1 = 0;
+    rect.y0 = 0;
+    rect.y1 = 0;
+  }
+
+  /**
    * Greedy label declutter: walk the visible system labels front-to-back
    * (lowest on screen first, which reads as nearest) and hide any whose box
    * would overprint one already kept. Hidden labels return as soon as zooming
@@ -1687,7 +1822,7 @@ export class GalaxyView2D {
    */
   private declutterSystemLabels(): void {
     const pad = 2;
-    const kept: LabelRect[] = [...this.reservedRects];
+    const kept: LabelRect[] = [...this.reservedRects, ...this.hqBadgeRects];
     const visible: Phaser.GameObjects.Text[] = [];
     for (const label of this.systemLabels.values()) {
       if (label.visible) visible.push(label);
@@ -1716,7 +1851,9 @@ export class GalaxyView2D {
 
   /** Screen rects of every system label currently drawn. */
   private collectVisibleSystemLabelRects(): LabelRect[] {
-    const rects: LabelRect[] = [...this.reservedRects];
+    // HQ badges are drawn above everything else: an empire name must not
+    // land on one. Include them so `findClearEmpireLabelY` slides clear.
+    const rects: LabelRect[] = [...this.reservedRects, ...this.hqBadgeRects];
     for (const label of this.systemLabels.values()) {
       if (!label.visible || label.alpha <= 0.05) continue;
       const w = label.width * label.scaleX;
