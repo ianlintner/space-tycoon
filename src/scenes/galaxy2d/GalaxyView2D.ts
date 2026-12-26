@@ -726,6 +726,82 @@ export class GalaxyView2D {
       }
     }
 
+    // HQ markers — projected above the home system. Hidden in system view
+    // because the station orbit replaces them as the in-system indicator.
+    // Projected BEFORE the empire labels so the badge rects they produce are
+    // fresh when empire names look for a clear slot (otherwise a badge lands
+    // on top of an empire name and the text-integrity net fails).
+    for (let i = 0; i < this.hqMarkerSprites.length; i++) {
+      const sprite = this.hqMarkerSprites[i];
+      const badge = this.hqBadgeLabels[i];
+      this.clearHQBadgeRect(i);
+      badge?.setVisible(false);
+      if (systemMode) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const sysId = this.hqMarkerSystemIds[i];
+      const world = this.systemPositions.get(sysId);
+      if (!world) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const proj = projectToScreenDesignInto(
+        this.scratchNdcA,
+        world,
+        viewProj,
+        this.viewport,
+      );
+      if (!proj.visible) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const scale = perspectiveScale(world, viewMat, focalLength);
+      if (scale <= 0) {
+        sprite.setVisible(false);
+        continue;
+      }
+      const player = this.hqMarkerIsPlayer[i] === true;
+      const size = HQ_MARKER_WORLD_SIZE * scale * (player ? 1.5 : 1.2);
+      sprite.setPosition(proj.x, proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale);
+      sprite.setDisplaySize(size, size);
+      sprite.setDepth(HQ_MARKER_DEPTH);
+      sprite.setVisible(true);
+      if (badge) {
+        badge.setPosition(
+          proj.x,
+          proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2,
+        );
+        badge.setDepth(HQ_MARKER_DEPTH + 1);
+        const w = badge.width * badge.scaleX;
+        const h = badge.height * badge.scaleY;
+        const rect: LabelRect = {
+          x0: badge.x - w / 2,
+          x1: badge.x + w / 2,
+          y0: badge.y - h,
+          y1: badge.y,
+        };
+        // Chrome (sidebar, toolbar, HUD hints) sits above the map: a badge
+        // that would print into it is hidden; the HQ marker stays.
+        const occluded = this.reservedRects.some(
+          (o) =>
+            rect.x0 < o.x1 &&
+            o.x0 < rect.x1 &&
+            rect.y0 < o.y1 &&
+            o.y0 < rect.y1,
+        );
+        if (occluded) {
+          badge.setVisible(false);
+          this.clearHQBadgeRect(i);
+        } else {
+          badge.setVisible(true);
+          this.hqBadgeRects[i] = rect;
+        }
+      }
+    }
+
+    // Hide system labels that would overprint an HQ badge or each other. Runs
+    // after the badge rects are projected so the first-frame check is fresh.
     this.declutterSystemLabels();
 
     // Empire labels — projected at empire centroid, depth-sorted behind stars.
@@ -813,61 +889,6 @@ export class GalaxyView2D {
       }
       label.setAlpha(empireAlpha * EMPIRE_LABEL_ALPHA);
       label.setVisible(empireAlpha > 0.01);
-    }
-
-    // HQ markers — projected above the home system. Hidden in system view
-    // because the station orbit replaces them as the in-system indicator.
-    for (let i = 0; i < this.hqMarkerSprites.length; i++) {
-      const sprite = this.hqMarkerSprites[i];
-      this.hqBadgeLabels[i]?.setVisible(false);
-      if (systemMode) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const sysId = this.hqMarkerSystemIds[i];
-      const world = this.systemPositions.get(sysId);
-      if (!world) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const proj = projectToScreenDesignInto(
-        this.scratchNdcA,
-        world,
-        viewProj,
-        this.viewport,
-      );
-      if (!proj.visible) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const scale = perspectiveScale(world, viewMat, focalLength);
-      if (scale <= 0) {
-        sprite.setVisible(false);
-        continue;
-      }
-      const player = this.hqMarkerIsPlayer[i] === true;
-      const size = HQ_MARKER_WORLD_SIZE * scale * (player ? 1.5 : 1.2);
-      sprite.setPosition(proj.x, proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale);
-      sprite.setDisplaySize(size, size);
-      sprite.setDepth(HQ_MARKER_DEPTH);
-      sprite.setVisible(true);
-      const badge = this.hqBadgeLabels[i];
-      if (badge) {
-        badge.setPosition(
-          proj.x,
-          proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2,
-        );
-        badge.setDepth(HQ_MARKER_DEPTH + 1);
-        badge.setVisible(true);
-        const w = badge.width * badge.scaleX;
-        const h = badge.height * badge.scaleY;
-        this.hqBadgeRects[i] = {
-          x0: badge.x - w / 2,
-          x1: badge.x + w / 2,
-          y0: badge.y - h,
-          y1: badge.y,
-        };
-      }
     }
 
     // Highlight + origin rings — redrawn each frame at projected positions.
@@ -1780,6 +1801,20 @@ export class GalaxyView2D {
   }
 
   /**
+   * Zero an HQ badge's reserved rect so a badge hidden this frame (off-screen,
+   * system mode, destroyed marker) does not keep blocking labels from a stale
+   * position.
+   */
+  private clearHQBadgeRect(i: number): void {
+    const rect = this.hqBadgeRects[i];
+    if (!rect) return;
+    rect.x0 = 0;
+    rect.x1 = 0;
+    rect.y0 = 0;
+    rect.y1 = 0;
+  }
+
+  /**
    * Greedy label declutter: walk the visible system labels front-to-back
    * (lowest on screen first, which reads as nearest) and hide any whose box
    * would overprint one already kept. Hidden labels return as soon as zooming
@@ -1816,7 +1851,9 @@ export class GalaxyView2D {
 
   /** Screen rects of every system label currently drawn. */
   private collectVisibleSystemLabelRects(): LabelRect[] {
-    const rects: LabelRect[] = [...this.reservedRects];
+    // HQ badges are drawn above everything else: an empire name must not
+    // land on one. Include them so `findClearEmpireLabelY` slides clear.
+    const rects: LabelRect[] = [...this.reservedRects, ...this.hqBadgeRects];
     for (const label of this.systemLabels.values()) {
       if (!label.visible || label.alpha <= 0.05) continue;
       const w = label.width * label.scaleX;

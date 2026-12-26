@@ -95,6 +95,8 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   // height-clamped, so the count varies between calls.
   private empireRowObjects: Phaser.GameObjects.GameObject[] = [];
   private companyRowObjects: Phaser.GameObjects.GameObject[] = [];
+  /** Measured height of the company legend block (two-line rows). */
+  private companyRowsHeight = 0;
 
   constructor(scene: Phaser.Scene, config: GalaxySidebarPanelConfig) {
     super(scene, config.x, config.y);
@@ -247,21 +249,29 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   }
 
   private empiresHeaderY(): number {
-    const companies = this.currentData?.companies ?? [];
     return (
       this.companiesHeaderY() +
       EMPIRES_HEADER_TO_ROWS_GAP +
-      companies.length * COMPANY_ROW_HEIGHT +
+      this.companyRowsHeight +
       8
     );
   }
 
-  /** Interactive company key: swatch + shape + rank + route count. */
+  /**
+   * Interactive company key: swatch + shape + name on line 1, `#rank ·
+   * N routes` on line 2. Two lines (one Text with a "\n") keep the longest
+   * generated company name inside the 240px sidebar column; a single line
+   * overflowed the panel and printed over the map's HQ badges.
+   */
   private renderCompanyRows(data: GalaxySidebarData): void {
     for (const o of this.companyRowObjects) o.destroy();
     this.companyRowObjects = [];
     const theme = getTheme();
-    let cy = this.companiesHeaderY() + COMPANIES_HEADER_TO_ROWS_GAP;
+    const rowTextWidth = this.panelWidth - ROW_LABEL_X - 8;
+    const charWidth = theme.fonts.caption.size * 0.6;
+    const maxNameChars = Math.max(4, Math.floor(rowTextWidth / charWidth) - 2);
+    const startY = this.companiesHeaderY() + COMPANIES_HEADER_TO_ROWS_GAP;
+    let cy = startY;
     for (const co of data.companies ?? []) {
       if (cy > this.panelHeight - ROW_BOTTOM_PADDING) break;
       const active = data.activeCompanyId === co.id;
@@ -271,11 +281,15 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
         .setAngle(co.isPlayer ? 0 : 45);
       this.add(shape);
       this.companyRowObjects.push(shape);
+      const displayName =
+        co.name.length > maxNameChars
+          ? co.name.slice(0, maxNameChars - 1) + "…"
+          : co.name;
       const rowText = this.scene.add
         .text(
           ROW_LABEL_X,
           cy,
-          `${co.isPlayer ? "★ " : "◆ "}${co.name}  #${co.rank} · ${co.routeCount} routes`,
+          `${co.isPlayer ? "★ " : "◆ "}${displayName}\n#${co.rank} · ${co.routeCount} routes`,
           {
             fontSize: `${theme.fonts.caption.size}px`,
             fontFamily: theme.fonts.caption.family,
@@ -289,8 +303,9 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
       rowText.on("pointerdown", () => data.onCompanyClick?.(co.id));
       this.add(rowText);
       this.companyRowObjects.push(rowText);
-      cy += COMPANY_ROW_HEIGHT;
+      cy += Math.max(COMPANY_ROW_HEIGHT, rowText.height + 2);
     }
+    this.companyRowsHeight = cy - startY;
   }
 
   private renderEmpireRows(data: GalaxySidebarData): void {

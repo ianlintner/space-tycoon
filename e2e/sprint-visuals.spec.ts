@@ -120,10 +120,41 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
     expect(ended).toBe(true);
   };
+  // Software-WebGL CI runs a 1× quarter playback for ~40-60s; clicking the
+  // real Skip button (same as pace.spec) bounds the shard so the sibling
+  // specs on this worker are not starved. A `0` hand-off delay means the
+  // report opens on the same tick, so we also accept an already-open report.
+  const finishPlayback = async () => {
+    await page
+      .waitForFunction(
+        () =>
+          (
+            (window as unknown as QAWindow).__sft?.currentScene().active ?? []
+          ).includes("TurnReportScene") ||
+          ((window as unknown as QAWindow).__sft
+            ?.list()
+            .some((w) => w.testId === "btn-skip" && w.visible && w.enabled) ??
+            false),
+        undefined,
+        { timeout: 120_000, polling: 100 },
+      )
+      .catch(() => undefined);
+    const onReport = await page.evaluate(() =>
+      (
+        (window as unknown as QAWindow).__sft?.currentScene().active ?? []
+      ).includes("TurnReportScene"),
+    );
+    if (!onReport) {
+      await page.evaluate(() =>
+        (window as unknown as QAWindow).__sft!.clickIfPresent("btn-skip"),
+      );
+    }
+    await waitScene("TurnReportScene");
+  };
   for (let i = 0; i < 4; i++) {
     await endTurn();
     await dismissDialogue();
-    await waitScene("TurnReportScene");
+    await finishPlayback();
     const cont = await page.evaluate(() =>
       (window as unknown as QAWindow).__sft!.clickIfPresent(
         "btn-report-continue",
@@ -141,7 +172,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   // A fifth end-turn puts the report at Q1 Y2 once state.turn is 5.
   await endTurn();
   await dismissDialogue();
-  await waitScene("TurnReportScene");
+  await finishPlayback();
   await waitNoModal();
 
   const before = await state();
