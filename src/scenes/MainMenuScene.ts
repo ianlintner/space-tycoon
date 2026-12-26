@@ -120,7 +120,6 @@ export class MainMenuScene extends Phaser.Scene {
     const isBoot = isInitialMenuBoot;
     isInitialMenuBoot = false;
     const canResumeSandbox = hasResumableSandbox();
-    const hasSave = canContinue !== null || canResumeSandbox;
     const requested = pendingStartNewGame;
     pendingStartNewGame = false;
 
@@ -133,7 +132,7 @@ export class MainMenuScene extends Phaser.Scene {
         boot: isBoot,
         requested,
         directLaunch: launchWantsDirectPlay(),
-        hasSave,
+        hasSave: canContinue !== null || canResumeSandbox,
       })
     ) {
       this.dismissVideo();
