@@ -22,22 +22,57 @@ import {
 // piece, not a recurring layer. Survives only until the next full page load.
 let videoDismissed = false;
 
-// Set when the page shell asks for a direct start (header Play button on the
-// information page, or a `?play=1` / embedded launch). Consumed by the first
-// MainMenuScene.create() so a later return to the menu still shows the menu.
-let pendingStartNewGame =
-  typeof window !== "undefined" &&
-  (new URLSearchParams(window.location.search).get("play") === "1" ||
-    window.self !== window.top);
+// True for the first MainMenuScene mount of this page load. Once the menu has
+// been shown (or the player is already past it), later returns to the menu
+// are ordinary menu visits.
+let isInitialMenuBoot = true;
+
+// `?play=1` and embedded frames skip the product page entirely (main.ts shows
+// the game-only shell), so the menu should hand off to setup on its first
+// mount. Direct visitors keep the menu; their Play clicks arrive as
+// `requestStartNewGame()`.
+function launchWantsDirectPlay(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    new URLSearchParams(window.location.search).get("play") === "1" ||
+    window.self !== window.top
+  );
+}
+
+// Set only while the menu is mounted and the player asked to start now, e.g.
+// a frame-header Play click during boot. Always cleared by the click's own
+// `sft:play-now` delivery or by `startNewGame()`, so it can never leak into a
+// later return to the menu (Game Over → Main Menu, Sandbox → Back to Menu).
+let pendingStartNewGame = false;
 
 export function requestStartNewGame(): void {
   pendingStartNewGame = true;
 }
 
-function consumeStartNewGameFlag(): boolean {
-  const pending = pendingStartNewGame;
-  pendingStartNewGame = false;
-  return pending;
+/**
+ * Decide whether a fresh MainMenuScene mount should hand straight off to
+ * GalaxySetupScene. Pure: takes every input so the boot/latch/return rules
+ * are unit-testable.
+ *
+ * - `boot`: this is the first menu mount since the page loaded.
+ * - `requested`: a Play click is pending that this mount should honour.
+ * - `directLaunch`: the page was opened with `?play=1` or embedded.
+ * - `hasSave`: a resumable save/autosave/draft exists. A forced new game must
+ *   never shadow returning progress, so a save keeps the menu (with Continue)
+ *   on screen even for direct launches.
+ */
+export function shouldAutoStart(params: {
+  boot: boolean;
+  requested: boolean;
+  directLaunch: boolean;
+  hasSave: boolean;
+}): boolean {
+  if (params.hasSave) return false;
+  if (params.boot && params.directLaunch) return true;
+  // A pending request is only honoured on the menu that received it (boot),
+  // or while the menu is already on screen. A menu reached later from a
+  // played game is an ordinary return and shows its buttons.
+  return params.boot && params.requested;
 }
 
 export class MainMenuScene extends Phaser.Scene {
@@ -78,11 +113,29 @@ export class MainMenuScene extends Phaser.Scene {
     // Transparent camera so the persistent VideoBackdropScene shows through.
     this.cameras.main.setBackgroundColor("rgba(0,0,0,0)");
 
-    // A `?play=1` or embedded launch (or a header Play click) should land on
-    // the setup screen instead of requiring a second press on New Game.
-    // Whatever the reason, consume the flag so a return to the menu later
-    // still shows the menu.
-    if (consumeStartNewGameFlag()) {
+    // The save slots decide both the menu status line and whether a direct
+    // launch may skip the menu; GameOver/Sandbox always return here as an
+    // ordinary menu visit (boot=false).
+    const canContinue = getContinueSource();
+    const isBoot = isInitialMenuBoot;
+    isInitialMenuBoot = false;
+    const canResumeSandbox = hasResumableSandbox();
+    const hasSave = canContinue !== null || canResumeSandbox;
+    const requested = pendingStartNewGame;
+    pendingStartNewGame = false;
+
+    // A `?play=1` / embedded launch (or a header Play click before the menu
+    // mounted) may hand straight off to setup — but only on the initial boot,
+    // only without a save, and never for a later return to the menu. Clear the
+    // pending latch before routing so it cannot hijack a future return.
+    if (
+      shouldAutoStart({
+        boot: isBoot,
+        requested,
+        directLaunch: launchWantsDirectPlay(),
+        hasSave,
+      })
+    ) {
       this.dismissVideo();
       this.scene.start("GalaxySetupScene");
       return;
@@ -102,8 +155,8 @@ export class MainMenuScene extends Phaser.Scene {
     const audio = getAudioDirector();
     audio.setMusicState("menu");
 
-    this.continueSource = getContinueSource();
-    this.canResumeSandbox = hasResumableSandbox();
+    this.continueSource = canContinue;
+    this.canResumeSandbox = canResumeSandbox;
 
     // Soft dark halo behind the title: layered ellipses approximate a radial
     // scrim so bright planet/station highlights never wash out the letters.
@@ -192,6 +245,9 @@ export class MainMenuScene extends Phaser.Scene {
       .setResolution(textDpr);
 
     const startNewGame = (): void => {
+      // A Play that lands here (in-canvas button or the DOM Play listener)
+      // consumes the latch so it can never resurface on a later menu return.
+      pendingStartNewGame = false;
       this.dismissVideo();
       this.scene.start("GalaxySetupScene");
     };
