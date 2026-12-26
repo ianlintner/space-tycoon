@@ -442,8 +442,35 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   });
 
   // ── Real pointer click on the Continue CTA ──────────────────────────────
+  // Widget bounds are in Phaser game coordinates. The game is embedded in the
+  // marketing page and Phaser's canvas is CSS-scaled to fit it, so map the
+  // game point into viewport coordinates via the canvas rect before clicking
+  // (raw bounds would land outside the button when gameWidth ≠ CSS width).
   const b = continueWidget!.bounds!;
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  const clickPoint = await page.evaluate(
+    ({ gx, gy }) => {
+      const game = (
+        window as unknown as {
+          __SFT_GAME?: {
+            scale?: { gameSize: { width: number; height: number } };
+            canvas?: HTMLCanvasElement;
+          };
+        }
+      ).__SFT_GAME;
+      const canvas = game?.canvas ?? document.querySelector("canvas");
+      const rect = canvas?.getBoundingClientRect();
+      const gw = game?.scale?.gameSize.width ?? 1280;
+      const gh = game?.scale?.gameSize.height ?? 720;
+      if (!rect || rect.width === 0 || rect.height === 0)
+        return { x: gx, y: gy };
+      return {
+        x: rect.left + (gx / gw) * rect.width,
+        y: rect.top + (gy / gh) * rect.height,
+      };
+    },
+    { gx: b.x + b.width / 2, gy: b.y + b.height / 2 },
+  );
+  await page.mouse.click(clickPoint.x, clickPoint.y);
   await waitScene("GalaxyMapScene");
   // Rex can queue a direct transmission on the first map frame; clear any
   // late-arriving dialogue before capturing the map state.
