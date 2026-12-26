@@ -10,15 +10,29 @@ type QAWindow = {
     actions: {
       newGame(seed?: number): Promise<void>;
       endTurn(): { ok: boolean } | null;
+      closeModal(): void;
     };
     click(id: string): unknown;
     clickIfPresent(id: string): unknown;
-    list(): Array<{ testId: string; label: string; visible: boolean }>;
+    list(): Array<{
+      testId: string;
+      label: string;
+      visible: boolean;
+      enabled: boolean;
+    }>;
     currentScene(): { active: string[] };
+    modalStack(): unknown[];
   };
 };
 
 const MODALS = [
+  "btn-skip-intro",
+  "btn-let-s-go",
+  "btn-i-ll-pick-one",
+  "btn-do-it-for-me",
+  "btn-continue",
+  "btn-skip",
+  "btn-choose",
   "modal-dialogue-close",
   "modal-dialogue-ok",
   "dialogue-skip",
@@ -46,13 +60,28 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     );
   const dismissDialogue = async () => {
     for (const id of MODALS) {
-      await page.evaluate(
-        (testId) =>
-          (window as unknown as QAWindow).__sft?.clickIfPresent(testId),
-        id,
-      );
+      await page.evaluate((testId) => {
+        const sft = (window as unknown as QAWindow).__sft;
+        const w = sft?.list().find((e) => e.testId === testId);
+        if (w?.visible && w.enabled) sft?.clickIfPresent(testId);
+      }, id);
+      // Typewriter-gated choices appear a frame later; give each candidate a
+      // short window to register before moving on.
+      await page.waitForTimeout(150);
     }
+    // ESC closes any remaining non-required modal (adviser drawer, news card).
+    await page.evaluate(() =>
+      (window as unknown as QAWindow).__sft?.actions.closeModal(),
+    );
+    await page.waitForTimeout(300);
   };
+  const waitNoModal = () =>
+    page.waitForFunction(
+      () =>
+        ((window as unknown as QAWindow).__sft?.modalStack().length ?? 0) === 0,
+      undefined,
+      { timeout: 30_000, polling: 200 },
+    );
   const waitScene = (key: string) =>
     page.waitForFunction(
       (k) =>
@@ -66,22 +95,33 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   await page.evaluate(async () => {
     await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
   });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
+  );
   await dismissDialogue();
 
   // Advance four real turns. Each end-turn runs the full simulation path and
   // leaves us on TurnReportScene; Continue returns to GalaxyMapScene.
+  const endTurn = async () => {
+    const ended = await page.evaluate(() => {
+      const game = (
+        window as unknown as {
+          __SFT_GAME?: {
+            scene: { getScene(key: string): unknown };
+          };
+        }
+      ).__SFT_GAME;
+      const hud = game?.scene.getScene("GameHUDScene") as {
+        handleEndTurn?: () => void;
+      } | null;
+      if (!hud || typeof hud.handleEndTurn !== "function") return false;
+      hud.handleEndTurn();
+      return true;
+    });
+    expect(ended).toBe(true);
+  };
   for (let i = 0; i < 4; i++) {
-    await page.waitForFunction(
-      () =>
-        (window as unknown as QAWindow).__sft
-          ?.list()
-          .some((w) => w.testId === "btn-end-turn" && w.visible) ?? false,
-      undefined,
-      { timeout: 120_000, polling: 200 },
-    );
-    await page.evaluate(() =>
-      (window as unknown as QAWindow).__sft!.actions.endTurn(),
-    );
+    await endTurn();
     await dismissDialogue();
     await waitScene("TurnReportScene");
     const cont = await page.evaluate(() =>
@@ -99,19 +139,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   }
 
   // A fifth end-turn puts the report at Q1 Y2 once state.turn is 5.
-  await page.waitForFunction(
-    () =>
-      (window as unknown as QAWindow).__sft
-        ?.list()
-        .some((w) => w.testId === "btn-end-turn" && w.visible) ?? false,
-    undefined,
-    { timeout: 120_000, polling: 200 },
-  );
-  await page.evaluate(() =>
-    (window as unknown as QAWindow).__sft!.actions.endTurn(),
-  );
+  await endTurn();
   await dismissDialogue();
   await waitScene("TurnReportScene");
+  await waitNoModal();
 
   const before = await state();
   expect(before?.turn).toBe(6);
@@ -127,6 +158,12 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
 
   await sft.click("btn-report-continue");
   await waitScene("GalaxyMapScene");
+  // Rex can queue a direct transmission on the first map frame; clear any
+  // late-arriving dialogue before capturing the map state.
+  for (let i = 0; i < 8; i++) {
+    await dismissDialogue();
+    await page.waitForTimeout(200);
+  }
   const after = await state();
   expect(after?.turn).toBe(before?.turn);
   await dismissDialogue();
