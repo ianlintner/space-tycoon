@@ -194,30 +194,35 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   // real Skip button (same as pace.spec) bounds the shard so the sibling
   // specs on this worker are not starved. A `0` hand-off delay means the
   // report opens on the same tick, so we also accept an already-open report.
+  // Under heavy CI/software-GL load the playback scene can take tens of
+  // seconds to draw its first frame (and thus register `btn-skip`), so poll in
+  // rounds and press Skip as soon as it appears instead of a one-shot wait.
   const finishPlayback = async () => {
-    await page
-      .waitForFunction(
-        () =>
-          (
-            (window as unknown as QAWindow).__sft?.currentScene().active ?? []
-          ).includes("TurnReportScene") ||
-          ((window as unknown as QAWindow).__sft
-            ?.list()
-            .some((w) => w.testId === "btn-skip" && w.visible && w.enabled) ??
-            false),
-        undefined,
-        { timeout: 120_000, polling: 100 },
-      )
-      .catch(() => undefined);
-    const onReport = await page.evaluate(() =>
-      (
-        (window as unknown as QAWindow).__sft?.currentScene().active ?? []
-      ).includes("TurnReportScene"),
-    );
-    if (!onReport) {
+    const deadline = Date.now() + 300_000;
+    while (Date.now() < deadline) {
+      const onReport = await page.evaluate(() =>
+        (
+          (window as unknown as QAWindow).__sft?.currentScene().active ?? []
+        ).includes("TurnReportScene"),
+      );
+      if (onReport) return;
       await page.evaluate(() =>
         (window as unknown as QAWindow).__sft!.clickIfPresent("btn-skip"),
       );
+      await page
+        .waitForFunction(
+          () =>
+            (
+              (window as unknown as QAWindow).__sft?.currentScene().active ?? []
+            ).includes("TurnReportScene") ||
+            ((window as unknown as QAWindow).__sft
+              ?.list()
+              .some((w) => w.testId === "btn-skip" && w.visible && w.enabled) ??
+              false),
+          undefined,
+          { timeout: 5_000, polling: 100 },
+        )
+        .catch(() => undefined);
     }
     await waitScene("TurnReportScene");
   };
