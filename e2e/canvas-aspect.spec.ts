@@ -15,6 +15,11 @@ const WINDOWS = [
   { width: 1366, height: 1024 },
   { width: 390, height: 664 },
   { width: 750, height: 342 },
+  // Windows where a virtual-size clamp binds: they used to letterbox because
+  // the clamp changed the virtual aspect ratio but kept the base height.
+  { width: 568, height: 320 },
+  { width: 1024, height: 900 },
+  { width: 1800, height: 430 },
 ];
 
 interface Fit {
@@ -51,6 +56,20 @@ async function expectUndistorted(page: Page, label: string): Promise<void> {
     .toBeLessThan(0.01);
 }
 
+/** Equal x/y scale is not enough — a letterboxed canvas satisfies it too. The
+ * FIT canvas must actually fill its container, including at clamped sizes. */
+async function expectFrameFilled(page: Page, label: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const fit = await measure(page);
+        return fit ? Math.max(fit.unusedWidth, fit.unusedHeight) : Infinity;
+      },
+      { message: `${label}: canvas must fill its frame`, timeout: 15_000 },
+    )
+    .toBeLessThan(8);
+}
+
 for (const viewport of WINDOWS) {
   const label = `${viewport.width}x${viewport.height}`;
   test(`game keeps its proportions in a ${label} window`, async ({ page }) => {
@@ -65,6 +84,7 @@ for (const viewport of WINDOWS) {
       { timeout: 90_000 },
     );
     await expectUndistorted(page, label);
+    await expectFrameFilled(page, label);
   });
 }
 

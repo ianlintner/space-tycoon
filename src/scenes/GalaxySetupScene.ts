@@ -9,7 +9,11 @@ import {
   getLayout,
   attachReflowHandler,
 } from "../ui/index.ts";
-import { applyClippingMask, fitTextWithEllipsis } from "@spacebiz/ui";
+import {
+  applyClippingMask,
+  fitTextWithEllipsis,
+  measureText,
+} from "@spacebiz/ui";
 import { planetTypeName } from "../data/planetNames.ts";
 import { gameStore } from "../data/GameStore.ts";
 import { createNewGame } from "../game/NewGameSetup.ts";
@@ -73,8 +77,9 @@ let lastSetupChoice: LastSetupChoice | null = null;
 /** Below this virtual height (phone landscape is 450) the stacked layout has no
  * room for the cards, which then covered the Launch button. */
 const COMPACT_MAX_HEIGHT = 600;
-/** 58 virtual px is a 44 CSS px touch target on a 750x342 phone. */
-const COMPACT_LAUNCH_HEIGHT = 58;
+/** 60 virtual px plus the button's 16px padded hit zone stays >=44 CSS px
+ * even when the 568x320 virtual-size clamp drops the FIT scale to ~0.59. */
+const COMPACT_LAUNCH_HEIGHT = 60;
 
 export class GalaxySetupScene extends Phaser.Scene {
   private seed = 0;
@@ -106,6 +111,16 @@ export class GalaxySetupScene extends Phaser.Scene {
   private cardsBottomY = 0;
   /** Short screens stack the cards in their own column beside the settings. */
   private compact = false;
+  /** Geometry of the settings column, kept so preset text changes can reflow
+   * the Shape row without rebuilding every card. */
+  private settingsGeometry: {
+    rightX: number;
+    fieldX: number;
+    rightW: number;
+    fieldW: number;
+    rowTop: number;
+    goalY: number;
+  } | null = null;
 
   // ── Layout-dependent fields kept for reflow ──
   private mainPanel!: GlassPanel;
@@ -572,38 +587,55 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       const desc = this.presetDescriptions[idx];
       if (desc) {
-        // Real glyph measurement keeps "25 quarters" inside its own column
-        // instead of running into the neighbouring preset caption.
-        desc.setText(
-          fitTextWithEllipsis(
+        // Measure the real glyphs instead of guessing a fixed width: at
+        // 568x320 the shortened form is the only one that fits without
+        // turning "25 quarters" into "quarte…".
+        const maxW = Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4));
+        const short = description.replace(" quarters", " qtrs");
+        const caption =
+          measureText(
             this,
             description,
-            // Compact buttons are narrower than "25 quarters"; borrow the gap.
-            Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4)),
             theme.fonts.caption.family,
             theme.fonts.caption.size,
-          ),
-        );
+          ).width <= maxW
+            ? description
+            : measureText(
+                  this,
+                  short,
+                  theme.fonts.caption.family,
+                  theme.fonts.caption.size,
+                ).width <= maxW
+              ? short
+              : fitTextWithEllipsis(
+                  this,
+                  description,
+                  maxW,
+                  theme.fonts.caption.family,
+                  theme.fonts.caption.size,
+                );
+        desc.setText(caption);
         desc.setPosition(btnX + presetBtnW / 2, rowY + presetBtnH + 6);
       }
     });
 
-    if (compact) {
-      // The goal line is wider than this column: wrap it under the presets.
-      this.goalLabel.setPosition(rightX, rowY + presetBtnH + 24);
-      this.goalLabel.setWordWrapWidth(rightW, true);
-    } else {
-      this.goalLabel.setPosition(fieldX, rowY + presetBtnH + 24);
-      this.goalLabel.setWordWrapWidth(null);
-      this.goalLabel.setSize(totalPresetW, 20);
-    }
+    const goalY = rowY + presetBtnH + 24;
+    this.settingsGeometry = {
+      rightX,
+      fieldX,
+      rightW,
+      fieldW,
+      rowTop: rowY,
+      goalY,
+    };
+    this.applyGoalText(goalY, compact);
+    this.layoutShapeRow();
 
     rowY += rowH + (compact ? 68 : 46); // room for descriptions + the goal line
 
-    // Shape row.
-    this.shapeFieldLabel.setPosition(rightX, rowY + 6);
-    this.shapeDropdown.setPosition(fieldX, rowY + 2);
-    this.shapeDropdown.setSize(fieldW, 32);
+    // Shape row is positioned from the measured goal bounds by
+    // layoutShapeRow() above — never from a fixed offset that can overlap a
+    // three-line goal at small viewports.
 
     rowY += rowH + theme.spacing.md;
 
@@ -656,6 +688,37 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.tutorialCheckLabel.setPosition(checkX + 22, checkY);
   }
 
+  /** Set the goal line's text and wrap it within the settings column. */
+  private applyGoalText(goalY: number, compact: boolean): void {
+    const g = this.settingsGeometry;
+    if (!g) return;
+    const config = GAME_LENGTH_PRESETS[this.gamePreset];
+    this.goalLabel.setText(
+      formatGoalLine({
+        maxTurns: config.maxTurns,
+        companyCount: config.aiCompanyCount + 1,
+      }),
+    );
+    this.goalLabel.setPosition(compact ? g.rightX : g.fieldX, goalY);
+    if (compact) {
+      this.goalLabel.setWordWrapWidth(g.rightW, true);
+    } else {
+      this.goalLabel.setWordWrapWidth(null);
+      this.goalLabel.setSize(g.rightW - g.fieldX + g.rightX, 20);
+    }
+  }
+
+  /** Position the Shape row below the real (measured) goal text bounds. */
+  private layoutShapeRow(): void {
+    const g = this.settingsGeometry;
+    if (!g) return;
+    const goalBottom = this.goalLabel.y + this.goalLabel.height;
+    const shapeY = Math.max(g.rowTop + 112, goalBottom + getTheme().spacing.sm);
+    this.shapeFieldLabel.setPosition(g.rightX, shapeY + 6);
+    this.shapeDropdown.setPosition(g.fieldX, shapeY + 2);
+    this.shapeDropdown.setSize(g.fieldW, 32);
+  }
+
   private regenerate(): void {
     const result = createNewGame(
       this.seed,
@@ -689,14 +752,9 @@ export class GalaxySetupScene extends Phaser.Scene {
       if (!btn) return;
       btn.setActive(preset === this.gamePreset);
     });
-    if (this.goalLabel) {
-      const config = GAME_LENGTH_PRESETS[this.gamePreset];
-      this.goalLabel.setText(
-        formatGoalLine({
-          maxTurns: config.maxTurns,
-          companyCount: config.aiCompanyCount + 1,
-        }),
-      );
+    if (this.goalLabel && this.settingsGeometry) {
+      this.applyGoalText(this.settingsGeometry.goalY, this.compact);
+      this.layoutShapeRow();
     }
   }
 

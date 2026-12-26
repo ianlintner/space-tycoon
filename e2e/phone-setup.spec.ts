@@ -38,7 +38,7 @@ const launchBox = (page: Page): Promise<Box> =>
     };
   });
 
-test("phone landscape: a tap anywhere on Launch starts the game", async ({
+test("phone landscape: a tap at the Launch centre starts the game", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -80,3 +80,143 @@ test("phone landscape: a tap anywhere on Launch starts the game", async ({
     })
     .toContain("GameHUDScene");
 });
+
+const sceneHitZone = (page: Page): Promise<Box | null> =>
+  page.evaluate(() => {
+    const game = window.__SFT_GAME!;
+    const canvas = game.canvas.getBoundingClientRect();
+    const kx = canvas.width / game.scale.gameSize.width;
+    const ky = canvas.height / game.scale.gameSize.height;
+    const scene = game.scene.getScene("GalaxySetupScene");
+    // Button is a Container: `hitZone` lives on the object, while `label` is
+    // a child Text. Identify the Launch hit zone by its 240x76 padded size.
+    const zone = scene.children.list.find(
+      (o: { type?: string; width?: number; height?: number }) =>
+        o.type === "Zone" &&
+        Math.abs((o.width ?? 0) - 240) < 1 &&
+        Math.abs((o.height ?? 0) - 76) < 1,
+    ) as
+      | { x: number; y: number; displayWidth: number; displayHeight: number }
+      | undefined;
+    if (!zone) return null;
+    const halfW = (zone.displayWidth || 240) / 2;
+    const halfH = (zone.displayHeight || 76) / 2;
+    return {
+      x: canvas.x + (zone.x - halfW) * kx,
+      y: canvas.y + (zone.y - halfH) * ky,
+      width: halfW * 2 * kx,
+      height: halfH * 2 * ky,
+    };
+  });
+
+test("a tap at an inset Launch corner still starts the game at 568x320", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto("/?play=1&debug=1");
+  await page.waitForFunction(
+    () =>
+      window.__sft?.currentScene().active.includes("GalaxySetupScene") ?? false,
+    undefined,
+    { timeout: 90_000 },
+  );
+
+  const hit = await sceneHitZone(page);
+  expect(hit, "Launch exposes a padded hit zone").not.toBeNull();
+  expect(
+    hit!.height,
+    "the padded hit zone is at least 44 CSS px tall",
+  ).toBeGreaterThanOrEqual(44);
+  expect(
+    hit!.y + hit!.height,
+    "the padded hit zone is on screen",
+  ).toBeLessThanOrEqual(320);
+
+  await page.touchscreen.tap(hit!.x + 5, hit!.y + 5);
+  await expect
+    .poll(async () => (await new SftDriver(page).currentScene()).active, {
+      message: "an inset-corner tap on Launch must start the game",
+      timeout: 30_000,
+    })
+    .toContain("GameHUDScene");
+});
+
+/** Goal text must end above the Shape label/dropdown, and preset captions
+ * must not be cut short, in every compact layout — not just 750x342. */
+interface TextRect {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const setupTexts = (page: Page): Promise<TextRect[]> =>
+  page.evaluate(() => {
+    const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
+    return scene.children.list
+      .filter(
+        (
+          o,
+        ): o is {
+          text: string;
+          x: number;
+          y: number;
+          displayOriginX: number;
+          displayOriginY: number;
+          displayWidth: number;
+          displayHeight: number;
+        } => typeof (o as { text?: unknown }).text === "string",
+      )
+      .map((o) => ({
+        text: o.text,
+        x: o.x - o.displayOriginX * o.displayWidth,
+        y: o.y - o.displayOriginY * o.displayHeight,
+        width: o.displayWidth,
+        height: o.displayHeight,
+      }));
+  });
+
+for (const viewport of [
+  { width: 844, height: 390 },
+  { width: 568, height: 320 },
+]) {
+  test(`compact setup text does not overlap or truncate at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize(viewport);
+    await page.goto("/?play=1&debug=1");
+    await page.waitForFunction(
+      () =>
+        window.__sft?.currentScene().active.includes("GalaxySetupScene") ??
+        false,
+      undefined,
+      { timeout: 90_000 },
+    );
+
+    for (const preset of ["QUICK", "STANDARD", "EPIC"]) {
+      await page.evaluate((label) => {
+        const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
+        const btn = scene.children.list.find(
+          (o: { text?: string }) => o.text === label,
+        );
+        btn?.emit("pointerup");
+      }, preset);
+      const texts = await setupTexts(page);
+      const goal = texts.find((t) => t.text.startsWith("Goal:"));
+      const shape = texts.find((t) => t.text === "Shape:");
+      expect(goal, "goal line exists").toBeDefined();
+      expect(shape, "Shape label exists").toBeDefined();
+      expect(
+        goal!.y + goal!.height,
+        `${preset}: goal text must end above the Shape row`,
+      ).toBeLessThanOrEqual(shape!.y);
+      expect(
+        texts.filter((t) => t.text.includes("…")).map((t) => t.text),
+        `${preset}: no truncated setup text`,
+      ).toEqual([]);
+    }
+  });
+}
