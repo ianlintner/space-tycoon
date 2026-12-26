@@ -98,6 +98,34 @@ trace: both now load on first use.
   hub cabinet label and thumbnail filename, since the game, page metadata and README
   all use it.
 
+## Review round 2 (head after 68ceb4d)
+
+- **WebP detection (blocker).** `imageUrls.ts` no longer probes with
+  `canvas.toDataURL("image/webp")` — that tests ENCODING, and WebKit (Safari /
+  iOS WebView) encodes to PNG but decodes WebP fine, so every boot image was
+  served as PNG on iPhone (the six planet PNGs alone are 12.9 MB). Every target
+  browser that runs Phaser 4 decodes WebP, so `loadImageAsset` now hands Phaser
+  the single WebP URL by default (`pickImageUrl(urls, supportsWebp = true)`).
+  PNG remains selectable via the flag and the files stay in `public/`.
+  `src/game/__tests__/imageUrls.test.ts` asserts one URL per image and the PNG
+  fallback.
+- **RdAdviser sibling.** `preloadPortraits` now goes through `loadImageAsset`
+  (one URL); it was the last `loader.image(key, [webp, png])` site.
+- **Play CTA actually starts a game.** The hero "▶ Play — start a new game"
+  button on the information page uses `data-play-now` (the same handler as the
+  frame-header Play button) and dispatches `sft:play-now`. A click before the
+  menu is mounted latches `requestStartNewGame()` so the next MainMenuScene
+  boot starts GalaxySetupScene directly. `?play=1` and embedded frames
+  (`window.self !== window.top`) initialise that latch, so they land on
+  GalaxySetupScene without a second click.
+- **New e2e spec** `e2e/play-direct.spec.ts`: `?play=1` skips the product page
+  and lands on GalaxySetupScene; the information-page hero Play click reaches
+  GalaxySetupScene; no `.mp3`/`.ogg` is requested before the first gesture and
+  exactly one soundtrack MP3 starts after it.
+- **`dist-budget/` watch noise.** `vite.config.ts` ignores `**/dist-budget/**`
+  in `server.watch` so the shared dev server no longer reloads pages when the
+  budget spec builds into the repo root.
+
 ## Commands and exits
 
 - `npm ci --prefer-offline --no-audit --no-fund` — 0

@@ -2,6 +2,7 @@ import * as Phaser from "phaser";
 import type { SceneUiDirector } from "@spacebiz/ui";
 import { openCommunicationModal } from "../../ui/CommunicationModal.ts";
 import { gameStore } from "../../data/GameStore.ts";
+import { loadImageAsset } from "../imageUrls.ts";
 import type { RdChief } from "./RdChiefs.ts";
 
 const MOODS = ["standby", "success", "analyzing", "alert"] as const;
@@ -27,7 +28,7 @@ export class RdAdviser {
     for (const mood of MOODS) {
       const key = this.portraitKey(mood);
       if (!textures.exists(key)) {
-        loader.image(key, [
+        loadImageAsset(this.scene, key, [
           `portraits/adviser/${this.chief.id}-${mood}.webp`,
           `portraits/adviser/${this.chief.id}-${mood}.png`,
         ]);

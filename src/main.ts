@@ -6,7 +6,7 @@ import { updateLayout } from "@spacebiz/ui";
 import { BootScene } from "./scenes/BootScene.ts";
 import { VideoBackdropScene } from "./scenes/VideoBackdropScene.ts";
 import { initSaveStorage } from "./game/storage/saveStorage.ts";
-import { MainMenuScene } from "./scenes/MainMenuScene.ts";
+import { MainMenuScene, requestStartNewGame } from "./scenes/MainMenuScene.ts";
 import { GalaxySetupScene } from "./scenes/GalaxySetupScene.ts";
 import { GameHUDScene } from "./scenes/GameHUDScene.ts";
 import { GalaxyMapScene } from "./scenes/GalaxyMapScene.ts";
@@ -439,7 +439,7 @@ function renderSite(): void {
                 </p>
 
                 <div class="hero-actions">
-                  <button class="button-link button-link--primary hero-play" type="button" data-scroll-to-game>▶ Play — start a new game</button>
+                  <button class="button-link button-link--primary hero-play" type="button" data-play-now>▶ Play — start a new game</button>
                   <a class="button-link" href="#manual">Read the manual</a>
                   <a class="text-link" href="#help">Need quick-start help?</a>
                   <a class="text-link" href="#ai-disclosure">AI disclosure</a>
@@ -630,22 +630,16 @@ function scrollToSection(id: string): void {
 }
 
 function setupNavigation(): void {
+  // Every Play button in the shell — the frame header, the hero CTA and the
+  // ?play=1 shell — routes through the same `sft:play-now` event: the mounted
+  // MainMenuScene starts GalaxySetupScene if it is showing, otherwise the
+  // request is latched and the next MainMenuScene boot honours it.
   document.querySelectorAll("[data-play-now]").forEach((button) => {
     button.addEventListener("click", () => {
+      requestStartNewGame();
       window.dispatchEvent(new Event("sft:play-now"));
     });
   });
-  document
-    .querySelector("[data-scroll-to-game]")
-    ?.addEventListener("click", () => {
-      scrollToSection("overview");
-      window.setTimeout(() => {
-        const canvas = document.querySelector<HTMLCanvasElement>(
-          "#game-container canvas",
-        );
-        canvas?.focus();
-      }, 600);
-    });
 
   const header = document.querySelector<HTMLElement>("[data-site-header]");
   const toggle = document.querySelector<HTMLButtonElement>("[data-nav-toggle]");

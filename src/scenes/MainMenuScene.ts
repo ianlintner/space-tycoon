@@ -22,6 +22,24 @@ import {
 // piece, not a recurring layer. Survives only until the next full page load.
 let videoDismissed = false;
 
+// Set when the page shell asks for a direct start (header Play button on the
+// information page, or a `?play=1` / embedded launch). Consumed by the first
+// MainMenuScene.create() so a later return to the menu still shows the menu.
+let pendingStartNewGame =
+  typeof window !== "undefined" &&
+  (new URLSearchParams(window.location.search).get("play") === "1" ||
+    window.self !== window.top);
+
+export function requestStartNewGame(): void {
+  pendingStartNewGame = true;
+}
+
+function consumeStartNewGameFlag(): boolean {
+  const pending = pendingStartNewGame;
+  pendingStartNewGame = false;
+  return pending;
+}
+
 export class MainMenuScene extends Phaser.Scene {
   private continueSource: ContinueSource | null = null;
   private canResumeSandbox = false;
@@ -59,6 +77,17 @@ export class MainMenuScene extends Phaser.Scene {
     const theme = getTheme();
     // Transparent camera so the persistent VideoBackdropScene shows through.
     this.cameras.main.setBackgroundColor("rgba(0,0,0,0)");
+
+    // A `?play=1` or embedded launch (or a header Play click) should land on
+    // the setup screen instead of requiring a second press on New Game.
+    // Whatever the reason, consume the flag so a return to the menu later
+    // still shows the menu.
+    if (consumeStartNewGameFlag()) {
+      this.dismissVideo();
+      this.scene.start("GalaxySetupScene");
+      return;
+    }
+
     // Make sure the video scene is below this one in the render order, in
     // case we returned here from a deeper scene that re-ordered scenes.
     // Once dismissed (after the first menu pick), it stays gone until reload.

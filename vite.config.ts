@@ -54,6 +54,15 @@ export default defineConfig({
       },
     },
   },
+  server: {
+    watch: {
+      // e2e/first-load-budget.spec.ts builds the production bundle into
+      // `dist-budget/` inside the repo root and serves it with `vite preview`.
+      // Without this ignore the dev server watches those files and reloads
+      // every open page mid-test, making sibling specs flaky.
+      ignored: ["**/dist-budget/**"],
+    },
+  },
   test: {
     globals: true,
     // jsdom enables real Phaser GameObjects under Vitest. The headless harness
