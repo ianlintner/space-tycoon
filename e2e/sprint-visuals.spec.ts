@@ -92,15 +92,37 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   const widgets = () =>
     page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
   const dismissDialogue = async () => {
-    for (const id of MODALS) {
-      await page.evaluate((testId) => {
+    // Communication modals gate their buttons behind a frame-driven
+    // typewriter: the action button registers but reports enabled=false until
+    // the text finishes (software-GL CI can take a minute). `dialogue-skip` is
+    // the QA hook for the same hit zone a player taps to finish the text, so
+    // press it first, then click the now-enabled button. Multiple passes are
+    // needed because a dialogue can chain into the next one (intro -> tutorial,
+    // and the post-report dialogue queue drained by switchContentScene()).
+    let idlePasses = 0;
+    for (let pass = 0; pass < 40 && idlePasses < 3; pass++) {
+      const progressed = await page.evaluate((modals) => {
         const sft = (window as unknown as QAWindow).__sft;
-        const w = sft?.list().find((e) => e.testId === testId);
-        if (w?.visible && w.enabled) sft?.clickIfPresent(testId);
-      }, id);
+        if (!sft) return false;
+        const list = sft.list();
+        const skip = list.find(
+          (w) => w.testId === "dialogue-skip" && w.visible && w.enabled,
+        );
+        if (skip) sft.clickIfPresent("dialogue-skip");
+        const hit = modals.find((id) => {
+          const w = list.find((e) => e.testId === id);
+          return w?.visible && w.enabled;
+        });
+        if (hit) {
+          sft.clickIfPresent(hit);
+          return true;
+        }
+        return Boolean(skip);
+      }, MODALS);
       // Typewriter-gated choices appear a frame later; give each candidate a
       // short window to register before moving on.
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(250);
+      idlePasses = progressed ? 0 : idlePasses + 1;
     }
     // ESC closes any remaining non-required modal (adviser drawer, news card).
     await page.evaluate(() =>
@@ -242,12 +264,22 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       window as unknown as {
         __SFT_GAME?: {
           scene: { getScene(k: string): unknown };
+          scale?: { gameSize: { width: number; height: number } };
         };
       }
     ).__SFT_GAME;
     const scene = game?.scene.getScene("TurnReportScene") as unknown as {
       children?: { list: Array<unknown> };
     } | null;
+    // The game is embedded in the marketing page and Phaser's logical size
+    // (what scene x/y are in) is not the CSS viewport: read the real game
+    // size from Phaser's scale manager instead of assuming 1280.
+    const scaled = game?.scale?.gameSize ?? {
+      width: 1280,
+      height: 720,
+    };
+    const gameW = scaled.width;
+    const gameH = scaled.height;
     const texts: Array<{
       text: string;
       x: number;
@@ -292,19 +324,20 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     for (const c of scene?.children?.list ?? []) visit(c);
     const visible = texts.filter((t) => t.visible);
     const standings = visible.filter(
-      (t) => /^★? ?#\d /.test(t.text) || t.text.startsWith("Race Standings"),
+      (t) => /^[★◆] ?#\d /.test(t.text) || t.text.startsWith("Race Standings"),
     );
     const cont = visible.find((t) => t.text.includes("Continue to "));
-    const tickerTop = 720 - 24;
+    const tickerTop = gameH - 24;
     return {
       standingsTexts: standings.map((t) => t.text),
       standingsMaxBottom: Math.max(0, ...standings.map((t) => t.y + t.h)),
-      standingsMinX: Math.min(1280, ...standings.map((t) => t.x)),
+      standingsMinX: Math.min(gameW, ...standings.map((t) => t.x)),
       standingsMaxX: Math.max(0, ...standings.map((t) => t.x + t.w)),
       continueBottom: cont ? cont.y + cont.h : 0,
       continueX: cont?.x ?? 0,
       tickerTop,
-      viewportMaxX: 1280,
+      viewportMaxX: gameW,
+      gameH,
     };
   });
   expect(
@@ -313,7 +346,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     "Race Standings card title is rendered",
   ).toBeGreaterThanOrEqual(1);
   expect(
-    reportProbe.standingsTexts.filter((t) => /^★? ?#\d /.test(t)).length,
+    reportProbe.standingsTexts.filter((t) => /^[★◆] ?#\d /.test(t)).length,
     "Race Standings lists at least two companies",
   ).toBeGreaterThanOrEqual(2);
   expect(
