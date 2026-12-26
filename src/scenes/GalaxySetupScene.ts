@@ -536,7 +536,7 @@ export class GalaxySetupScene extends Phaser.Scene {
     // ── Right column geometry ──
     const rightX = panelX + portraitAreaW + pad;
     const rightW = settingsW - portraitAreaW - pad * 2;
-    const labelW = compact ? 76 : 90;
+    const labelW = compact ? 68 : 90;
     const fieldX = rightX + labelW;
     const fieldW = Math.min(200, rightW - labelW);
     const rowH = 44;
@@ -578,7 +578,8 @@ export class GalaxySetupScene extends Phaser.Scene {
           fitTextWithEllipsis(
             this,
             description,
-            Math.max(24, presetBtnW - 4),
+            // Compact buttons are narrower than "25 quarters"; borrow the gap.
+            Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4)),
             theme.fonts.caption.family,
             theme.fonts.caption.size,
           ),

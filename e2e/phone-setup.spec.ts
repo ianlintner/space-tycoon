@@ -64,6 +64,14 @@ test("phone landscape: a tap anywhere on Launch starts the game", async ({
   );
   expect.soft(overflows, "no setup text leaves the screen").toEqual([]);
 
+  const shortened = await page.evaluate(() =>
+    window
+      .__SFT_GAME!.scene.getScene("GalaxySetupScene")
+      .children.list.map((o) => (o as { text?: unknown }).text)
+      .filter((t): t is string => typeof t === "string" && t.includes("…")),
+  );
+  expect.soft(shortened, "no setup text is cut short").toEqual([]);
+
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await expect
     .poll(async () => (await sft.currentScene()).active, {
