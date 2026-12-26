@@ -6,7 +6,7 @@ import { updateLayout } from "@spacebiz/ui";
 import { BootScene } from "./scenes/BootScene.ts";
 import { VideoBackdropScene } from "./scenes/VideoBackdropScene.ts";
 import { initSaveStorage } from "./game/storage/saveStorage.ts";
-import { MainMenuScene } from "./scenes/MainMenuScene.ts";
+import { MainMenuScene, requestStartNewGame } from "./scenes/MainMenuScene.ts";
 import { GalaxySetupScene } from "./scenes/GalaxySetupScene.ts";
 import { GameHUDScene } from "./scenes/GameHUDScene.ts";
 import { GalaxyMapScene } from "./scenes/GalaxyMapScene.ts";
@@ -62,6 +62,12 @@ declare const __SFT_BUILD_INFO__: BuildInfo;
 const QA_MODE = currentQaMode();
 const SHOW_DEV_CHROME = isDevOrDebug(QA_MODE);
 const NAV_ITEMS = visibleNavItems(SHOW_DEV_CHROME);
+
+// Embed hosts and `?play=1` want the game, not the product page. Direct
+// visitors keep the information page, but Play is the first and largest CTA.
+const PLAY_DIRECT =
+  new URLSearchParams(window.location.search).get("play") === "1" ||
+  window.self !== window.top;
 
 let activeGame: Phaser.Game | null = null;
 const BUILD_INFO = __SFT_BUILD_INFO__;
@@ -294,6 +300,55 @@ function renderPortraitQaQuickLink(): string {
 `;
 }
 
+/** Minimal shell for embeds and `?play=1`: game only, no product page. */
+function renderPlayShell(): void {
+  const app = document.querySelector<HTMLDivElement>("#app");
+  if (!app) throw new Error("App root #app was not found.");
+  document.body.classList.add("is-play-direct");
+  app.innerHTML = `
+    <div class="site-shell play-shell">
+      <main class="site-main">
+        <section id="overview" class="section hero hero--full-bleed">
+          <div class="hero-shell">
+            <div class="hero-stage hero-stage--full">
+              <div id="game-frame" class="game-frame game-frame--hero" data-game-frame>
+                <div class="game-frame__hud">
+                  <div class="game-frame__cluster">
+                    <span class="signal-light signal-light--teal"></span>
+                    <span class="signal-light signal-light--blue"></span>
+                    <span class="signal-light signal-light--amber"></span>
+                    <span>Bridge View</span>
+                  </div>
+                  <div class="game-frame__status">
+                    ${SHOW_DEV_CHROME ? renderBuildLink("build-chip") : ""}
+                    <span class="launch-state">Ready for Launch</span>
+                    <button class="game-frame__control game-frame__play" type="button" data-play-now>▶ Play</button>
+                    <button class="game-frame__control" type="button" data-fullscreen-toggle aria-pressed="false">Full Screen</button>
+                  </div>
+                </div>
+                <div class="game-frame__screen game-frame__screen--hero">
+                  <div class="viewport viewport--hero">
+                    <div id="game-container" aria-label="Star Freight Tycoon game viewport"></div>
+                    <div class="phone-prompt" data-phone-prompt>
+                      <div class="phone-prompt__card">
+                        <span class="phone-prompt__icon" aria-hidden="true">↻</span>
+                        <p class="phone-prompt__title">Rotate your phone or tap <span class="nowrap">Full Screen</span> to play</p>
+                        <p class="phone-prompt__hint">Turn your device sideways for the full command deck, or stay here and go full screen.</p>
+                        <button class="phone-prompt__button" type="button" data-phone-fullscreen>Full Screen</button>
+                        <p class="phone-prompt__fallback" data-phone-fullscreen-fallback role="status" hidden>Fullscreen unavailable on this browser — rotate your phone sideways to play.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  `;
+}
+
 function renderSite(): void {
   const app = document.querySelector<HTMLDivElement>("#app");
   if (!app) {
@@ -346,6 +401,7 @@ function renderSite(): void {
                   <div class="game-frame__status">
                     ${SHOW_DEV_CHROME ? renderBuildLink("build-chip") : ""}
                     <span class="launch-state">Ready for Launch</span>
+                    <button class="game-frame__control game-frame__play" type="button" data-play-now>▶ Play</button>
                     <button class="game-frame__control" type="button" data-fullscreen-toggle aria-pressed="false">Full Screen</button>
                   </div>
                 </div>
@@ -383,6 +439,7 @@ function renderSite(): void {
                 </p>
 
                 <div class="hero-actions">
+                  <button class="button-link button-link--primary hero-play" type="button" data-play-now>▶ Play — start a new game</button>
                   <a class="button-link" href="#manual">Read the manual</a>
                   <a class="text-link" href="#help">Need quick-start help?</a>
                   <a class="text-link" href="#ai-disclosure">AI disclosure</a>
@@ -573,6 +630,17 @@ function scrollToSection(id: string): void {
 }
 
 function setupNavigation(): void {
+  // Every Play button in the shell — the frame header, the hero CTA and the
+  // ?play=1 shell — routes through the same `sft:play-now` event: the mounted
+  // MainMenuScene starts GalaxySetupScene if it is showing, otherwise the
+  // request is latched and the next MainMenuScene boot honours it.
+  document.querySelectorAll("[data-play-now]").forEach((button) => {
+    button.addEventListener("click", () => {
+      requestStartNewGame();
+      window.dispatchEvent(new Event("sft:play-now"));
+    });
+  });
+
   const header = document.querySelector<HTMLElement>("[data-site-header]");
   const toggle = document.querySelector<HTMLButtonElement>("[data-nav-toggle]");
   const links = Array.from(
@@ -1021,7 +1089,11 @@ function setupDraftSave(): void {
   });
 }
 
-renderSite();
+if (PLAY_DIRECT) {
+  renderPlayShell();
+} else {
+  renderSite();
+}
 setupNavigation();
 setupSectionObserver();
 setupAccordions();
