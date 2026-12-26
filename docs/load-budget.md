@@ -126,6 +126,33 @@ trace: both now load on first use.
   in `server.watch` so the shared dev server no longer reloads pages when the
   budget spec builds into the repo root.
 
+## Review round 3 (head after c83e6be)
+
+Two behavioural defects in the round-2 direct-start latch, both reproduced in
+Chromium before the fix and re-tested after it:
+
+- **Return to the menu no longer skips the menu.** The latch was consumed only
+  by `MainMenuScene.create()`, so a Play click while the menu was mounted
+  started setup but left `pendingStartNewGame` set; the next `scene.start(
+"MainMenuScene")` (Game Over → Main Menu, Sandbox → Back to Menu) went
+  straight back into GalaxySetupScene. The decision now lives in the pure
+  `shouldAutoStart({ boot, requested, directLaunch, hasSave })` helper
+  (`src/scenes/MainMenuScene.ts`): a pending request is honoured only on the
+  initial boot of that page load (`isInitialMenuBoot`), the latch is cleared by
+  `create()` and by `startNewGame()`, so it cannot leak into a later return.
+- **`?play=1` / embed never shadows Continue.** A returning player with a
+  resumable save/autosave/draft (or sandbox) keeps the menu on screen with
+  Continue enabled even on a direct launch; the save is checked before the
+  direct-start branch (`hasSave` short-circuits `shouldAutoStart`).
+- **Tests.** `e2e/play-direct.spec.ts` now covers: hero-PLAY start then return
+  to the menu shows the menu (not setup); `?play=1` with a seeded autosave
+  (SAVE_VERSION 12 envelope migrated from localStorage into IDB) stays on the
+  menu with Continue enabled; the existing `?play=1` no-save direct start, the
+  hero Play click and the pre-gesture audio check remain. Both new tests fail
+  on c83e6be and pass on the fix commit.
+  `src/scenes/__tests__/mainMenuAutoStart.test.ts` unit-tests all five
+  `shouldAutoStart` combinations (boot/requested/directLaunch/hasSave).
+
 ## Commands and exits
 
 - `npm ci --prefer-offline --no-audit --no-fund` — 0
@@ -158,3 +185,20 @@ src/generation/__tests__/GalaxyGenerator.test.ts` 0 (19 tests).
   measurable here.
 
 Not tested on a real phone: only Chromium emulated viewports were available.
+
+## Round-3 commands (this head)
+
+- `npx tsc --noEmit` — 0
+- `npx eslint .` — 0 errors (38 pre-existing warnings, none in changed files)
+- `npx prettier --check` on changed files — 0
+- `npx tsc -p e2e/tsconfig.json --noEmit` — 0 for `e2e/play-direct.spec.ts`
+  (the remaining errors are pre-existing in other e2e specs)
+- `npx vitest run` — 0 (191 files / 1909 tests)
+- `npx playwright test e2e/play-direct.spec.ts` — 0 (5 passed) on a local dev
+  server against `/srv/lane/hermes/.../pw/chromium-1217` (system Chromium 159,
+  Playwright 1.59.1); the same spec run against `c83e6be`'s MainMenuScene fails
+  the two new cases (3.6 min, 2 failed) and passes the other 3.
+- `npx playwright test e2e/smoke.spec.ts` — 0 (7 passed)
+- `npx playwright test e2e/resume.spec.ts` — 0 (1 passed, 42 s)
+- `npx vite build --outDir dist-budget` + `vite preview --port 4179` budget
+  probe — 6,900,383 bytes (6.58 MiB) before New Game (unchanged).
