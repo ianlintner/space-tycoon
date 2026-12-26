@@ -18,6 +18,7 @@ import { getStandings, formatRankDelta } from "../game/scoring/Standings.ts";
 import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
 import { formatTurnShort } from "../utils/turnFormat.ts";
 import { getCompanyColor } from "./galaxy2d/companyColors.ts";
+import { formatStandingsRowGap } from "./turnReportStandingsRow.ts";
 import { autoSave } from "../game/SaveManager.ts";
 import type { TurnResult } from "../data/types.ts";
 import type { GameHUDScene } from "./GameHUDScene.ts";
@@ -845,19 +846,15 @@ export class TurnReportScene extends Phaser.Scene {
         .setAngle(r.isPlayer ? 0 : 45)
         .setDepth(11);
       const delta = r.isPlayer ? formatRankDelta(prevRank, r.rank) : "";
-      // #1's margin is computed against the best *other* company (works for
-      // a rival leader too). A tie at #1 reads "tied lead" rather than "+0".
-      let gap: string;
-      if (i === 0) {
-        gap =
-          standings.leadOverSecond > 0
-            ? `+${standings.leadOverSecond} lead`
-            : r.rank === 1
-              ? "tied lead"
-              : "";
-      } else {
-        gap = `−${Math.max(0, leaderScore - r.score)} to #1`;
-      }
+      // #1's margin is computed against the best *other* company (works for a
+      // rival leader too) and is shared by every tied #1 row (`r.rank === 1`,
+      // not the row index): a tie at #1 reads "tied lead" rather than "+0".
+      const gap = formatStandingsRowGap(
+        r.rank,
+        standings.leadOverSecond,
+        leaderScore,
+        r.score,
+      );
       const text = this.add
         .text(
           20,
