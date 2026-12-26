@@ -1,4 +1,7 @@
 import * as Phaser from "phaser";
+import { resolveHQMarkers } from "./galaxy2d/hqMarkers.ts";
+import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
+import { getCompanyColor } from "./galaxy2d/companyColors.ts";
 import { gameStore } from "../data/GameStore.ts";
 import {
   getTheme,
@@ -516,28 +519,12 @@ export class GalaxyMapScene extends Phaser.Scene {
   }
 
   private buildHQMarkers(state: GameState): void {
-    const { systems, planets } = state.galaxy;
-
-    const resolveSystem = (planetId: string | undefined): string | null => {
-      if (!planetId) return null;
-      return planets.find((p) => p.id === planetId)?.systemId ?? null;
-    };
-
-    const markers: HQMarker3D[] = [];
-
-    const playerSystemId = resolveSystem(state.homeworldPlanetId);
-    if (playerSystemId && systems.find((s) => s.id === playerSystemId)) {
-      markers.push({ systemId: playerSystemId, isPlayer: true });
-    }
-
-    for (const ai of state.aiCompanies) {
-      if (ai.bankrupt) continue;
-      const sysId = resolveSystem(ai.homeworldPlanetId);
-      if (!sysId || !systems.find((s) => s.id === sysId)) continue;
-      if (markers.some((m) => m.systemId === sysId && !m.isPlayer)) continue;
-      markers.push({ systemId: sysId, isPlayer: false });
-    }
-
+    const markers: HQMarker3D[] = resolveHQMarkers(state).map((m) => ({
+      systemId: m.systemId,
+      isPlayer: m.isPlayer,
+      companyId: m.companyId,
+      name: m.name,
+    }));
     this.view3D?.setHQMarkers3D(markers);
     this.view3D?.setHubLevel(state.stationHub?.level ?? 1);
   }
@@ -804,12 +791,27 @@ export class GalaxyMapScene extends Phaser.Scene {
         (empSystemCount.get(b.id) ?? 0) - (empSystemCount.get(a.id) ?? 0),
     );
 
+    const rankings = rankCompanies(state);
     return {
       systemCount: systems.length,
       empireCount: empires.length,
       hyperlaneCount: hyperlanes.length,
       playerEmpireName:
         empires.find((e) => e.id === state.playerEmpireId)?.name ?? "—",
+      companies: rankings.map((r) => ({
+        id: r.companyId,
+        name: r.name,
+        color: getCompanyColor(r.companyId),
+        rank: r.rank,
+        routeCount: r.routeCount,
+        isPlayer: r.isPlayer,
+      })),
+      activeCompanyId: this.companyFilter,
+      onCompanyClick: (id: string) => {
+        this.companyFilter = this.companyFilter === id ? null : id;
+        this.view3D?.setRouteCompanyFilter(this.companyFilter);
+        this.refreshSidebar();
+      },
       empires: empiresSorted.map((emp) => ({
         id: emp.id,
         name: emp.name,
@@ -1052,12 +1054,17 @@ export class GalaxyMapScene extends Phaser.Scene {
     );
   }
 
+  private refreshSidebar(): void {
+    this.sidebar?.setSidebarData(this.gatherSidebarData(gameStore.getState()));
+  }
+
   private cycleCompanyFilter(): void {
     const idx = this.companyFilterCycle.indexOf(this.companyFilter);
     const next =
       this.companyFilterCycle[(idx + 1) % this.companyFilterCycle.length];
     this.companyFilter = next;
     this.view3D?.setRouteCompanyFilter(next);
+    this.refreshSidebar();
   }
 
   private buildSystemMarkers(state: GameState): void {

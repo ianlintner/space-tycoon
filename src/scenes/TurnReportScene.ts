@@ -15,11 +15,24 @@ import {
 } from "../ui/index.ts";
 import type { StarfieldHandle } from "../ui/index.ts";
 import { getStandings, formatRankDelta } from "../game/scoring/Standings.ts";
+import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
+import { formatTurnShort } from "../utils/turnFormat.ts";
+import { getCompanyColor } from "./galaxy2d/companyColors.ts";
 import { autoSave } from "../game/SaveManager.ts";
 import type { TurnResult } from "../data/types.ts";
 import type { GameHUDScene } from "./GameHUDScene.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
+
+function formatStandingsChipText(s: {
+  rank: number;
+  of: number;
+  gapToLeader: number;
+  leadOverSecond: number;
+}): string {
+  if (s.rank === 1) return `#1/${s.of} · +${s.leadOverSecond} lead`;
+  return `#${s.rank}/${s.of} · −${s.gapToLeader} to #1`;
+}
 
 function formatCash(amount: number): string {
   const sign = amount < 0 ? "-" : "";
@@ -84,8 +97,10 @@ export class TurnReportScene extends Phaser.Scene {
   private tabBgs: Partial<Record<TRTab, Phaser.GameObjects.Rectangle>> = {};
   private tabLabels: Partial<Record<TRTab, Phaser.GameObjects.Text>> = {};
 
-  // Game-over button.
+  // Game-over / navigation buttons.
   private resultsButton?: Button;
+  private continueButton?: Button;
+  private standingsObjects: Phaser.GameObjects.GameObject[] = [];
 
   constructor() {
     super({ key: "TurnReportScene" });
@@ -653,6 +668,28 @@ export class TurnReportScene extends Phaser.Scene {
       }
     }
 
+    // ── Race Standings card (Financials, lower-right) ────────────────────────
+    this.buildRaceStandings(state, panelY, panelH, L);
+
+    // Prominent non-mutating Continue CTA. It only navigates; the turn has
+    // already been advanced by TurnSimulator before this report was opened.
+    if (!state.gameOver) {
+      this.continueButton = new Button(this, {
+        x: L.mainContentLeft + L.mainContentWidth / 2 - 110,
+        y: panelY + panelH - 26,
+        width: 220,
+        height: 38,
+        label: `Continue to ${formatTurnShort(state.turn)} ▶`,
+        testId: "btn-report-continue",
+        fontSize: 14,
+        onClick: () => {
+          const hud = this.scene.get("GameHUDScene") as GameHUDScene;
+          hud.switchContentScene("GalaxyMapScene");
+        },
+      });
+      this.continueButton.setDepth(20);
+    }
+
     // ── Tab strip ────────────────────────────────────────────────────────────
     this.buildTabStrip(L.mainContentLeft, L.contentTop, L.mainContentWidth);
     this.setActiveTab("financials");
@@ -753,11 +790,86 @@ export class TurnReportScene extends Phaser.Scene {
     });
   }
 
+  private buildRaceStandings(
+    state: ReturnType<typeof gameStore.getState>,
+    panelY: number,
+    panelH: number,
+    L: ReturnType<typeof getLayout>,
+  ): void {
+    const theme = getTheme();
+    const rankings = rankCompanies(state);
+    const standings = getStandings(state);
+    const history = state.rankHistory ?? [];
+    const prevRank =
+      history.length >= 2 ? history[history.length - 2] : undefined;
+    const leaderScore = rankings[0]?.score ?? 0;
+    const cardW = Math.min(300, Math.floor(L.mainContentWidth * 0.46));
+    const cardX = L.mainContentLeft + L.mainContentWidth - cardW - 12;
+    const cardY = panelY + Math.floor(panelH * 0.34);
+    const cardH = Math.min(
+      panelH - (cardY - panelY) - 34,
+      18 + rankings.length * 15,
+    );
+
+    const bg = this.add
+      .rectangle(cardX, cardY, cardW, cardH, theme.colors.headerBg, 0.96)
+      .setOrigin(0, 0)
+      .setStrokeStyle(1, theme.colors.accent, 0.55)
+      .setDepth(10);
+    this.standingsObjects.push(bg);
+    const title = this.add
+      .text(
+        cardX + 8,
+        cardY + 5,
+        `Race Standings · ${formatStandingsChipText(standings)}`,
+        {
+          fontSize: "11px",
+          fontFamily: theme.fonts.caption.family,
+          color: colorToString(theme.colors.accent),
+        },
+      )
+      .setDepth(11);
+    this.standingsObjects.push(title);
+
+    rankings.forEach((r, i) => {
+      const y = cardY + 20 + i * 15;
+      if (y + 13 > cardY + cardH) return;
+      const swatch = this.add
+        .rectangle(cardX + 10, y + 6, 7, 7, getCompanyColor(r.companyId))
+        .setAngle(r.isPlayer ? 0 : 45)
+        .setDepth(11);
+      const delta = r.isPlayer ? formatRankDelta(prevRank, r.rank) : "";
+      const gap =
+        i === 0
+          ? `+${standings.leadOverSecond} lead`
+          : `−${Math.max(0, leaderScore - r.score)} to #1`;
+      const text = this.add
+        .text(
+          cardX + 20,
+          y,
+          `${r.isPlayer ? "★" : "◆"} #${r.rank} ${r.name.slice(0, 16)}  ${gap}${delta ? ` ${delta}` : ""}`,
+          {
+            fontSize: "10px",
+            fontFamily: theme.fonts.caption.family,
+            color: colorToString(
+              r.isPlayer ? theme.colors.accent : theme.colors.text,
+            ),
+          },
+        )
+        .setDepth(11);
+      this.standingsObjects.push(swatch, text);
+    });
+  }
+
   private setActiveTab(tab: TRTab): void {
     const theme = getTheme();
     this.activeTab = tab;
 
     this.plPanel?.setVisible(tab === "financials");
+    for (const o of this.standingsObjects) {
+      (o as Phaser.GameObjects.Text).setVisible(tab === "financials");
+    }
+    this.continueButton?.setVisible(tab === "financials");
     this.routePanel?.setVisible(tab === "routes");
     this.routeTableFrame?.setVisible(tab === "routes");
     this.aiPanel?.setVisible(tab === "rivals");
@@ -865,5 +977,9 @@ export class TurnReportScene extends Phaser.Scene {
 
     // Game-over button (below active panel).
     this.resultsButton?.setPosition(L.gameWidth / 2 - 80, panelY + panelH + 8);
+    this.continueButton?.setPosition(
+      L.mainContentLeft + L.mainContentWidth / 2 - 110,
+      panelY + panelH - 26,
+    );
   }
 }

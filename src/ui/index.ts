@@ -32,6 +32,7 @@ export { GalaxySidebarPanel } from "./GalaxySidebarPanel.ts";
 export type {
   GalaxySidebarData,
   GalaxySidebarEmpireRow,
+  GalaxySidebarCompanyRow,
   GalaxySidebarPanelConfig,
 } from "./GalaxySidebarPanel.ts";
 

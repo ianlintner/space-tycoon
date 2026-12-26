@@ -18,6 +18,15 @@ export interface GalaxySidebarEmpireRow {
   accessible: boolean;
 }
 
+export interface GalaxySidebarCompanyRow {
+  id: string;
+  name: string;
+  color: number;
+  rank: number;
+  routeCount: number;
+  isPlayer: boolean;
+}
+
 export interface GalaxySidebarData {
   systemCount: number;
   empireCount: number;
@@ -26,6 +35,12 @@ export interface GalaxySidebarData {
   playerEmpireName: string;
   /** Sorted empires (host scene controls the sort order). */
   empires: GalaxySidebarEmpireRow[];
+  /** Ranked companies for the interactive legend; defaults to empty. */
+  companies?: GalaxySidebarCompanyRow[];
+  /** Currently highlighted company id; null shows all networks. */
+  activeCompanyId?: string | null;
+  /** Toggle callback from a legend row (host applies the map filter). */
+  onCompanyClick?: (id: string) => void;
 }
 
 export interface GalaxySidebarPanelConfig {
@@ -41,6 +56,8 @@ const STATS_GAP_AFTER_TITLE = 8;
 const STAT_LINE_HEIGHT = 16;
 const STATS_TO_EMPIRES_GAP = 8;
 const EMPIRES_HEADER_TO_ROWS_GAP = 20;
+const COMPANIES_HEADER_TO_ROWS_GAP = 18;
+const COMPANY_ROW_HEIGHT = 16;
 const EMPIRE_ROW_HEIGHT = 32;
 const ROW_BOTTOM_PADDING = 24;
 const ROW_LABEL_X = 28;
@@ -72,10 +89,12 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   private statLabels: Phaser.GameObjects.Text[] = [];
   private playerEmpireText: Phaser.GameObjects.Text;
   private empiresHeader: Phaser.GameObjects.Text;
+  private companiesHeader: Phaser.GameObjects.Text;
 
   // Replaced wholesale by renderEmpireRows() — sized by data length and
   // height-clamped, so the count varies between calls.
   private empireRowObjects: Phaser.GameObjects.GameObject[] = [];
+  private companyRowObjects: Phaser.GameObjects.GameObject[] = [];
 
   constructor(scene: Phaser.Scene, config: GalaxySidebarPanelConfig) {
     super(scene, config.x, config.y);
@@ -136,6 +155,18 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
       },
     );
     this.add(this.playerEmpireText);
+
+    this.companiesHeader = scene.add.text(
+      SWATCH_X,
+      this.companiesHeaderY(),
+      "COMPANIES",
+      {
+        fontSize: `${theme.fonts.caption.size}px`,
+        fontFamily: theme.fonts.caption.family,
+        color: colorToString(theme.colors.accent),
+      },
+    );
+    this.add(this.companiesHeader);
 
     this.empiresHeader = scene.add.text(
       SWATCH_X,
@@ -199,18 +230,67 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     for (let i = 0; i < this.statLabels.length; i++) {
       this.statLabels[i].setText(stats[i] ?? "");
     }
+    this.companiesHeader.setPosition(SWATCH_X, this.companiesHeaderY());
+    this.renderCompanyRows(data);
     this.empiresHeader.setPosition(SWATCH_X, this.empiresHeaderY());
     this.renderEmpireRows(data);
     return this;
   }
 
-  private empiresHeaderY(): number {
+  private companiesHeaderY(): number {
     return (
       this.statsOffsetY +
       this.statLabels.length * STAT_LINE_HEIGHT +
       this.playerEmpireText.height +
       STATS_TO_EMPIRES_GAP
     );
+  }
+
+  private empiresHeaderY(): number {
+    const companies = this.currentData?.companies ?? [];
+    return (
+      this.companiesHeaderY() +
+      EMPIRES_HEADER_TO_ROWS_GAP +
+      companies.length * COMPANY_ROW_HEIGHT +
+      8
+    );
+  }
+
+  /** Interactive company key: swatch + shape + rank + route count. */
+  private renderCompanyRows(data: GalaxySidebarData): void {
+    for (const o of this.companyRowObjects) o.destroy();
+    this.companyRowObjects = [];
+    const theme = getTheme();
+    let cy = this.companiesHeaderY() + COMPANIES_HEADER_TO_ROWS_GAP;
+    for (const co of data.companies ?? []) {
+      if (cy > this.panelHeight - ROW_BOTTOM_PADDING) break;
+      const active = data.activeCompanyId === co.id;
+      const shape = this.scene.add
+        .rectangle(SWATCH_X + 4, cy + 6, 8, 8, co.color, 1)
+        .setStrokeStyle(1, 0xffffff, 0.5)
+        .setAngle(co.isPlayer ? 0 : 45);
+      this.add(shape);
+      this.companyRowObjects.push(shape);
+      const rowText = this.scene.add
+        .text(
+          ROW_LABEL_X,
+          cy,
+          `${co.isPlayer ? "★ " : "◆ "}${co.name}  #${co.rank} · ${co.routeCount} routes`,
+          {
+            fontSize: `${theme.fonts.caption.size}px`,
+            fontFamily: theme.fonts.caption.family,
+            color: colorToString(
+              active ? theme.colors.accent : theme.colors.text,
+            ),
+          },
+        )
+        .setAlpha(active ? 1 : 0.85)
+        .setInteractive({ useHandCursor: true });
+      rowText.on("pointerdown", () => data.onCompanyClick?.(co.id));
+      this.add(rowText);
+      this.companyRowObjects.push(rowText);
+      cy += COMPANY_ROW_HEIGHT;
+    }
   }
 
   private renderEmpireRows(data: GalaxySidebarData): void {
