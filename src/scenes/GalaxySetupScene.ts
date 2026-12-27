@@ -54,16 +54,19 @@ const PRESET_OPTIONS: Array<{
     preset: "quick",
     label: "QUICK",
     description: `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.quick.maxTurns}q`,
   },
   {
     preset: "standard",
     label: "STANDARD",
     description: `${GAME_LENGTH_PRESETS.standard.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.standard.maxTurns}q`,
   },
   {
     preset: "epic",
     label: "EPIC",
     description: `${GAME_LENGTH_PRESETS.epic.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.epic.maxTurns}q`,
   },
 ];
 

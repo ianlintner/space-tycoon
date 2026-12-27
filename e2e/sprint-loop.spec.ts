@@ -73,7 +73,13 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
       const result = await sft.click(id);
       expect(result?.ok, `${id} click landed`).toBe(true);
     };
-    const activeScenes = async () => (await sft.currentScene()).active;
+    // Scene transitions can briefly tear down the QA bridge; treat that as
+    // "no known scene" instead of failing the whole campaign on a race.
+    const activeScenes = async (): Promise<string[]> =>
+      await page.evaluate(
+        () =>
+          (window as unknown as QAWindow).__sft?.currentScene()?.active ?? [],
+      );
     const skipTypewriter = async () => {
       await page.mouse.click(TYPEWRITER_SKIP_X, TYPEWRITER_SKIP_Y);
     };

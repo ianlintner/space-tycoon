@@ -102,6 +102,28 @@ describe("formatGameOverSubtitle", () => {
     );
   });
 
+  it("keeps an early Sprint loss winnable instead of using the finale copy", () => {
+    expect(
+      formatGameOverSubtitle(
+        gameOver({ outcome: outcome("placed", 2), turn: 4 }),
+      ),
+    ).toBe(
+      "Test Co, you finished #2 of 4 companies. The top spot is still within reach.",
+    );
+  });
+
+  it("does not call a bankruptcy at Q10 a close finish", () => {
+    expect(
+      formatGameOverSubtitle(
+        gameOver({
+          turn: 10,
+          gameOverReason: "bankruptcy",
+          outcome: outcome("bankruptcy", 4),
+        }),
+      ),
+    ).toBe("Test Co has gone bankrupt after 9 turns.");
+  });
+
   it("does not claim a Sprint finale when bankruptcy ends the run early", () => {
     expect(
       formatGameOverSubtitle(
