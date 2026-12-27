@@ -4,6 +4,7 @@ import { playUiSfx } from "./UiSound.ts";
 import { autoButtonWidth, fitTextWithEllipsis } from "./TextMetrics.ts";
 import { registerWidget, slugifyLabel } from "./WidgetHooks.ts";
 import { touchSize } from "./TouchTarget.ts";
+import { onLayoutChange } from "./layout/layoutChange.ts";
 import {
   FocusManager,
   createFocusRing,
@@ -68,12 +69,20 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
   private readonly baseHitPaddingX = 10;
   private readonly baseHitPaddingY = 8;
+  private layoutUnsub: (() => void) | null = null;
 
-  /** Padded hit-zone size. Art keeps its authored size; only touch grows. */
+  /**
+   * Padded hit-zone size. Art keeps its authored size; only touch grows it.
+   * On phone layouts the zone is at least `touchSize` tall AND wide, so a
+   * 36x28 arrow becomes a ~59x59 square target instead of a 56-wide sliver.
+   */
   private hitSize(w: number, h: number): { width: number; height: number } {
+    const paddedW = w + this.baseHitPaddingX * 2;
+    const paddedH = h + this.baseHitPaddingY * 2;
+    const min = touchSize(1);
     return {
-      width: w + this.baseHitPaddingX * 2,
-      height: Math.max(touchSize(h + this.baseHitPaddingY * 2), h),
+      width: Math.max(paddedW, min),
+      height: Math.max(paddedH, min),
     };
   }
 
@@ -113,6 +122,9 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
       .setOrigin(0.5);
 
     this.syncHitZonePosition();
+    // Keep the hit zone finger-sized when the layout switches between
+    // desktop and the short phone-landscape canvas after construction.
+    this.layoutUnsub = onLayoutChange(scene, () => this.refreshHitZone());
 
     this.bg = scene.add.graphics();
 
@@ -454,9 +466,7 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     this.label?.setPosition(width / 2, height / 2);
     this.focusRing?.setSize(width, height);
     if (this.hitZone) {
-      const hit = this.hitSize(width, height);
-      this.hitZone.setSize(hit.width, hit.height);
-      this.syncHitZonePosition();
+      this.refreshHitZone();
     }
     return this;
   }
@@ -479,11 +489,24 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     return this;
   }
 
+  /**
+   * Recompute the hit zone against the current layout without touching the
+   * button's art. Called on layout changes (phone <-> desktop switch).
+   */
+  refreshHitZone(): void {
+    if (!this.hitZone) return;
+    const hit = this.hitSize(this.widthPx, this.heightPx);
+    this.hitZone.setSize(hit.width, hit.height);
+    this.syncHitZonePosition();
+  }
+
   override destroy(fromScene?: boolean): void {
     if (this.idleShimmerTween) {
       this.idleShimmerTween.stop();
       this.idleShimmerTween = null;
     }
+    this.layoutUnsub?.();
+    this.layoutUnsub = null;
     if (this.keyHandler && this.scene) {
       this.scene.input.keyboard?.off("keydown", this.keyHandler);
       this.keyHandler = null;

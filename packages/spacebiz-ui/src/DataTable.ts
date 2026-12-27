@@ -71,6 +71,8 @@ export class DataTable extends Phaser.GameObjects.Container {
     return touchSize(32);
   }
   private headerHeight = 36;
+  /** Row height the body was last rendered at (re-rendered if it changes). */
+  private renderedRowHeight = -1;
   private sortKey: string | null = null;
   private sortAsc = true;
   private selectedRowIndex = -1;
@@ -559,7 +561,9 @@ export class DataTable extends Phaser.GameObjects.Container {
     const effectiveWidths = this.computeEffectiveWidths();
     // Row art grows on phone layouts for finger-sized targets; keep cell
     // content vertically centred within that taller row.
-    const cellTop = Math.max(8, (this.rowHeight - theme.fonts.body.size) / 2);
+    const rowHeightNow = this.rowHeight;
+    this.renderedRowHeight = rowHeightNow;
+    const cellTop = Math.max(8, (rowHeightNow - theme.fonts.body.size) / 2);
 
     sortedRows.forEach((row, i) => {
       const rowTop = yCursor;
@@ -634,7 +638,7 @@ export class DataTable extends Phaser.GameObjects.Container {
         x += colWidth;
       }
 
-      const rowHeightPx = Math.max(this.rowHeight, maxTextHeight + 14);
+      const rowHeightPx = Math.max(rowHeightNow, maxTextHeight + 14);
       const rowAlpha = this.tableConfig.rowAlphaFn?.(row) ?? 0.95;
 
       const rowBg = this.scene.add
@@ -755,10 +759,15 @@ export class DataTable extends Phaser.GameObjects.Container {
       this.tableConfig.height = height;
     }
     this.redrawChrome();
-    // Re-render rows so flex columns pick up the new widths. Header alone
-    // is not enough — column borders shift, right-aligned cells need to
-    // reposition, and the row background spans the table width.
-    if (widthChanged && this.rows.length > 0) {
+    // Re-render rows so flex columns pick up the new widths, and so rows
+    // switch between desktop and finger-sized heights when the layout
+    // changes (a 987x720 -> 750x342 switch can keep the same table width, so
+    // checking width alone is not enough). Header alone is not enough —
+    // column borders shift, right-aligned cells need to reposition, and the
+    // row background spans the table width.
+    const rowHeightChanged =
+      this.rows.length > 0 && this.renderedRowHeight !== this.rowHeight;
+    if ((widthChanged || rowHeightChanged) && this.rows.length > 0) {
       this.renderBody();
       if (this.contentSized) {
         this.emit("contentResize", { height: this._contentHeight });
@@ -1022,20 +1031,25 @@ export class DataTable extends Phaser.GameObjects.Container {
     }
   }
 
-  /** Height of a rendered row's interactive rectangle, in game pixels. */
+  /**
+   * Height of a rendered row's interactive rectangle, in game pixels.
+   * Returns 0 when that row is not rendered — callers must not mistake the
+   * nominal minimum for a real row (an empty active-routes table has no rows).
+   */
   getRowHeight(rowIndex: number): number {
-    let currentIndex = 0;
     for (const object of this.bodyContainer.list) {
       if (
         object instanceof Phaser.GameObjects.Rectangle &&
-        object.width === this.tableConfig.width
+        object.getData("rowIndex") === rowIndex
       ) {
-        if (currentIndex === rowIndex) {
-          return object.height;
-        }
-        currentIndex += 1;
+        return object.height;
       }
     }
+    return 0;
+  }
+
+  /** Orientation-independent row height used for the next render. */
+  get rowHeightPx(): number {
     return this.rowHeight;
   }
 

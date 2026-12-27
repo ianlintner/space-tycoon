@@ -1,6 +1,7 @@
 import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
 import { isTouchLayout } from "./TouchTarget.ts";
+import { onLayoutChange } from "./layout/layoutChange.ts";
 
 export type LabelStyle = "display" | "heading" | "body" | "caption" | "value";
 
@@ -14,25 +15,41 @@ export interface LabelConfig {
   glow?: boolean;
 }
 
+/**
+ * Phone-landscape FIT scaling is ~0.76 at 750x342 (and ~0.59 at 568x320):
+ * a 13px theme caption renders at 9.9 CSS px. Lift captions to 16 virtual px
+ * (>= 12 CSS px at 0.76, ~9.4 at 0.59) so next-step prompts and HUD readouts
+ * stay readable without changing desktop typography.
+ */
+export const TOUCH_CAPTION_FONT_SIZE = 16;
+
+/** Rendered font size for a label style on the current layout. */
+export function labelFontSize(style: LabelStyle): number {
+  const theme = getTheme();
+  const fontConfig = theme.fonts[style];
+  if (style === "caption" && isTouchLayout()) {
+    return Math.max(fontConfig.size, TOUCH_CAPTION_FONT_SIZE);
+  }
+  return fontConfig.size;
+}
+
 export class Label extends Phaser.GameObjects.Text {
+  private readonly labelStyle: LabelStyle;
+  private layoutUnsub: (() => void) | null = null;
+
   constructor(scene: Phaser.Scene, config: LabelConfig) {
     const theme = getTheme();
-    const fontConfig = theme.fonts[config.style ?? "body"];
-    // Phone-landscape FIT scaling is ~0.76: a 13px caption renders at 9.9 CSS
-    // px. Lift captions to 16 virtual px (>=12 CSS px) so next-step prompts
-    // and HUD readouts stay readable without changing desktop typography.
-    const fontSize =
-      config.style === "caption" && isTouchLayout()
-        ? Math.max(fontConfig.size, 16)
-        : fontConfig.size;
+    const style = config.style ?? "body";
+    const fontConfig = theme.fonts[style];
     const color = config.color ?? theme.colors.text;
 
     super(scene, config.x, config.y, config.text, {
-      fontSize: `${fontSize}px`,
+      fontSize: `${labelFontSize(style)}px`,
       fontFamily: fontConfig.family,
       color: colorToString(color),
       wordWrap: config.maxWidth ? { width: config.maxWidth } : undefined,
     });
+    this.labelStyle = style;
 
     this.setShadow(0, 1, "#000000", 4, true, true);
 
@@ -40,7 +57,25 @@ export class Label extends Phaser.GameObjects.Text {
       this.setShadow(2, 2, colorToString(theme.colors.accent), 8, true, true);
     }
 
+    // Re-apply the phone caption size when the layout switches desktop <->
+    // phone after construction (a caption created at desktop size must still
+    // reach 12 CSS px once the canvas becomes short).
+    this.layoutUnsub = onLayoutChange(scene, () => this.refreshFontSize());
+
     scene.add.existing(this);
+  }
+
+  /** Recompute the rendered font size for the current layout. */
+  refreshFontSize(): void {
+    const size = labelFontSize(this.labelStyle);
+    if (this.style.fontSize === `${size}px`) return;
+    this.setFontSize(size);
+  }
+
+  override destroy(fromScene?: boolean): void {
+    this.layoutUnsub?.();
+    this.layoutUnsub = null;
+    super.destroy(fromScene);
   }
 
   /**

@@ -7,6 +7,7 @@ import {
   type Focusable,
 } from "./foundation/FocusManager.ts";
 import { touchSize } from "./TouchTarget.ts";
+import { onLayoutChange } from "./layout/layoutChange.ts";
 
 export interface DropdownOption {
   label: string;
@@ -55,6 +56,7 @@ export class Dropdown
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
   private canvasClickHandler: ((e: MouseEvent) => void) | null = null;
   private wheelHandler: ((e: WheelEvent) => void) | null = null;
+  private layoutUnsub: (() => void) | null = null;
 
   constructor(scene: Phaser.Scene, config: DropdownConfig) {
     super(scene, config.x, config.y);
@@ -110,21 +112,10 @@ export class Dropdown
 
     // Interactive hit area on the whole dropdown. On phone layouts the hit
     // zone extends past the art so the 28px-tall filter is a 44 CSS px tap
-    // target. Phone filter rows place all four dropdowns side by side (no
-    // stacked neighbours), and hit width is unchanged, so the vertical
-    // padding cannot overlap another dropdown. Desktop rows keep their
-    // authored 28px hit zone even though their visual gap is only 4px.
-    const hitW = this.widthPx;
-    const hitH = touchSize(this.heightPx);
-    this.bg.setInteractive(
-      new Phaser.Geom.Rectangle(
-        -(hitW - this.widthPx) / 2,
-        -(hitH - this.heightPx) / 2,
-        hitW,
-        hitH,
-      ),
-      Phaser.Geom.Rectangle.Contains,
-    );
+    // target. The zone is refreshed on layout changes (see setSize /
+    // refreshHitZone) so a dropdown created at desktop size still grows
+    // after the canvas switches to the short phone-landscape layout.
+    this.setHitArea();
     if (this.bg.input) {
       this.bg.input.cursor = "pointer";
     }
@@ -163,6 +154,65 @@ export class Dropdown
     this.scene.events.once("shutdown", () => {
       this.closeDropdown();
     });
+    this.layoutUnsub = onLayoutChange(scene, () => this.refreshHitZone());
+  }
+
+  /**
+   * Apply the interactive hit rectangle. On phone layouts it is padded out to
+   * `touchSize` so a 28px-tall filter is still a 44 CSS px tap target; desktop
+   * keeps the authored 28px hit zone even though the visual gap is only 4px.
+   */
+  private setHitArea(): void {
+    const hitW = Math.max(this.widthPx, touchSize(1));
+    const hitH = Math.max(this.heightPx, touchSize(1));
+    this.bg.setInteractive(
+      new Phaser.Geom.Rectangle(
+        -(hitW - this.widthPx) / 2,
+        -(hitH - this.heightPx) / 2,
+        hitW,
+        hitH,
+      ),
+      Phaser.Geom.Rectangle.Contains,
+    );
+    if (this.bg.input) {
+      this.bg.input.cursor = "pointer";
+    }
+  }
+
+  /** Recompute the hit rectangle for the current layout (phone <-> desktop). */
+  refreshHitZone(): void {
+    if (!this.bg) return;
+    this.setHitArea();
+  }
+
+  /** Height of one option row in the open menu (finger-sized on phones). */
+  optionRowHeight(): number {
+    return touchSize(this.heightPx);
+  }
+
+  /**
+   * Resize the dropdown in place (layout-driven). Updates the art, label,
+   * arrow, focus ring and hit rectangle; an open menu is re-rendered.
+   */
+  setSize(width: number, height: number): this {
+    super.setSize(width, height);
+    const theme = getTheme();
+    this.widthPx = width;
+    this.heightPx = height;
+    this.bg.setSize(width, height);
+    this.border.setSize(width, height);
+    this.label.setPosition(theme.spacing.sm, Math.floor(height / 2));
+    this.arrow.setPosition(
+      width - theme.spacing.sm - 12,
+      Math.floor(height / 2),
+    );
+    this.focusRing.setPosition(0, 0);
+    this.focusRing.setSize(width, height);
+    this.setHitArea();
+    if (this.dropdownOpen) {
+      this.renderDropdownItems();
+    }
+    return this;
   }
 
   // ── Focusable ────────────────────────────────────────────────────────────
@@ -342,7 +392,7 @@ export class Dropdown
         const clickY = (e.clientY - rect.top) * scaleY;
 
         const menuTop = worldPos.ty + this.heightPx;
-        const menuBottom = menuTop + visibleRows * this.heightPx;
+        const menuBottom = menuTop + visibleRows * this.optionRowHeight();
         const menuLeft = worldPos.tx;
         const menuRight = worldPos.tx + this.widthPx;
         const triggerTop = worldPos.ty;
@@ -373,7 +423,7 @@ export class Dropdown
     this.optionBgsMap.clear();
 
     const theme = getTheme();
-    const optH = this.heightPx;
+    const optH = this.optionRowHeight();
     const worldPos = this.getWorldTransformMatrix();
     const visibleCount = Math.min(this.maxVisible, this.options.length);
     const end = Math.min(this.scrollTop + visibleCount, this.options.length);
@@ -527,6 +577,8 @@ export class Dropdown
     }
     this.focusManager?.unregister(this);
     this.focusManager = null;
+    this.layoutUnsub?.();
+    this.layoutUnsub = null;
     this.closeDropdown();
     super.destroy(fromScene);
   }
