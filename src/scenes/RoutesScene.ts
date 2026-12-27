@@ -127,6 +127,13 @@ export class RoutesScene extends Phaser.Scene {
   private deleteRouteButton!: Button;
   private setCargoButton!: Button;
   private pauseRouteButton!: Button;
+  private addRouteBtn!: Button;
+  private customRouteBtn!: Button;
+  private finderButtons: Button[] = [];
+  private activeButtons: Button[] = [];
+  private finderContent!: Phaser.GameObjects.Container;
+  private contentInnerX = 12;
+  private activeButtonY = 0;
   private freightCapacityText!: Phaser.GameObjects.Text;
   private passengerCapacityText!: Phaser.GameObjects.Text;
   private hullMarkText!: Phaser.GameObjects.Text;
@@ -235,6 +242,7 @@ export class RoutesScene extends Phaser.Scene {
     // ── Build tab content containers ──
     const finderContent = this.add.container(0, 0);
     const activeContent = this.add.container(0, 0);
+    this.finderContent = finderContent;
 
     // ── Main Panel with TabGroup ──
     const panelX = L.mainContentLeft;
@@ -264,10 +272,12 @@ export class RoutesScene extends Phaser.Scene {
         { label: "\u2693 Active Routes", content: activeContent },
       ],
       defaultTab: 0,
+      onTabChange: (index) => this.syncTabHitGating(index),
     });
 
     const contentInnerX = 12;
     const contentInnerW = panelW - 24;
+    this.contentInnerX = contentInnerX;
     this.finderLayout = getFinderLayoutMetrics(
       panelH,
       contentInnerW,
@@ -689,9 +699,8 @@ export class RoutesScene extends Phaser.Scene {
       },
     );
 
-    // Finder action buttons (laid out via flowButtonRow so they wrap if the
-    // panel ever shrinks below the combined button width)
-    const finderButtonY = finderTableTop + finderTableHeight + 8;
+    // Finder action buttons (laid out via layoutFinderActionRow so they wrap
+    // if the panel ever shrinks below the combined button width)
     this.createSelectedBtn = new Button(this, {
       x: 0,
       y: 0,
@@ -707,22 +716,15 @@ export class RoutesScene extends Phaser.Scene {
         }
       },
     });
-    const customRouteBtn = new Button(this, {
+    this.customRouteBtn = new Button(this, {
       x: 0,
       y: 0,
       autoWidth: true,
       label: "Custom Route...",
       onClick: () => this.startCreateRoute(),
     });
-    this.flowButtonRow(
-      finderContent,
-      contentInnerX,
-      finderButtonY,
-      contentInnerX + contentInnerW,
-      [this.createSelectedBtn, customRouteBtn],
-      12,
-      6,
-    );
+    this.finderButtons = [this.createSelectedBtn, this.customRouteBtn];
+    this.layoutFinderActionRow(finderTableTop + finderTableHeight);
     // Primary CTA gets the accent fill/label treatment; Custom Route stays
     // secondary so the hierarchy reads at a glance (and at phone scale).
     this.createSelectedBtn.setActive(true);
@@ -866,6 +868,7 @@ export class RoutesScene extends Phaser.Scene {
 
     // Active routes buttons
     const activeButtonY = tableTop + tableHeight + 8;
+    this.activeButtonY = activeButtonY;
 
     this.deleteRouteButton = new Button(this, {
       x: contentInnerX,
@@ -897,14 +900,20 @@ export class RoutesScene extends Phaser.Scene {
     });
     activeContent.add(this.pauseRouteButton);
 
-    const addRouteBtn = new Button(this, {
+    this.addRouteBtn = new Button(this, {
       x: contentInnerX + 420,
       y: activeButtonY,
       width: 140,
       label: "Create Route",
       onClick: () => this.startCreateRoute(),
     });
-    activeContent.add(addRouteBtn);
+    activeContent.add(this.addRouteBtn);
+    this.activeButtons = [
+      this.deleteRouteButton,
+      this.setCargoButton,
+      this.pauseRouteButton,
+      this.addRouteBtn,
+    ];
 
     // Capacity status readout pinned to the right of the Active Routes
     // header. Color reflects utilization band (green/yellow/orange/red).
@@ -945,6 +954,18 @@ export class RoutesScene extends Phaser.Scene {
     // Apply layout positions/sizes and register for future resizes.
     this.relayout();
     attachReflowHandler(this, () => this.relayout());
+  }
+
+  /**
+   * Phaser still routes pointer input to objects inside a hidden container.
+   * TabGroup hides only the inactive tab's container, so gate each tab's
+   * buttons' hit zones on the active tab or the hidden tab's "Create Route"
+   * would sit on top of the finder's action row and steal taps.
+   */
+  private syncTabHitGating(activeIndex: number): void {
+    if (!this.finderButtons || !this.activeButtons) return;
+    for (const btn of this.finderButtons) btn.setHitEnabled(activeIndex === 0);
+    for (const btn of this.activeButtons) btn.setHitEnabled(activeIndex === 1);
   }
 
   private relayout(): void {
@@ -1004,6 +1025,47 @@ export class RoutesScene extends Phaser.Scene {
     this.routeScrollFrame.setPosition(12, activeTableTop);
     this.routeScrollFrame.setSize(L.mainContentWidth - 24, activeTableHeight);
     this.routeTable.setSize(L.mainContentWidth - 24, activeTableHeight);
+
+    // Hit zones change size when the FIT scale changes (phone <-> desktop), so
+    // re-run the hit-aware button rows after the layout switch.
+    if (this.finderButtons?.length) {
+      this.layoutFinderActionRow(finderTableTop + finderTableHeight);
+    }
+    this.layoutActiveButtons();
+    this.syncTabHitGating(this.tabGroup.getActiveIndex());
+  }
+
+  /**
+   * Place the finder's action buttons just below the table frame. The row is
+   * offset by the button's hit-zone overhang so the padded tap zone (taller
+   * than the art on a phone) starts *below* the frame's bottom edge instead
+   * of intersecting the last visible row.
+   */
+  private layoutFinderActionRow(tableBottom: number): void {
+    const anyBtn = this.finderButtons[0];
+    if (!anyBtn) return;
+    const overhang = Math.max(0, (anyBtn.hitHeight - anyBtn.height) / 2);
+    const y = tableBottom + 8 + overhang;
+    this.flowButtonRow(
+      this.finderContent,
+      this.contentInnerX,
+      y,
+      this.contentInnerX + getLayout().mainContentWidth - 24,
+      this.finderButtons,
+      12,
+      6,
+    );
+  }
+
+  /** Lay the Active Routes action row out by hit width so zones don't touch. */
+  private layoutActiveButtons(): void {
+    if (!this.activeButtons?.length) return;
+    let x = this.contentInnerX;
+    for (const btn of this.activeButtons) {
+      const padLeft = (btn.hitWidth - btn.width) / 2;
+      btn.setPosition(x + padLeft, this.activeButtonY);
+      x += Math.max(btn.hitWidth, btn.width) + 12;
+    }
   }
 
   // ════════════════════════════════════════════════════════════════

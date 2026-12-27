@@ -529,6 +529,10 @@ export class DataTable extends Phaser.GameObjects.Container {
     } else {
       // ScrollFrame listens for this and recomputes its scroll bounds.
       this.emit("contentResize", { height: this._contentHeight });
+      // Rows are built with their hit area enabled; immediately clip them to
+      // the viewport so rows below the frame can't intercept pointer input
+      // until the next scroll event arrives.
+      this.setViewportScrollY(this.scrollY);
     }
   }
 
@@ -813,6 +817,11 @@ export class DataTable extends Phaser.GameObjects.Container {
         this.emit("contentResize", { height: this._contentHeight });
       }
     }
+    if (this.contentSized && this.rows.length > 0) {
+      // Row heights change with the layout, so the set of rows inside the
+      // viewport changes too. Re-clip their hit areas now.
+      this.setViewportScrollY(this.viewportScrollY);
+    }
     return this;
   }
 
@@ -870,8 +879,11 @@ export class DataTable extends Phaser.GameObjects.Container {
    * frame, but the column header counter-scrolls so it remains pinned to the
    * top of the viewport.
    */
+  private viewportScrollY = 0;
+
   setViewportScrollY(scrollY: number): void {
     if (!this.contentSized) return;
+    this.viewportScrollY = scrollY;
     this.headerContainer.setY(scrollY);
 
     // Enable/disable each row's interactive hit area depending on whether it
