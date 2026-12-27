@@ -86,6 +86,19 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     };
   }
 
+  /**
+   * Current padded hit-zone dimensions in virtual pixels. Layout code uses
+   * this to space adjacent buttons by their *touch* footprint instead of
+   * their art, so enlarged phone zones never overlap one another.
+   */
+  get hitWidth(): number {
+    return this.hitSize(this.widthPx, this.heightPx).width;
+  }
+
+  get hitHeight(): number {
+    return this.hitSize(this.widthPx, this.heightPx).height;
+  }
+
   constructor(scene: Phaser.Scene, config: ButtonConfig) {
     super(scene, config.x, config.y);
     const theme = getTheme();

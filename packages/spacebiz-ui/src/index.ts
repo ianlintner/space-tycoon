@@ -45,6 +45,7 @@ export type { DropdownConfig, DropdownOption } from "./Dropdown.ts";
 
 export { Label } from "./Label.ts";
 export type { LabelConfig, LabelStyle } from "./Label.ts";
+export { labelFontSize, TOUCH_CAPTION_FONT_SIZE } from "./Label.ts";
 
 export { Modal } from "./Modal.ts";
 export type { ModalConfig } from "./Modal.ts";
