@@ -80,6 +80,9 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   sft,
 }) => {
   test.setTimeout(600_000);
+  // The `sft` fixture navigates to the game with ?debug=1 and waits for the
+  // QA bridge. Touch it here so the fixture's setup is explicit.
+  expect(sft).toBeDefined();
   await page.setViewportSize({ width: 1280, height: 720 });
   fs.mkdirSync(screenshotDir, { recursive: true });
   fs.mkdirSync(retainedDir, { recursive: true });
@@ -501,9 +504,9 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       return {
         text: p.msgLabel.text,
         // A fully typed message proves the panel is showing real content.
-        // expectRexFits() commits the typewriter before polling, so this is
-        // deterministic even when Phaser timers are starved under software
-        // WebGL in CI.
+        // The harness taps the panel body first (via its hitZone's public
+        // pointerdown event), so the per-character timer is not required to
+        // finish under starved CI frames.
         typed: p.fullText.length > 0 && p.msgLabel.text === p.fullText,
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
@@ -511,22 +514,21 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
   /** Wait for the typewriter, then check the whole message is inside. */
   const expectRexFits = async () => {
-    // Commit the typewriter instead of waiting on its per-character Phaser
-    // timer: under software WebGL in CI the timer can be starved for minutes.
-    // A real tap on the adviser body does the same thing (see AdviserPanel's
-    // hitZone pointerdown), so this exercises the player-facing path.
+    // Tap the adviser body through the same public pointerdown path a player
+    // uses to skip the typewriter (AdviserPanel's hitZone handler). Emitting
+    // the event exercises that handler without depending on a Phaser timer
+    // that starves under software WebGL in CI. Do NOT call the private
+    // finishTypewriter() directly: that would bypass the click-to-skip path
+    // this test is meant to cover and make the poll below tautological.
     await page.evaluate(() => {
       const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
         "GameHUDScene",
       ) as {
         adviserPanel: {
-          fullText: string;
-          finishTypewriter(): void;
+          hitZone: { emit(event: "pointerdown"): void };
         };
       };
-      if (hud.adviserPanel.fullText.length > 0) {
-        hud.adviserPanel.finishTypewriter();
-      }
+      hud.adviserPanel.hitZone.emit("pointerdown");
     });
     await expect
       .poll(async () => (await adviser()).typed, { timeout: 90_000 })
@@ -542,6 +544,8 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
         "GameHUDScene",
       ) as { adviserPanel: { closeDrawer(): void } };
+      // closeDrawer() is the panel's public close API (the dismiss button
+      // calls it too). The private slide animation runs from there.
       hud.adviserPanel.closeDrawer();
     });
   };
