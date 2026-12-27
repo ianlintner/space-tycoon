@@ -103,6 +103,7 @@ export class Background2D {
 
   private readonly empireHalos = new Map<string, EmpireHaloEntry>();
   private readonly territoryGlows: TerritoryGlowEntry[] = [];
+  private territoryGlowOpacityScale = 1;
   private halosVisible = true;
   // When true, the view is zoomed into a single system — nebulae, empire
   // halos, territory glows, and the galactic core are suppressed so only the
@@ -361,7 +362,7 @@ export class Background2D {
       const sprite = this.scene.add.image(0, 0, texKey);
       sprite.setBlendMode(Phaser.BlendModes.ADD);
       sprite.setTint(emp.color);
-      sprite.setAlpha(EMPIRE_HALO_OPACITY);
+      sprite.setAlpha(EMPIRE_HALO_OPACITY * this.territoryGlowOpacityScale);
       sprite.setVisible(false);
       sprite.setDepth(EMPIRE_HALO_DEPTH);
       this.container.add(sprite);
@@ -397,7 +398,7 @@ export class Background2D {
       const texKey = getStarGlowTexture(this.scene, color);
       const sprite = this.scene.add.image(0, 0, texKey);
       sprite.setBlendMode(Phaser.BlendModes.ADD);
-      sprite.setAlpha(TERRITORY_GLOW_OPACITY);
+      sprite.setAlpha(TERRITORY_GLOW_OPACITY * this.territoryGlowOpacityScale);
       sprite.setDepth(TERRITORY_GLOW_DEPTH);
       sprite.setVisible(false);
       this.container.add(sprite);
@@ -595,6 +596,21 @@ export class Background2D {
       for (const halo of this.empireHalos.values())
         halo.sprite.setVisible(false);
       for (const glow of this.territoryGlows) glow.sprite.setVisible(false);
+    }
+  }
+
+  /** Scale territory cloud alpha without changing visibility toggles. */
+  setTerritoryGlowOpacityScale(scale: number): void {
+    this.territoryGlowOpacityScale = Math.max(0, Math.min(1, scale));
+    for (const glow of this.territoryGlows) {
+      glow.sprite.setAlpha(
+        TERRITORY_GLOW_OPACITY * this.territoryGlowOpacityScale,
+      );
+    }
+    for (const halo of this.empireHalos.values()) {
+      halo.sprite.setAlpha(
+        EMPIRE_HALO_OPACITY * this.territoryGlowOpacityScale,
+      );
     }
   }
 

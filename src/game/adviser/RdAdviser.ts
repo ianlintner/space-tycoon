@@ -64,14 +64,27 @@ export class RdAdviser {
     });
   }
 
-  introduce(onNavigate: () => void): void {
+  /**
+   * Open the intro once its portraits are cached. Loading is asynchronous, so
+   * `canOpen` is checked again right before the modal appears: the player may
+   * have ended the turn in the meantime.
+   */
+  introduce(opts: {
+    canOpen: () => boolean;
+    onBlocked: () => void;
+    onDismiss: () => void;
+  }): void {
     this.preloadPortraits().then(() => {
+      if (!opts.canOpen()) {
+        opts.onBlocked();
+        return;
+      }
       this.dialogue({
         mood: "success",
         text: this.chief.introDialogue,
         onDismiss: () => {
           this.markComplete();
-          onNavigate();
+          opts.onDismiss();
         },
       });
     });

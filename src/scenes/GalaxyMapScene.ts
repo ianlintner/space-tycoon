@@ -1,4 +1,8 @@
 import * as Phaser from "phaser";
+import { resolveHQMarkers, buildHQMarkersKey } from "./galaxy2d/hqMarkers.ts";
+import { buildCompanyLegendKey } from "./companyLegendKey.ts";
+import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
+import { getCompanyColor } from "./galaxy2d/companyColors.ts";
 import { gameStore } from "../data/GameStore.ts";
 import {
   getTheme,
@@ -70,6 +74,9 @@ export class GalaxyMapScene extends Phaser.Scene {
   private companyFilter: string | null = null;
   private companyFilterCycle: (string | null)[] = [null];
   private companyFilterButton: LayerToggleButton | null = null;
+  /** Refresher for the bottom filter button (label text + styling). */
+  private refreshCompanyFilterButton: (() => void) | null = null;
+  private lastLegendKey: string | null = null;
   private mapViewMode: "default" | "cargo" | "political" = "default";
   private viewModeButtons: LayerToggleButton[] = [];
   private toolbar: MapLayerToolbar | null = null;
@@ -108,6 +115,7 @@ export class GalaxyMapScene extends Phaser.Scene {
   private lastEmpiresRef: GameState["galaxy"]["empires"] | null = null;
   private lastHyperlanesRef: GameState["hyperlanes"] | null = null;
   private lastBorderPortsRef: GameState["borderPorts"] | null = null;
+  private lastHqMarkerKey: string | null = null;
 
   constructor() {
     super({ key: "GalaxyMapScene" });
@@ -177,6 +185,8 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.lastEmpiresRef = empires;
     this.lastHyperlanesRef = state.hyperlanes ?? null;
     this.lastBorderPortsRef = state.borderPorts ?? null;
+    this.lastHqMarkerKey = buildHQMarkersKey(state);
+    this.lastLegendKey = buildCompanyLegendKey(state);
 
     // Create the shared tooltip before building markers so attachments work.
     this.mapTooltip = new Tooltip(this, { showDelay: 400, maxWidth: 280 });
@@ -277,6 +287,27 @@ export class GalaxyMapScene extends Phaser.Scene {
           .filter((e) => isEmpireAccessible(e.id, nextState))
           .map((e) => e.id),
       );
+
+      // HQ markers depend on the company/route inputs as well as the galaxy
+      // geometry — rebuild them whenever those change, not only on
+      // setGalaxy(). The galaxy-set path above already built them once.
+      if (galaxyMaybeChanged && systemsChanged) {
+        this.lastHqMarkerKey = buildHQMarkersKey(nextState);
+      } else {
+        const hqKey = buildHQMarkersKey(nextState);
+        if (hqKey !== this.lastHqMarkerKey) {
+          this.lastHqMarkerKey = hqKey;
+          this.buildHQMarkers(nextState);
+        }
+      }
+
+      // Keep the company legend (rank, route count, names) and the bottom
+      // filter's cycle/label in sync with the latest rankings.
+      const legendKey = buildCompanyLegendKey(nextState);
+      if (legendKey !== this.lastLegendKey) {
+        this.lastLegendKey = legendKey;
+        this.refreshCompanyUi(nextState);
+      }
     };
     gameStore.on("stateChanged", handleStateChanged);
 
@@ -294,6 +325,9 @@ export class GalaxyMapScene extends Phaser.Scene {
         this.companyFilterButton.hit.destroy();
         this.companyFilterButton = null;
       }
+      this.refreshCompanyFilterButton = null;
+      this.lastHqMarkerKey = null;
+      this.lastLegendKey = null;
       for (const btn of this.viewModeButtons) {
         btn.bg.destroy();
         btn.label.destroy();
@@ -483,6 +517,7 @@ export class GalaxyMapScene extends Phaser.Scene {
         this.view3D?.setRoutes(visuals);
         this.rebuildTrafficShips(fresh, visuals);
         this.routeTrafficStateKey = buildGalaxyRouteTrafficStateKey(fresh);
+        this.syncLegendAfterRouteChange(fresh);
       },
       onCancel: () => {
         restoreOpacity();
@@ -508,6 +543,7 @@ export class GalaxyMapScene extends Phaser.Scene {
         this.view3D?.setRoutes(visuals);
         this.rebuildTrafficShips(fresh, visuals);
         this.routeTrafficStateKey = buildGalaxyRouteTrafficStateKey(fresh);
+        this.syncLegendAfterRouteChange(fresh);
       },
       onCancel: () => {
         restoreOpacity();
@@ -516,28 +552,12 @@ export class GalaxyMapScene extends Phaser.Scene {
   }
 
   private buildHQMarkers(state: GameState): void {
-    const { systems, planets } = state.galaxy;
-
-    const resolveSystem = (planetId: string | undefined): string | null => {
-      if (!planetId) return null;
-      return planets.find((p) => p.id === planetId)?.systemId ?? null;
-    };
-
-    const markers: HQMarker3D[] = [];
-
-    const playerSystemId = resolveSystem(state.homeworldPlanetId);
-    if (playerSystemId && systems.find((s) => s.id === playerSystemId)) {
-      markers.push({ systemId: playerSystemId, isPlayer: true });
-    }
-
-    for (const ai of state.aiCompanies) {
-      if (ai.bankrupt) continue;
-      const sysId = resolveSystem(ai.homeworldPlanetId);
-      if (!sysId || !systems.find((s) => s.id === sysId)) continue;
-      if (markers.some((m) => m.systemId === sysId && !m.isPlayer)) continue;
-      markers.push({ systemId: sysId, isPlayer: false });
-    }
-
+    const markers: HQMarker3D[] = resolveHQMarkers(state).map((m) => ({
+      systemId: m.systemId,
+      isPlayer: m.isPlayer,
+      companyId: m.companyId,
+      name: m.name,
+    }));
     this.view3D?.setHQMarkers3D(markers);
     this.view3D?.setHubLevel(state.stationHub?.level ?? 1);
   }
@@ -640,17 +660,42 @@ export class GalaxyMapScene extends Phaser.Scene {
 
     // Sidebar widget reflows in place — its row count is height-clamped, so
     // setSize() may show or hide rows depending on the new content height.
-    // Refresh data alongside the resize so the per-empire row reflects the
-    // latest state (matches the previous rebuildSidebar() behaviour).
-    if (this.sidebar && L.sidebarWidth > 0) {
-      this.sidebar.setPosition(L.sidebarLeft, L.contentTop);
-      this.sidebar.setSize(L.sidebarWidth, L.contentHeight);
-      this.sidebar.setSidebarData(this.gatherSidebarData(gameStore.getState()));
-    }
+    // Create it when crossing into a wide layout, destroy it when compact.
+    this.syncSidebar(L, gameStore.getState());
 
     // Reserved rects come from the *post-resize* chrome bounds, so recompute
     // only after every overlay above has moved.
     this.syncLabelAvoidance();
+  }
+
+  /**
+   * Keep the sidebar in step with the current layout: create it on a
+   * compact→wide resize, destroy it on wide→compact, and reflow + refill it
+   * otherwise. Without this the legend never appeared/disappeared when the
+   * viewport crossed the compact breakpoint.
+   */
+  private syncSidebar(L: ReturnType<typeof getLayout>, state: GameState): void {
+    if (L.sidebarWidth <= 0) {
+      if (this.sidebar) {
+        this.sidebar.destroy();
+        this.sidebar = null;
+      }
+      return;
+    }
+    if (!this.sidebar) {
+      this.sidebar = new GalaxySidebarPanel(this, {
+        x: L.sidebarLeft,
+        y: L.contentTop,
+        width: L.sidebarWidth,
+        height: L.contentHeight,
+      });
+      this.sidebar.setDepth(40);
+      this.sidebar.setSidebarData(this.gatherSidebarData(state));
+      return;
+    }
+    this.sidebar.setPosition(L.sidebarLeft, L.contentTop);
+    this.sidebar.setSize(L.sidebarWidth, L.contentHeight);
+    this.sidebar.setSidebarData(this.gatherSidebarData(state));
   }
 
   private buildHud(
@@ -804,12 +849,26 @@ export class GalaxyMapScene extends Phaser.Scene {
         (empSystemCount.get(b.id) ?? 0) - (empSystemCount.get(a.id) ?? 0),
     );
 
+    const rankings = rankCompanies(state);
     return {
       systemCount: systems.length,
       empireCount: empires.length,
       hyperlaneCount: hyperlanes.length,
       playerEmpireName:
         empires.find((e) => e.id === state.playerEmpireId)?.name ?? "—",
+      companies: rankings.map((r) => ({
+        id: r.companyId,
+        name: r.name,
+        color: getCompanyColor(r.companyId),
+        rank: r.rank,
+        routeCount: r.routeCount,
+        isPlayer: r.isPlayer,
+      })),
+      activeCompanyId: this.companyFilter,
+      onCompanyClick: (id: string) => {
+        // Toggle: clicking the active company again resets to All.
+        this.setCompanyFilter(this.companyFilter === id ? null : id);
+      },
       empires: empiresSorted.map((emp) => ({
         id: emp.id,
         name: emp.name,
@@ -839,8 +898,10 @@ export class GalaxyMapScene extends Phaser.Scene {
     ];
     const labelForFilter = (id: string | null): string => {
       if (id === null) return "Filter: All Companies";
-      if (id === "player") return `Filter: ${state.companyName}`;
-      const co = state.aiCompanies.find((c) => c.id === id);
+      // Read live state: a replacement rival can join after this was built.
+      const live = gameStore.getState();
+      if (id === "player") return `Filter: ${live.companyName}`;
+      const co = live.aiCompanies.find((c) => c.id === id);
       return `Filter: ${co?.name ?? id}`;
     };
 
@@ -891,9 +952,12 @@ export class GalaxyMapScene extends Phaser.Scene {
     filterHit.on("pointerup", () => {
       getAudioDirector().sfx("ui_tab_switch");
       this.cycleCompanyFilter();
-      refreshFilter();
     });
     refreshFilter();
+    // The legend and the bottom filter are two views of ONE `companyFilter`.
+    // Store the refresher so setCompanyFilter() keeps this button's label and
+    // styling in sync no matter which control changed the filter.
+    this.refreshCompanyFilterButton = refreshFilter;
     this.companyFilterButton = {
       bg: filterBg,
       label: filterText,
@@ -1052,12 +1116,59 @@ export class GalaxyMapScene extends Phaser.Scene {
     );
   }
 
+  private refreshSidebar(): void {
+    this.sidebar?.setSidebarData(this.gatherSidebarData(gameStore.getState()));
+  }
+
+  /**
+   * Single source of truth for the company filter. Both the sidebar legend
+   * and the bottom cycle button call this, and it refreshes BOTH controls plus
+   * the routes/ships filter, so the legend and the map can never disagree.
+   */
+  private setCompanyFilter(next: string | null): void {
+    this.companyFilter = next;
+    this.view3D?.setRouteCompanyFilter(next);
+    this.refreshCompanyFilterButton?.();
+    this.refreshSidebar();
+  }
+
   private cycleCompanyFilter(): void {
     const idx = this.companyFilterCycle.indexOf(this.companyFilter);
     const next =
       this.companyFilterCycle[(idx + 1) % this.companyFilterCycle.length];
-    this.companyFilter = next;
-    this.view3D?.setRouteCompanyFilter(next);
+    this.setCompanyFilter(next);
+  }
+
+  /**
+   * Rebuild the bottom filter's cycle + legend when the company set changes
+   * (new game, replacement rival, bankruptcy) and refresh both controls.
+   */
+  private refreshCompanyUi(state: GameState): void {
+    this.companyFilterCycle = [
+      null,
+      "player",
+      ...state.aiCompanies.map((c) => c.id),
+    ];
+    // Drop a filter that points at a company that no longer exists.
+    if (
+      this.companyFilter !== null &&
+      !this.companyFilterCycle.includes(this.companyFilter)
+    ) {
+      this.companyFilter = null;
+      this.view3D?.setRouteCompanyFilter(null);
+    }
+    this.refreshCompanyFilterButton?.();
+    this.refreshSidebar();
+  }
+
+  /**
+   * After a route is created from the map (RouteBuilder callback), the store's
+   * stateChanged subscriber may not fire for our own scene sync — so refresh
+   * the legend rank/route counts and the company controls explicitly.
+   */
+  private syncLegendAfterRouteChange(state: GameState): void {
+    this.lastLegendKey = buildCompanyLegendKey(state);
+    this.refreshCompanyUi(state);
   }
 
   private buildSystemMarkers(state: GameState): void {

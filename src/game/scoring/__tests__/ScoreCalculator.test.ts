@@ -155,6 +155,11 @@ describe("rankCompanies", () => {
     const rankings = rankCompanies(state);
     expect(rankings.find((r) => r.isPlayer)?.fleetSize).toBe(14);
     expect(rankings.find((r) => r.isPlayer)?.routeCount).toBe(0);
+    expect(rankings.find((r) => r.isPlayer)?.companyId).toBe("player");
+    expect(rankings.filter((r) => !r.isPlayer).map((r) => r.companyId)).toEqual(
+      ["1", "2"],
+    );
+    // Fleet capacity stays covered for AI rows too (v6 saves have no tech).
     expect(rankings.filter((r) => !r.isPlayer).map((r) => r.fleetSize)).toEqual(
       [8, 8],
     );

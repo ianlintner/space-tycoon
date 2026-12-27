@@ -21,6 +21,7 @@ import {
 import { TutorialRunner } from "../game/adviser/TutorialRunner.ts";
 import { RdAdviser } from "../game/adviser/RdAdviser.ts";
 import { getRdChief } from "../game/adviser/RdChiefs.ts";
+import type { RdChief } from "../game/adviser/RdChiefs.ts";
 import { SettingsPanel } from "../ui/SettingsPanel.ts";
 import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 import {
@@ -54,6 +55,7 @@ import type { RoutesScene } from "./RoutesScene.ts";
 import {
   isLiveHudLabel,
   isLiveHudSceneStatus,
+  isQuarterReviewScene,
   shouldShowActionPrompt,
 } from "./hudActionPrompt.ts";
 
@@ -263,6 +265,13 @@ export class GameHUDScene extends Phaser.Scene {
    */
   private rdIntroPending = false;
 
+  /**
+   * R&D chief whose intro came due during playback or the quarter report. It
+   * waits here and opens once the player leaves the report, so the intro never
+   * covers the results or navigates away from them.
+   */
+  private heldRdIntro: RdChief | null = null;
+
   /** True when a required dilemma/choice modal was drained for this turn (ST-PACE-2). */
   private dilemmaShownThisTurn = false;
 
@@ -316,6 +325,10 @@ export class GameHUDScene extends Phaser.Scene {
 
     this.previousCash = state.cash;
     this.lastSeenTurn = state.turn;
+    // Phaser reuses this instance across games; an intro left over from a
+    // previous session must not block this one's dialogue queue.
+    this.rdIntroPending = false;
+    this.heldRdIntro = null;
     audio.setMusicState("planning");
     audio.setPlanningSubstate("galaxy");
     this.sceneUi = new SceneUiDirector(this);
@@ -1285,58 +1298,75 @@ export class GameHUDScene extends Phaser.Scene {
   }
 
   /**
-   * Kick off the post-Review dialogue drain if any are pending. Idempotent —
-   * re-entrant calls early-exit while a drain is already in progress.
-   * Resolves when the queue is empty.
-   */
-  /**
    * Schedule the R&D chief intro modal. Retries on a 400ms cadence while any
    * dialogue/communication modal is already open (or a dialogue drain is in
    * flight) so the intro never layers on top of a dilemma or ambassador
    * greeting. Bails after ~20 retries to avoid a runaway loop if a modal hangs.
+   *
+   * Research unlocks as the turn advances, i.e. exactly while playback hands
+   * over to the quarter report. The intro is held for that whole flow (see
+   * `heldRdIntro`) and released by `switchContentScene()`.
    */
-  private scheduleRdIntro(
-    chief: import("../game/adviser/RdChiefs.ts").RdChief,
-    attempt = 0,
-  ): void {
+  private scheduleRdIntro(chief: RdChief, attempt = 0): void {
     if (attempt > 20) {
       // Give up rather than spam; release the pending lock so the drain is
       // not permanently deferred by an intro that will never open.
       this.rdIntroPending = false;
       return; // ~8s of waiting
     }
-    const busy =
-      this.drainingDialogues ||
-      this.sceneUi.hasAnyLayer() ||
-      this.ambassadorGreetingShowing ||
-      this.rivalMessageShowing;
     const delay = attempt === 0 ? 600 : 400;
     // Mark the intro pending up front so a concurrent dialogue drain (which
     // only checks `drainingDialogues`) can see it and defer before either
     // modal opens. Cleared when the intro modal is dismissed.
     this.rdIntroPending = true;
     this.time.delayedCall(delay, () => {
-      if (busy && this.sceneUi.hasAnyLayer()) {
-        this.scheduleRdIntro(chief, attempt + 1);
+      if (isQuarterReviewScene(this.activeContentScene)) {
+        this.holdRdIntro(chief);
         return;
       }
-      // Re-check right before opening — another modal could have appeared
+      // Checked right before opening — another modal could have appeared
       // during the delay window.
       if (this.sceneUi.hasAnyLayer()) {
         this.scheduleRdIntro(chief, attempt + 1);
         return;
       }
       const adviser = new RdAdviser(this, this.sceneUi, chief);
-      adviser.introduce(() => {
-        this.rdIntroPending = false;
-        this.switchContentScene("TechTreeScene");
-        // Re-drain any dialogues deferred while the intro was pending, so a
-        // queued dilemma/news beat is not silently dropped on this turn.
-        void this.maybeDrainDialogueQueue();
+      adviser.introduce({
+        canOpen: () => !isQuarterReviewScene(this.activeContentScene),
+        onBlocked: () => this.holdRdIntro(chief),
+        onDismiss: () => {
+          this.rdIntroPending = false;
+          // A quarter under review keeps the screen; its own exit drains the
+          // dialogue queue.
+          if (isQuarterReviewScene(this.activeContentScene)) return;
+          this.switchContentScene("TechTreeScene");
+          // Re-drain any dialogues deferred while the intro was pending, so a
+          // queued dilemma/news beat is not silently dropped on this turn.
+          void this.maybeDrainDialogueQueue();
+        },
       });
     });
   }
 
+  /** Park the intro until the player leaves the quarter review. */
+  private holdRdIntro(chief: RdChief): void {
+    this.heldRdIntro = chief;
+    // Not pending while parked: news items stay readable from the report.
+    this.rdIntroPending = false;
+  }
+
+  private releaseHeldRdIntro(): void {
+    const chief = this.heldRdIntro;
+    if (!chief) return;
+    this.heldRdIntro = null;
+    this.scheduleRdIntro(chief);
+  }
+
+  /**
+   * Kick off the post-Review dialogue drain if any are pending. Idempotent —
+   * re-entrant calls early-exit while a drain is already in progress.
+   * Resolves when the queue is empty.
+   */
   private async maybeDrainDialogueQueue(): Promise<void> {
     if (this.drainingDialogues) return;
     // Defer while an R&D chief intro is scheduled or showing: its
@@ -1772,6 +1802,9 @@ export class GameHUDScene extends Phaser.Scene {
       // Player is leaving TurnReportScene for another planning scene — this
       // is the "review complete" signal. Drain any pending turn-end dialogues
       // (dilemmas, news beats) over the new content scene.
+      // A held R&D intro goes first: it marks itself pending, so the drain
+      // below defers and is re-run when the intro is dismissed.
+      if (this.heldRdIntro) this.releaseHeldRdIntro();
       if (this.activeContentScene === "TurnReportScene") {
         void this.maybeDrainDialogueQueue();
       }

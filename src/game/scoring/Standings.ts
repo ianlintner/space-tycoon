@@ -1,5 +1,6 @@
 import type { GameState } from "../../data/types.ts";
 import { rankCompanies } from "./ScoreCalculator.ts";
+import type { CompanyRanking } from "./ScoreCalculator.ts";
 
 /** Rivals tab (and therefore the standings view) unlocks on this turn. */
 export const STANDINGS_UNLOCK_TURN = 5;
@@ -16,27 +17,36 @@ export interface StandingsSnapshot {
   leaderIsPlayer: boolean;
 }
 
+/**
+ * Score margin the outright leader holds over the best other company. Works
+ * whoever leads (player or rival). `rankings` is sorted by score, so a tie at
+ * #1 puts an equal score in second place and the margin is 0, however far
+ * behind the remaining companies are. Callers should only print "+N lead" when
+ * this is > 0.
+ */
+export function leaderMargin(rankings: readonly CompanyRanking[]): number {
+  if (rankings.length < 2) return 0;
+  return Math.max(0, rankings[0].score - rankings[1].score);
+}
+
 /** Derived from the shared rankCompanies() — no second scoring path. */
 export function getStandings(state: GameState): StandingsSnapshot {
   const rankings = rankCompanies(state);
   const player = rankings.find((r) => r.isPlayer) ?? rankings[0];
   const leader = rankings[0];
-  const runnerUp = rankings.find((r) => !r.isPlayer);
   return {
     rank: player.rank,
     of: rankings.length,
     gapToLeader: Math.max(0, leader.score - player.score),
-    leadOverSecond:
-      player.rank === 1 && runnerUp
-        ? Math.max(0, player.score - runnerUp.score)
-        : 0,
+    leadOverSecond: player.rank === 1 ? leaderMargin(rankings) : 0,
     leaderName: leader.name,
     leaderNetWorth: leader.netWorth,
     leaderIsPlayer: leader.isPlayer,
   };
 }
 
-function money(amount: number): string {
+/** Short score amount shared by the HUD chip and the report card: "§12K". */
+export function formatScoreAmount(amount: number): string {
   const n = Math.round(Math.abs(amount));
   if (n >= 1_000_000) return `§${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 10_000) return `§${Math.round(n / 1000)}K`;
@@ -52,10 +62,10 @@ export function formatStandingsChip(
   const head = `Rank #${s.rank}/${s.of}`;
   if (s.rank === 1) {
     return s.leadOverSecond > 0
-      ? `${head} · +${money(s.leadOverSecond)} lead`
+      ? `${head} · +${formatScoreAmount(s.leadOverSecond)} lead`
       : `${head} · leading`;
   }
-  return `${head} · −${money(s.gapToLeader)} to #1`;
+  return `${head} · −${formatScoreAmount(s.gapToLeader)} to #1`;
 }
 
 /** "▲2" (moved up), "▼1" (moved down), "＝" unchanged, "" when no prior rank. */

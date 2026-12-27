@@ -32,7 +32,9 @@ test.describe("Resume from autosave", () => {
   }) => {
     // Software-WebGL CI runners have measured 5-8x slower than a dev machine
     // (scene hand-off @38s vs @6s), so give the full multi-turn flow headroom.
-    test.setTimeout(360_000);
+    // A 1x quarter playback costs ~40-60s there, so three turns plus the
+    // reload/Continue leg need more than the old 360s ceiling.
+    test.setTimeout(600_000);
     await page.setViewportSize({ width: 1280, height: 720 });
 
     // Dialogue registration is the slowest step on software-WebGL CI; the
@@ -130,7 +132,10 @@ test.describe("Resume from autosave", () => {
     // 4. Play three real end-turns; after each, wait for the quarterly report
     // (which writes the autosave) and dismiss it.
     let reportsSeen = 0;
-    const deadline = Date.now() + 180_000;
+    // Each real turn is a full 1x quarter playback (~40-60s on software GL)
+    // plus the report hand-off; 180s only allowed two turns on a loaded
+    // runner before the deadline expired.
+    const deadline = Date.now() + 300_000;
     while (reportsSeen < 3 && Date.now() < deadline) {
       for (let k = 0; k < 6; k++) {
         const w = await sft.list();

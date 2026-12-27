@@ -1,0 +1,697 @@
+import { test, expect } from "./fixtures/sft.ts";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+test.use({ video: "off" });
+
+/**
+ * Ticket 1 (ST-SPRINT) — visible rival network, company legend, and a readable
+ * race report at turn 5. This is a *visual acceptance* spec: besides the CTA
+ * label/navigation assertions it proves the screenshot actually contains the
+ * elements the ticket requires (player routes, >=2 distinct rival networks,
+ * HQ markers + badges, the Race Standings card, unclipped Rex text) and that
+ * the Continue CTA is reachable with a real pointer click.
+ */
+
+type WidgetInfo = {
+  testId: string;
+  label: string;
+  visible: boolean;
+  enabled: boolean;
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+
+type QAWindow = {
+  __sft?: {
+    state<T>(): T;
+    actions: {
+      newGame(seed?: number): Promise<void>;
+      endTurn(): { ok: boolean } | null;
+      closeModal(): void;
+    };
+    click(id: string): unknown;
+    clickIfPresent(id: string): unknown;
+    list(): WidgetInfo[];
+    currentScene(): { active: string[] };
+    modalStack(): Array<{ key: string | null }>;
+  };
+  __SFT_GAME?: {
+    scene: {
+      getScene(key: string): unknown;
+      getScenes(active: boolean): Array<{ scene: { key: string } }>;
+    };
+  };
+};
+
+type Rect = { x0: number; x1: number; y0: number; y1: number };
+
+type MapSceneProbe = {
+  hqBadgeRects: Rect[];
+  hqSprites: number;
+  hqBadgesVisible: number;
+  hqBadgeTexts: string[];
+  playerHQ: boolean;
+  routeOwners: string[];
+  legendTexts: string[];
+};
+
+const MODALS = [
+  "btn-skip-intro",
+  "btn-let-s-go",
+  "btn-i-ll-pick-one",
+  "btn-do-it-for-me",
+  "btn-continue",
+  "btn-skip",
+  "btn-choose",
+  "modal-dialogue-close",
+  "modal-dialogue-ok",
+  "dialogue-skip",
+  "modal-turn-report-ok",
+  "modal-end-turn-confirm-ok",
+];
+
+const screenshotDir = path.resolve("test-results/st-sprint");
+// CI uploads e2e/screenshots/** on every run (it only uploads test-results/
+// on failure), so mirror the two required PNGs there to keep them retained.
+const retainedDir = path.resolve("e2e/screenshots/st-sprint");
+
+test("Ticket 1: visible rivals + readable race report at turn 5", async ({
+  page,
+  sft,
+}) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
+
+  const active = () =>
+    page.evaluate(
+      () => (window as unknown as QAWindow).__sft?.currentScene().active ?? [],
+    );
+  const state = () =>
+    page.evaluate(() =>
+      (window as unknown as QAWindow).__sft?.state<{ turn: number }>(),
+    );
+  const widgets = () =>
+    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
+  const dismissDialogue = async () => {
+    // Communication modals gate their buttons behind a frame-driven
+    // typewriter: the action button registers but reports enabled=false until
+    // the text finishes (software-GL CI can take a minute). `dialogue-skip` is
+    // the QA hook for the same hit zone a player taps to finish the text, so
+    // press it first, then click the now-enabled button. Multiple passes are
+    // needed because a dialogue can chain into the next one (intro -> tutorial,
+    // and the post-report dialogue queue drained by switchContentScene()).
+    let idlePasses = 0;
+    for (let pass = 0; pass < 40 && idlePasses < 3; pass++) {
+      const progressed = await page.evaluate((modals) => {
+        const sft = (window as unknown as QAWindow).__sft;
+        if (!sft) return false;
+        const list = sft.list();
+        const skip = list.find(
+          (w) => w.testId === "dialogue-skip" && w.visible && w.enabled,
+        );
+        if (skip) sft.clickIfPresent("dialogue-skip");
+        const hit = modals.find((id) => {
+          const w = list.find((e) => e.testId === id);
+          return w?.visible && w.enabled;
+        });
+        if (hit) {
+          sft.clickIfPresent(hit);
+          return true;
+        }
+        return Boolean(skip);
+      }, MODALS);
+      // Typewriter-gated choices appear a frame later; give each candidate a
+      // short window to register before moving on.
+      await page.waitForTimeout(250);
+      idlePasses = progressed ? 0 : idlePasses + 1;
+    }
+    // ESC closes any remaining non-required modal (adviser drawer, news card).
+    await page.evaluate(() =>
+      (window as unknown as QAWindow).__sft?.actions.closeModal(),
+    );
+    await page.waitForTimeout(300);
+  };
+  const modalKeys = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as QAWindow).__sft?.modalStack().map((m) => m.key) ??
+        [],
+    );
+  /**
+   * Dismiss until the HUD reports nothing open and nothing queued. End Turn is
+   * driven through the HUD below, so a leftover modal (a dilemma's outcome
+   * card, say) would not block it the way it blocks a real pointer.
+   */
+  const clearDialogues = () =>
+    expect
+      .poll(
+        async () => {
+          await dismissDialogue();
+          return page.evaluate(() => {
+            const w = window as unknown as QAWindow;
+            const hud = w.__SFT_GAME?.scene.getScene("GameHUDScene") as {
+              drainingDialogues: boolean;
+              rdIntroPending: boolean;
+            };
+            return (
+              hud.drainingDialogues ||
+              hud.rdIntroPending ||
+              w.__sft!.modalStack().length > 0
+            );
+          });
+        },
+        { timeout: 180_000, message: "all dialogues can be dismissed" },
+      )
+      .toBe(false);
+  const waitScene = (key: string) =>
+    page.waitForFunction(
+      (k) =>
+        (window as unknown as QAWindow).__sft
+          ?.currentScene()
+          .active.includes(k) ?? false,
+      key,
+      { timeout: 120_000, polling: 200 },
+    );
+
+  // Let boot finish first. Starting a game earlier leaves HUD textures missing
+  // and lets the late main menu start on top of the running game.
+  await waitScene("MainMenuScene");
+  await page.evaluate(async () => {
+    await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
+  });
+  // The setup screen rolls its own random seed. Pin it, so every run plays the
+  // same galaxy with the same rivals.
+  await waitScene("GalaxySetupScene");
+  await page.evaluate(() => {
+    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxySetupScene",
+    ) as { seed: number; nameIndex: number };
+    setup.seed = 4242;
+    setup.nameIndex = 0;
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
+  );
+  await dismissDialogue();
+
+  // Give the player ONE route from the homeworld to the nearest other system, so
+  // the map has a player network to draw. (Two planets of the same system
+  // would be a valid route with no line on the map.)
+  const seeded = await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const planets = st.galaxy.planets;
+    const home = planets.find((p) => p.id === st.homeworldPlanetId);
+    if (!home) return false;
+    // Nearest other system in the home empire that has a planet, by lanes.
+    const empireOf = new Map(st.galaxy.systems.map((x) => [x.id, x.empireId]));
+    const queue = [home.systemId];
+    const seen = new Set(queue);
+    let destination: (typeof planets)[number] | undefined;
+    while (queue.length > 0 && !destination) {
+      const here = queue.shift()!;
+      for (const lane of st.hyperlanes ?? []) {
+        if (lane.systemA !== here && lane.systemB !== here) continue;
+        const next = lane.systemA === here ? lane.systemB : lane.systemA;
+        if (seen.has(next)) continue;
+        if (empireOf.get(next) !== empireOf.get(home.systemId)) continue;
+        seen.add(next);
+        queue.push(next);
+        destination ??= planets.find((p) => p.systemId === next);
+      }
+    }
+    if (!destination) return false;
+    mod.gameStore.update({
+      activeRoutes: [
+        {
+          id: "e2e-sprint-route",
+          originPlanetId: home.id,
+          destinationPlanetId: destination.id,
+          distance: 1,
+          cargoType: "food",
+        },
+      ],
+    });
+    return true;
+  });
+  expect(seeded, "the home empire has another system to trade with").toBe(true);
+  await page.waitForTimeout(250);
+
+  // Advance four real turns. Each end-turn runs the full simulation path and
+  // leaves us on TurnReportScene; Continue returns to GalaxyMapScene.
+  const endTurn = async () => {
+    await clearDialogues();
+    const ended = await page.evaluate(() => {
+      const game = (window as unknown as QAWindow).__SFT_GAME;
+      const hud = game?.scene.getScene("GameHUDScene") as {
+        handleEndTurn?: () => void;
+      } | null;
+      if (!hud || typeof hud.handleEndTurn !== "function") return false;
+      hud.handleEndTurn();
+      return true;
+    });
+    expect(ended).toBe(true);
+  };
+  // A software renderer can need tens of seconds to draw playback's first
+  // frame (and so to register `btn-skip`), so press the real Skip button as
+  // soon as it appears. The hand-off after Skip is immediate, so an already
+  // open report counts too.
+  const finishPlayback = async () => {
+    await page.waitForFunction(
+      () => {
+        const sft = (window as unknown as QAWindow).__sft;
+        if (!sft) return false;
+        if (sft.currentScene().active.includes("TurnReportScene")) return true;
+        sft.clickIfPresent("btn-skip");
+        return false;
+      },
+      undefined,
+      { timeout: 180_000, polling: 250 },
+    );
+  };
+  /**
+   * The report belongs to the player until they press Continue. Research
+   * unlocks on the same tick that opens the turn-3 report, and the R&D
+   * chief's intro used to pop up over it and jump to the research tree when
+   * closed. Give the HUD clock (not the wall clock, which outruns it on
+   * software GL) enough time for any such late modal to appear.
+   */
+  const expectReportStays = async () => {
+    const hudNow = () =>
+      page.evaluate(() => {
+        const hud = (window as unknown as QAWindow).__SFT_GAME?.scene.getScene(
+          "GameHUDScene",
+        ) as { time: { now: number } } | undefined;
+        return hud?.time.now ?? 0;
+      });
+    const start = await hudNow();
+    await expect
+      .poll(async () => (await hudNow()) - start, { timeout: 60_000 })
+      .toBeGreaterThan(1_500);
+    expect(await active(), "the quarter report stays open").toContain(
+      "TurnReportScene",
+    );
+    expect(await modalKeys(), "nothing covers the quarter report").toEqual([]);
+  };
+  for (let i = 0; i < 4; i++) {
+    await endTurn();
+    await finishPlayback();
+    await expectReportStays();
+    await page.evaluate(() =>
+      (window as unknown as QAWindow).__sft!.click("btn-report-continue"),
+    );
+    await waitScene("GalaxyMapScene");
+    if (i === 1) {
+      // Turn 3: the R&D intro waited for Continue. It opens over the map now
+      // and leads to the research tree.
+      await page.waitForFunction(
+        () =>
+          (window as unknown as QAWindow)
+            .__sft!.modalStack()
+            .some((m) => m.key === "communication"),
+        undefined,
+        { timeout: 60_000, polling: 200 },
+      );
+      await dismissDialogue();
+      expect(await active()).toContain("TechTreeScene");
+    } else {
+      await dismissDialogue();
+    }
+  }
+
+  // A fifth end-turn puts the report at Q1 Y2 once state.turn is 6.
+  await endTurn();
+  await finishPlayback();
+  await expectReportStays();
+
+  const before = await state();
+  expect(before?.turn).toBe(6);
+  const reportWidgets = await widgets();
+  const continueWidget = reportWidgets.find(
+    (w) => w.testId === "btn-report-continue",
+  );
+  expect(continueWidget?.label).toBe("Continue to Q2 Y2 ▶");
+  expect(continueWidget?.visible).toBe(true);
+  expect(continueWidget?.bounds).toBeDefined();
+
+  // ── Report visual acceptance ────────────────────────────────────────────
+  // Read the live scene to prove the Race Standings card is on screen with a
+  // real leader margin (not "+0 lead"), and that all its text sits inside
+  // the 1280×720 viewport and clear of the HUD ticker strip at y=696.
+  const reportProbe = await page.evaluate(() => {
+    const game = (
+      window as unknown as {
+        __SFT_GAME?: {
+          scene: { getScene(k: string): unknown };
+          scale?: { gameSize: { width: number; height: number } };
+        };
+      }
+    ).__SFT_GAME;
+    const scene = game?.scene.getScene("TurnReportScene") as unknown as {
+      children?: { list: Array<unknown> };
+    } | null;
+    // The game is embedded in the marketing page and Phaser's logical size
+    // (what scene x/y are in) is not the CSS viewport: read the real game
+    // size from Phaser's scale manager instead of assuming 1280.
+    const scaled = game?.scale?.gameSize ?? {
+      width: 1280,
+      height: 720,
+    };
+    const gameW = scaled.width;
+    const gameH = scaled.height;
+    const texts: Array<{
+      text: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      visible: boolean;
+    }> = [];
+    const visit = (obj: unknown): void => {
+      const o = obj as {
+        type?: string;
+        text?: string;
+        visible?: boolean;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+        scaleX?: number;
+        scaleY?: number;
+        getWorldTransformMatrix?: () => {
+          tx: number;
+          ty: number;
+        };
+        list?: unknown[];
+      };
+      if (!o) return;
+      if (typeof o.text === "string" && o.type === "Text") {
+        const m = o.getWorldTransformMatrix?.();
+        const sx = o.scaleX ?? 1;
+        const sy = o.scaleY ?? 1;
+        texts.push({
+          text: o.text,
+          x: m ? m.tx : (o.x ?? 0),
+          y: m ? m.ty : (o.y ?? 0),
+          w: (o.width ?? 0) * sx,
+          h: (o.height ?? 0) * sy,
+          visible: o.visible !== false,
+        });
+      }
+      if (Array.isArray(o.list)) for (const c of o.list) visit(c);
+    };
+    for (const c of scene?.children?.list ?? []) visit(c);
+    const visible = texts.filter((t) => t.visible);
+    const standings = visible.filter(
+      (t) => /^[★◆] ?#\d /.test(t.text) || t.text.startsWith("Race Standings"),
+    );
+    const cont = visible.find((t) => t.text.includes("Continue to "));
+    const tickerTop = gameH - 24;
+    const card = (
+      scene as unknown as {
+        standingsBg?: { getBounds(): { right: number } };
+      } | null
+    )?.standingsBg;
+    return {
+      standingsTexts: standings.map((t) => t.text),
+      standingsMaxBottom: Math.max(0, ...standings.map((t) => t.y + t.h)),
+      standingsMinX: Math.min(gameW, ...standings.map((t) => t.x)),
+      standingsMaxX: Math.max(0, ...standings.map((t) => t.x + t.w)),
+      cardRight: card ? card.getBounds().right : 0,
+      continueBottom: cont ? cont.y + cont.h : 0,
+      continueX: cont?.x ?? 0,
+      tickerTop,
+      viewportMaxX: gameW,
+      gameH,
+    };
+  });
+  expect(
+    reportProbe.standingsTexts.filter((t) => t.startsWith("Race Standings"))
+      .length,
+    "Race Standings card title is rendered",
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    reportProbe.standingsTexts.filter((t) => /^[★◆] ?#\d /.test(t)).length,
+    "Race Standings lists at least two companies",
+  ).toBeGreaterThanOrEqual(2);
+  const leaders = reportProbe.standingsTexts.filter((t) => /^[★◆] #1 /.test(t));
+  expect(leaders.length, "someone is #1").toBeGreaterThanOrEqual(1);
+  for (const line of leaders) {
+    expect(line, "the leader's margin is real, whoever leads").toMatch(
+      leaders.length === 1 ? /\+§[\d,.]+[KM]? lead/ : /tied lead/,
+    );
+  }
+  expect(
+    reportProbe.standingsMaxBottom,
+    "Race Standings card stays above the HUD ticker",
+  ).toBeLessThanOrEqual(reportProbe.tickerTop);
+  expect(
+    reportProbe.standingsMaxX,
+    "Race Standings text stays inside its card",
+  ).toBeLessThanOrEqual(reportProbe.cardRight);
+  expect(
+    reportProbe.cardRight,
+    "Race Standings card stays inside the 1280 viewport",
+  ).toBeLessThanOrEqual(reportProbe.viewportMaxX);
+  expect(
+    reportProbe.continueBottom,
+    "Continue CTA bottom must not spill into the HUD ticker strip",
+  ).toBeLessThanOrEqual(reportProbe.tickerTop);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t1-report-q5.png"),
+  });
+
+  // ── Open Rex's drawer so the screenshot proves unclipped adviser text ───
+  // A multi-sentence rival taunt is what used to clip mid-sentence.
+  const taunt =
+    "Rival One just undercut your freight lane and poached two of your contracts. " +
+    "They are bragging about it on every open channel. Do something about it, or " +
+    "they will be the ones writing the history of this sector.";
+  await page.evaluate((text) => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as {
+      adviserPanel: {
+        showSingle(text: string, mood: string): void;
+        openDrawer(): void;
+        setSize(w: number, h: number): void;
+      };
+    };
+    hud.adviserPanel.showSingle(text, "alert");
+    hud.adviserPanel.openDrawer();
+    // The HUD does exactly this on every layout pass; it used to shrink the
+    // panel back to its minimum height with the long message still inside.
+    hud.adviserPanel.setSize(220, 0);
+  }, taunt);
+  const adviser = () =>
+    page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as {
+        adviserPanel: {
+          msgLabel: { text: string; y: number; height: number };
+          fullText: string;
+          panelHeight: number;
+        };
+      };
+      const p = hud.adviserPanel;
+      return {
+        text: p.msgLabel.text,
+        // An empty label means the drawer was cleared: nothing left to type.
+        typed: ["", p.fullText].includes(p.msgLabel.text),
+        bottom: p.msgLabel.y + p.msgLabel.height,
+        panelHeight: p.panelHeight,
+      };
+    });
+  /** Wait for the typewriter, then check the whole message is inside. */
+  const expectRexFits = async () => {
+    await expect
+      .poll(async () => (await adviser()).typed, { timeout: 90_000 })
+      .toBe(true);
+    const rex = await adviser();
+    expect(
+      rex.bottom,
+      "Rex's full wrapped message fits inside his panel",
+    ).toBeLessThanOrEqual(rex.panelHeight);
+  };
+  const closeRex = async () => {
+    await page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as { adviserPanel: { closeDrawer(): void } };
+      hud.adviserPanel.closeDrawer();
+    });
+  };
+  await expectRexFits();
+  expect((await adviser()).text).toBe(taunt);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t1-report-q5-rex.png"),
+  });
+  await closeRex();
+
+  // ── Real pointer click on the Continue CTA ──────────────────────────────
+  // Widget bounds are in Phaser game coordinates. The game is embedded in the
+  // marketing page and Phaser's canvas is CSS-scaled to fit it, so map the
+  // game point into viewport coordinates via the canvas rect before clicking
+  // (raw bounds would land outside the button when gameWidth ≠ CSS width).
+  const b = continueWidget!.bounds!;
+  const clickPoint = await page.evaluate(
+    ({ gx, gy }) => {
+      const game = (
+        window as unknown as {
+          __SFT_GAME?: {
+            scale?: { gameSize: { width: number; height: number } };
+            canvas?: HTMLCanvasElement;
+          };
+        }
+      ).__SFT_GAME;
+      const canvas = game?.canvas ?? document.querySelector("canvas");
+      const rect = canvas?.getBoundingClientRect();
+      const gw = game?.scale?.gameSize.width ?? 1280;
+      const gh = game?.scale?.gameSize.height ?? 720;
+      if (!rect || rect.width === 0 || rect.height === 0)
+        return { x: gx, y: gy };
+      return {
+        x: rect.left + (gx / gw) * rect.width,
+        y: rect.top + (gy / gh) * rect.height,
+      };
+    },
+    { gx: b.x + b.width / 2, gy: b.y + b.height / 2 },
+  );
+  await page.mouse.click(clickPoint.x, clickPoint.y);
+  await waitScene("GalaxyMapScene");
+  const after = await state();
+  expect(after?.turn, "Continue does not advance the turn").toBe(before?.turn);
+  // Ambassador and rival messages follow the report; clear them all before
+  // capturing the map.
+  await clearDialogues();
+
+  // ── Map visual acceptance ───────────────────────────────────────────────
+  // Rex may be relaying a rival's message over the map by now. It has to fit
+  // too; then close his drawer so it does not hide the galaxy.
+  await expectRexFits();
+  await closeRex();
+
+  // The map opens on the player's home system. Zoom out with the real mouse
+  // wheel, as a player would, until every company's HQ is in view.
+  const canvasBox = (await page.locator("canvas").first().boundingBox())!;
+  await page.mouse.move(
+    canvasBox.x + canvasBox.width * 0.6,
+    canvasBox.y + canvasBox.height * 0.8,
+  );
+  await expect
+    .poll(
+      async () => {
+        const hidden = await page.evaluate(() => {
+          const map = (
+            window as unknown as QAWindow
+          ).__SFT_GAME!.scene.getScene("GalaxyMapScene") as {
+            view3D: { hqMarkerSprites: Array<{ visible: boolean }> };
+          };
+          return map.view3D.hqMarkerSprites.filter((s) => !s.visible).length;
+        });
+        if (hidden > 0) await page.mouse.wheel(0, 120);
+        return hidden;
+      },
+      {
+        timeout: 90_000,
+        intervals: [400],
+        message: "zooming out brings every company HQ into view",
+      },
+    )
+    .toBe(0);
+  // Let the last zoom step draw before reading and capturing the map.
+  await page.waitForTimeout(800);
+
+  const mapProbe: MapSceneProbe = await page.evaluate(() => {
+    const game = (
+      window as unknown as {
+        __SFT_GAME?: {
+          scene: { getScene(k: string): unknown };
+        };
+      }
+    ).__SFT_GAME;
+    const scene = game?.scene.getScene("GalaxyMapScene") as unknown as {
+      view3D?: {
+        hqMarkerSprites?: Array<{ visible: boolean }>;
+        hqBadgeLabels?: Array<{ visible: boolean; text: string }>;
+        hqMarkerIsPlayer?: boolean[];
+        hqBadgeRects?: Rect[];
+        routes?: { routeOwners?: string[] };
+      };
+      sidebar?: { list?: unknown[] };
+    } | null;
+    const v = scene?.view3D;
+    const badges = (v?.hqBadgeLabels ?? []).filter((b) => b?.visible);
+    const legendTexts: string[] = [];
+    const visit = (o: unknown): void => {
+      const t = o as { type?: string; text?: string; list?: unknown[] };
+      if (!t) return;
+      if (t.type === "Text" && typeof t.text === "string")
+        legendTexts.push(t.text);
+      if (Array.isArray(t.list)) for (const c of t.list) visit(c);
+    };
+    for (const c of scene?.sidebar?.list ?? []) visit(c);
+    return {
+      hqSprites: (v?.hqMarkerSprites ?? []).filter((s) => s?.visible).length,
+      hqBadgesVisible: badges.length,
+      hqBadgeTexts: badges.map((b) => b.text),
+      hqBadgeRects: (v?.hqBadgeRects ?? []).filter((r) => r.x1 > r.x0),
+      playerHQ: (v?.hqMarkerIsPlayer ?? []).some(Boolean),
+      routeOwners: [...(v?.routes?.routeOwners ?? [])],
+      legendTexts,
+    };
+  });
+  expect(
+    mapProbe.hqSprites,
+    "HQ markers are visible on the map",
+  ).toBeGreaterThanOrEqual(3);
+  expect(mapProbe.playerHQ, "player HQ marker exists").toBe(true);
+  expect(
+    mapProbe.hqBadgeTexts.some((t) => t.includes("YOUR HQ")),
+    "YOUR HQ badge visible",
+  ).toBe(true);
+  expect(
+    mapProbe.hqBadgeTexts.filter((t) => t.startsWith("◆")).length,
+    "at least two rival HQ tags visible",
+  ).toBeGreaterThanOrEqual(2);
+  mapProbe.hqBadgeRects.forEach((a, i) => {
+    for (const b of mapProbe.hqBadgeRects.slice(i + 1)) {
+      const overlap = a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      expect(overlap, "HQ badges never overprint each other").toBe(false);
+    }
+  });
+  expect(
+    new Set(mapProbe.routeOwners.filter((id) => id !== "player")).size,
+    "at least two distinct rival networks are rendered",
+  ).toBeGreaterThanOrEqual(2);
+  expect(
+    mapProbe.routeOwners.includes("player"),
+    "the player's own network is rendered",
+  ).toBe(true);
+  expect(
+    mapProbe.legendTexts.some((t) => /#\d/.test(t)),
+    "sidebar legend shows company ranks",
+  ).toBe(true);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t1-map-q5.png"),
+  });
+  // Mirror to the always-uploaded e2e/screenshots dir.
+  for (const name of [
+    "st-sprint-t1-report-q5.png",
+    "st-sprint-t1-report-q5-rex.png",
+    "st-sprint-t1-map-q5.png",
+  ]) {
+    fs.copyFileSync(
+      path.join(screenshotDir, name),
+      path.join(retainedDir, name),
+    );
+  }
+
+  expect(await active()).toContain("GalaxyMapScene");
+});

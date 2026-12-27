@@ -15,6 +15,16 @@ export function shouldShowActionPrompt(
 }
 
 /**
+ * Scenes that make up the end-of-quarter flow (playback, then report). A story
+ * beat must never open over them or navigate away from them: leaving playback
+ * early abandons the quarter hand-off, and leaving the report skips results
+ * the player cannot reopen.
+ */
+export function isQuarterReviewScene(sceneKey: string): boolean {
+  return sceneKey === "SimPlaybackScene" || sceneKey === "TurnReportScene";
+}
+
+/**
  * Phaser scene lifecycle status (from `src/scene/const.js`). A scene is safe to
  * touch between PENDING and SHUTDOWN — this includes CREATING, so helpers
  * called from `create()` still work. Once the Scene Manager shuts a scene down,
