@@ -1,4 +1,4 @@
-import type { GameState, TurnResult } from "../../data/types.ts";
+import type { GameState, TurnResult, GameSize } from "../../data/types.ts";
 import { BASE_FUEL_PRICE } from "../../data/constants.ts";
 
 // ── Types ──────────────────────────────────────────────────────
@@ -7,7 +7,7 @@ export type SimLogLevel = "summary" | "standard" | "verbose";
 
 export interface SimulationConfig {
   seed: number;
-  gameSize: "quick" | "standard" | "epic";
+  gameSize: GameSize;
   galaxyShape: "spiral" | "elliptical" | "ring" | "irregular";
   companyCount: number;
   maxTurns: number;

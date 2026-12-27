@@ -20,8 +20,9 @@ import {
   clearActiveSandbox,
 } from "../game/simulation/SandboxSaveManager.ts";
 import type { SaveSlotMeta } from "../game/simulation/SandboxSaveManager.ts";
+import type { GameSize } from "../data/types.ts";
 
-type SizeValue = "quick" | "standard" | "epic";
+type SizeValue = GameSize;
 type ShapeValue = "spiral" | "elliptical" | "ring" | "irregular";
 type SpeedValue = "normal" | "fast" | "instant";
 type LogValue = "summary" | "standard" | "verbose";

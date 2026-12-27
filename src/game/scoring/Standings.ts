@@ -5,6 +5,13 @@ import type { CompanyRanking } from "./ScoreCalculator.ts";
 /** Rivals tab (and therefore the standings view) unlocks on this turn. */
 export const STANDINGS_UNLOCK_TURN = 5;
 
+/** Standings open on turn 3 in short (Sprint) games, turn 5 otherwise. */
+export function getStandingsUnlockTurn(
+  state: Pick<GameState, "maxTurns">,
+): number {
+  return state.maxTurns <= 10 ? 3 : STANDINGS_UNLOCK_TURN;
+}
+
 export interface StandingsSnapshot {
   rank: number;
   of: number;

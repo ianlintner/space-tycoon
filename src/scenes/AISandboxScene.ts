@@ -22,7 +22,7 @@ import type {
 import type { SimulationProgress } from "../game/simulation/SimulationRunner.ts";
 import type { SimLogLevel } from "../game/simulation/SimulationLogger.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
-import type { GameState } from "../data/types.ts";
+import type { GameState, GameSize } from "../data/types.ts";
 import {
   generateSaveId,
   createSandboxSaveData,
@@ -56,7 +56,7 @@ function truncate(text: string, maxLen: number): string {
 
 export interface SandboxSceneData {
   seed: number;
-  gameSize: "quick" | "standard" | "epic";
+  gameSize: GameSize;
   galaxyShape: "spiral" | "elliptical" | "ring" | "irregular";
   companyCount: number;
   speed: string;

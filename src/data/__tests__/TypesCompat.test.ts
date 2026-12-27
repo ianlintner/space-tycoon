@@ -72,7 +72,10 @@ describe("Phase 6 data model compatibility", () => {
     expect(ACTION_POINTS_PER_TURN).toBe(2);
   });
 
-  it("GAME_LENGTH_PRESETS has quick/standard/epic", () => {
+  it("GAME_LENGTH_PRESETS has sprint/quick/standard/epic", () => {
+    expect(GAME_LENGTH_PRESETS.sprint.maxTurns).toBe(10);
+    expect(GAME_LENGTH_PRESETS.sprint.baseRpPerTurn).toBe(3);
+    expect(GAME_LENGTH_PRESETS.sprint.aiReplacementDelay).toBe(2);
     expect(GAME_LENGTH_PRESETS.quick.maxTurns).toBe(25);
     expect(GAME_LENGTH_PRESETS.standard.maxTurns).toBe(45);
     expect(GAME_LENGTH_PRESETS.epic.maxTurns).toBe(80);

@@ -43,6 +43,11 @@ const PRESET_OPTIONS: Array<{
   description: string;
 }> = [
   {
+    preset: "sprint",
+    label: "SPRINT",
+    description: "10q · ~10m",
+  },
+  {
     preset: "quick",
     label: "QUICK",
     description: `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,

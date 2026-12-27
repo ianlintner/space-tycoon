@@ -5,6 +5,7 @@ import {
   getAvailableTechs,
   setResearchTarget,
   calculateRPPerTurn,
+  getRPBreakdown,
   processResearch,
   getCurrentResearch,
   getResearchProgress,
@@ -309,6 +310,13 @@ describe("Tech Tree System", () => {
     it("returns BASE_RP_PER_TURN for an empty state", () => {
       const state = createTestState();
       expect(calculateRPPerTurn(state)).toBe(BASE_RP_PER_TURN);
+    });
+
+    it("uses the accelerated 3 base RP for an empty Sprint state", () => {
+      const state = createTestState({ gameSize: "sprint", maxTurns: 10 });
+      expect(calculateRPPerTurn(state)).toBe(3);
+      expect(getRPBreakdown(state).base).toBe(3);
+      expect(getRPBreakdown(state).total).toBe(3);
     });
 
     it("adds RP from completed tech with addRPPerTurn effects (no cap)", () => {

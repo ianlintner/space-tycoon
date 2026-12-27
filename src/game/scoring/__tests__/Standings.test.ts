@@ -3,6 +3,7 @@ import {
   formatRankDelta,
   formatStandingsChip,
   getStandings,
+  getStandingsUnlockTurn,
   leaderMargin,
 } from "../Standings.ts";
 import type { CompanyRanking } from "../ScoreCalculator.ts";
@@ -124,6 +125,17 @@ describe("formatStandingsChip", () => {
   });
   it("has a compact form", () => {
     expect(formatStandingsChip({ ...base, rank: 4 }, true)).toBe("#4/5");
+  });
+});
+
+describe("getStandingsUnlockTurn", () => {
+  it("returns 3 for a 10-quarter Sprint game", () => {
+    expect(getStandingsUnlockTurn({ maxTurns: 10 })).toBe(3);
+  });
+
+  it("returns 5 for longer games", () => {
+    expect(getStandingsUnlockTurn({ maxTurns: 25 })).toBe(5);
+    expect(getStandingsUnlockTurn({ maxTurns: 45 })).toBe(5);
   });
 });
 

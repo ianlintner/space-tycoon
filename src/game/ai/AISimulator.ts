@@ -9,6 +9,7 @@ import {
   AI_STARTING_CASH,
   AI_REPLACEMENT_DELAY,
   AI_REPLACEMENT_CASH_RATIO,
+  GAME_LENGTH_PRESETS,
 } from "../../data/constants.ts";
 import { AI_PERSONALITIES } from "../NewGameSetup.ts";
 import { createContext } from "@lexiconlang/core";
@@ -238,13 +239,18 @@ export function simulateAITurns(
  * personality — simulating a new entrant seizing the opportunity left by
  * the defunct company. No starter ship; capacity comes from the base pool.
  */
-function replaceBankruptCompanies(
+export function replaceBankruptCompanies(
   companies: AICompany[],
   state: GameState,
   rng: SeededRNG,
 ): AICompany[] {
   // Don't spawn replacements in the final 20% of the game — too late to matter
   if (state.turn > state.maxTurns * 0.8) return companies;
+
+  const replacementDelay =
+    state.gameSize === "sprint"
+      ? GAME_LENGTH_PRESETS.sprint.aiReplacementDelay
+      : AI_REPLACEMENT_DELAY;
 
   const existingNames = new Set(companies.map((c) => c.name));
   const empireIds = state.galaxy.empires.map((e) => e.id);
@@ -254,7 +260,7 @@ function replaceBankruptCompanies(
     if (company.bankruptTurn == null) return company;
 
     const turnsSinceBankruptcy = state.turn - company.bankruptTurn;
-    if (turnsSinceBankruptcy < AI_REPLACEMENT_DELAY) return company;
+    if (turnsSinceBankruptcy < replacementDelay) return company;
 
     // Generate a unique name for the replacement company
     let name: string;
@@ -288,6 +294,17 @@ function replaceBankruptCompanies(
 
     const startingCash = AI_STARTING_CASH * AI_REPLACEMENT_CASH_RATIO;
 
+    // Prefer an inhabited system in the selected empire so the newcomer has a
+    // real homeworld (notably important on small Sprint maps).
+    const empireSystems = state.galaxy.systems.filter(
+      (s) => s.empireId === empireId,
+    );
+    const planetsInEmpire = state.galaxy.planets.filter((p) =>
+      empireSystems.some((s) => s.id === p.systemId),
+    );
+    const inhabited = planetsInEmpire.filter((p) => p.population > 0);
+    const homeworld = (inhabited.length > 0 ? inhabited : planetsInEmpire)[0];
+
     const replacement: AICompany = {
       id: company.id, // reuse slot
       name,
@@ -302,6 +319,7 @@ function replaceBankruptCompanies(
       generation: (company.generation ?? 0) + 1,
       ceoName: name,
       ceoPortrait: pickRandomPortrait(rng),
+      homeworldPlanetId: homeworld?.id,
     };
 
     return replacement;

@@ -33,6 +33,7 @@ import type { TurnResult } from "../data/types.ts";
 import type { GameHUDScene } from "./GameHUDScene.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
+import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 
 function formatCash(amount: number): string {
   const sign = amount < 0 ? "-" : "";
@@ -82,6 +83,11 @@ export class TurnReportScene extends Phaser.Scene {
   private fuelLabel?: Phaser.GameObjects.Text;
   private summaryLabel?: Phaser.GameObjects.Text;
   private dipLines: Phaser.GameObjects.Text[] = [];
+
+  // Q5 halftime milestone banner (Sprint only).
+  private halftimeLabel?: Phaser.GameObjects.Text;
+  private halftimeBg?: Phaser.GameObjects.Rectangle;
+  private halftimeText = "";
 
   // P&L panel children (panel-relative coordinates).
   private plLabelTexts: Phaser.GameObjects.Text[] = [];
@@ -142,6 +148,9 @@ export class TurnReportScene extends Phaser.Scene {
     // Phaser reuses this scene instance every quarter. Drop handles that are
     // only created conditionally, so layout never reads last quarter's widgets.
     this.plStreakBadge = undefined;
+    this.halftimeLabel = undefined;
+    this.halftimeBg = undefined;
+    this.halftimeText = "";
     this.continueButton = undefined;
     this.continueRing = undefined;
     this.resultsButton = undefined;
@@ -191,6 +200,19 @@ export class TurnReportScene extends Phaser.Scene {
       standings.rank,
     );
     const leaderValue = `${standings.leaderIsPlayer ? "You" : standings.leaderName} ${formatCash(standings.leaderNetWorth)}`;
+
+    // ── Sprint Q5 halftime check ───────────────────────────────────────────
+    // A single, unmissable banner halfway through a 10-quarter campaign:
+    // current rank, gap to #1, and how many quarters remain to take the lead.
+    if (state.maxTurns <= 10 && lastTurn.turn === 5) {
+      this.buildHalftimeBanner(
+        L,
+        theme,
+        standings.rank,
+        standings.of,
+        standings.gapToLeader,
+      );
+    }
 
     this.portrait = new PortraitPanel(this, {
       x: L.sidebarLeft,
@@ -754,6 +776,57 @@ export class TurnReportScene extends Phaser.Scene {
     attachReflowHandler(this, () => this.relayout());
   }
 
+  private buildHalftimeBanner(
+    L: ReturnType<typeof getLayout>,
+    theme: ReturnType<typeof getTheme>,
+    rank: number,
+    of: number,
+    gapToLeader: number,
+  ): void {
+    const text =
+      `HALFTIME CHECK (Q5/10) — You are #${rank}/${of}. ` +
+      (gapToLeader > 0
+        ? `Gap to #1: ${formatCash(gapToLeader)}. `
+        : `You are tied for #1. `) +
+      `5 quarters left to take #1.`;
+    this.halftimeText = text;
+    const y = L.contentTop + TR_TAB_H + 6;
+    this.halftimeBg = this.add
+      .rectangle(
+        L.mainContentLeft + L.mainContentWidth / 2,
+        y + 17,
+        L.mainContentWidth - 16,
+        34,
+        theme.colors.background,
+        0.94,
+      )
+      .setStrokeStyle(2, theme.colors.warning, 0.9)
+      .setDepth(28);
+    this.halftimeLabel = this.add
+      .text(L.mainContentLeft + L.mainContentWidth / 2, y + 17, text, {
+        fontSize: `${theme.fonts.body.size}px`,
+        fontFamily: theme.fonts.body.family,
+        color: colorToString(theme.colors.warning),
+        align: "center",
+        wordWrap: { width: L.mainContentWidth - 32 },
+      })
+      .setOrigin(0.5)
+      .setDepth(29);
+    const self = this;
+    const unregister = registerWidget({
+      testId: "sprint-halftime-banner",
+      kind: "button",
+      get label() {
+        return self.halftimeText;
+      },
+      scene: this,
+      invoke: () => {},
+      isEnabled: () => false,
+      isVisible: () => self.halftimeLabel?.visible ?? false,
+    });
+    if (unregister) this.events.once(Phaser.Scenes.Events.SHUTDOWN, unregister);
+  }
+
   private buildTabStrip(x: number, y: number, width: number): void {
     const theme = getTheme();
     const tabs: Array<{ id: TRTab; label: string }> = [
@@ -963,6 +1036,13 @@ export class TurnReportScene extends Phaser.Scene {
     // All tab panels share the same position — only one is visible at a time.
     const panelY = L.contentTop + TR_TAB_H;
     const panelH = L.contentHeight - TR_TAB_H;
+
+    if (this.halftimeLabel && this.halftimeBg) {
+      const cx = L.mainContentLeft + L.mainContentWidth / 2;
+      const cy = panelY + 23;
+      this.halftimeBg.setPosition(cx, cy).setSize(L.mainContentWidth - 16, 34);
+      this.halftimeLabel.setPosition(cx, cy);
+    }
 
     // Financials panel.
     if (this.plPanel) {

@@ -2,6 +2,7 @@ import type { GameState, TechState, Technology } from "../../data/types.ts";
 import {
   TECH_GRAPH,
   BASE_RP_PER_TURN,
+  GAME_LENGTH_PRESETS,
   HUB_ROOM_DEFINITIONS,
 } from "../../data/constants.ts";
 import { calculateRouteRP } from "./DeliveryRP.ts";
@@ -177,8 +178,15 @@ export function processResearch(
   return tech;
 }
 
+/** Base RP for a run: Sprint gets 3/turn, all other presets keep the legacy 1. */
+function getBaseRpPerTurn(state: GameState): number {
+  return state.gameSize === "sprint"
+    ? GAME_LENGTH_PRESETS.sprint.baseRpPerTurn
+    : BASE_RP_PER_TURN;
+}
+
 export function calculateRPPerTurn(state: GameState): number {
-  let rp = BASE_RP_PER_TURN;
+  let rp = getBaseRpPerTurn(state);
 
   // Delivery RP: sum across active routes for the current turn.
   // Look up the most recent turn's trip count from history; if no history
@@ -239,7 +247,7 @@ export interface RPBreakdown {
 }
 
 export function getRPBreakdown(state: GameState): RPBreakdown {
-  const base = BASE_RP_PER_TURN;
+  const base = getBaseRpPerTurn(state);
 
   const lastResult =
     state.history.length > 0 ? state.history[state.history.length - 1] : null;

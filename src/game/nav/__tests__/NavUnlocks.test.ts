@@ -10,6 +10,7 @@ function makeState(
     Pick<
       GameState,
       | "turn"
+      | "maxTurns"
       | "unlockedNavTabs"
       | "contracts"
       | "unlockedEmpireIds"
@@ -100,6 +101,32 @@ function makeState(
 // ---------------------------------------------------------------------------
 
 describe("evaluateNavUnlocks", () => {
+  it("Sprint (maxTurns=10) unlocks research at turn 2 and rivals/hub/market at turn 3", () => {
+    const t1 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 1 }));
+    expect(t1).not.toContain("research");
+    expect(t1).not.toContain("rivals");
+
+    const t2 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 2 }));
+    expect(t2).toContain("research");
+    expect(t2).not.toContain("rivals");
+
+    const t3 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 3 }));
+    for (const tab of ["research", "rivals", "hub", "market"] as NavTabId[]) {
+      expect(t3).toContain(tab);
+    }
+  });
+
+  it("preserves the original unlock schedule for maxTurns > 10", () => {
+    const t2 = evaluateNavUnlocks(makeState({ maxTurns: 25, turn: 2 }));
+    expect(t2).not.toContain("research");
+    const t3 = evaluateNavUnlocks(makeState({ maxTurns: 25, turn: 3 }));
+    expect(t3).toContain("research");
+    expect(t3).not.toContain("rivals");
+    const t5 = evaluateNavUnlocks(makeState({ maxTurns: 25, turn: 5 }));
+    for (const tab of ["rivals", "hub", "market"] as NavTabId[]) {
+      expect(t5).toContain(tab);
+    }
+  });
   it("turn=1 only shows always-visible tabs", () => {
     const result = evaluateNavUnlocks(makeState({ turn: 1 }));
     const expected: NavTabId[] = ["map", "routes", "fleet", "finance"];

@@ -6,6 +6,12 @@ import { NAV_ALWAYS_VISIBLE, NAV_UNLOCK_RULES } from "../../data/constants.ts";
 
 export function evaluateNavUnlocks(state: GameState): NavTabId[] {
   const current = new Set(state.unlockedNavTabs);
+  // Short campaigns (Sprint) must surface research and rivals early enough
+  // to matter; long games keep the original pacing.
+  const sprint = state.maxTurns <= 10;
+  const sprintTurns: Partial<Record<NavTabId, number>> = sprint
+    ? { research: 2, rivals: 3, hub: 3, market: 3 }
+    : {};
 
   // Always-visible tabs are always in the set
   for (const tab of NAV_ALWAYS_VISIBLE) {
@@ -16,7 +22,8 @@ export function evaluateNavUnlocks(state: GameState): NavTabId[] {
     if (current.has(rule.tabId)) continue; // already unlocked
 
     // Turn-based unlock
-    if (rule.minTurn !== undefined && state.turn >= rule.minTurn) {
+    const minTurn = sprintTurns[rule.tabId] ?? rule.minTurn;
+    if (minTurn !== undefined && state.turn >= minTurn) {
       current.add(rule.tabId);
       continue;
     }

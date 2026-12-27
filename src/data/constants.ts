@@ -20,6 +20,7 @@ export const ACTION_POINTS_PER_TURN = 2;
 // ── Route Market ───────────────────────────────────────────────
 /** Number of route market entries generated per turn, by game preset */
 export const ROUTE_MARKET_SIZE: Record<string, number> = {
+  sprint: 6,
   quick: 8,
   standard: 10,
   epic: 12,
@@ -321,7 +322,7 @@ export const AI_EMPIRE_UNLOCK_INTERVAL = 12;
 
 // ── Game Length Presets ────────────────────────────────────────
 
-export type GamePreset = "quick" | "standard" | "epic";
+export type GamePreset = "sprint" | "quick" | "standard" | "epic";
 
 export interface GamePresetConfig {
   id: GamePreset;
@@ -343,6 +344,22 @@ export interface GamePresetConfig {
 }
 
 export const GAME_LENGTH_PRESETS: Record<GamePreset, GamePresetConfig> = {
+  sprint: {
+    id: "sprint",
+    label: "Sprint (10 quarters · ~10 min)",
+    maxTurns: 10,
+    empireCount: 4,
+    systemsPerEmpireMin: 10,
+    systemsPerEmpireMax: 14,
+    planetsPerSystemMin: 0,
+    planetsPerSystemMax: 3,
+    aiCompanyCount: 3,
+    startingCash: 280000,
+    startingShips: 0,
+    mapScale: 0.65,
+    baseRpPerTurn: 3,
+    aiReplacementDelay: 2,
+  },
   quick: {
     id: "quick",
     label: "Quick (25 turns)",

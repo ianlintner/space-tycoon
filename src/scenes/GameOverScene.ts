@@ -152,11 +152,12 @@ export class GameOverScene extends Phaser.Scene {
     this.heading.setStroke("#000000", 3);
 
     // Subtitle
+    const sprintFinale = state.maxTurns <= 10 ? ` at Q${state.maxTurns}` : "";
     const subtitleText =
       outcome.kind === "victory"
-        ? `Congratulations, ${state.companyName}! You finished #1 of ${outcome.of} companies.`
+        ? `Congratulations, ${state.companyName}! You finished #1 of ${outcome.of} companies${sprintFinale}.${state.maxTurns <= 10 ? " Sprint won — you took the top spot at the final quarter." : ""}`
         : outcome.kind === "placed"
-          ? `${state.companyName}, you finished #${outcome.rank} of ${outcome.of} companies — the top spot is still within reach.`
+          ? `${state.companyName}, you finished #${outcome.rank} of ${outcome.of} companies${sprintFinale} — the top spot is still within reach.`
           : `${state.companyName} has gone bankrupt after ${state.turn - 1} turns.`;
     this.subtitle = new Label(this, {
       x: L.gameWidth / 2,
