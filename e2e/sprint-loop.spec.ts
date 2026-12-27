@@ -34,7 +34,7 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
   test("Sprint setup → Q5 halftime → Q10 game over with zero errors", async ({
     page,
     sft,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(600_000);
     await page.setViewportSize({ width: 1280, height: 720 });
 
@@ -92,6 +92,9 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
       fs.mkdirSync(SHOT_DIR, { recursive: true });
       const out = path.join(SHOT_DIR, name);
       await page.screenshot({ path: out });
+      // CI only uploads `test-results/` on failure; attaching the PNG to the
+      // test report exposes it on green runs too (no .github/ change needed).
+      await testInfo.attach(name, { path: out, contentType: "image/png" });
       mark(`screenshot ${out}`);
     };
     const state = <T>() => sft.state<T>();

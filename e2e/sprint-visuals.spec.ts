@@ -494,41 +494,78 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
         adviserPanel: {
           msgLabel: { text: string; y: number; height: number };
           fullText: string;
+          drawerOpen: boolean;
           panelHeight: number;
         };
       };
       const p = hud.adviserPanel;
       return {
         text: p.msgLabel.text,
-        // Kept for the empty-label "cleared drawer" case; the flake-safe wait
-        // now polls for the exact taunt instead of this loose predicate.
-        typed: ["", p.fullText].includes(p.msgLabel.text),
+        fullText: p.fullText,
+        drawerOpen: p.drawerOpen,
+        // A cleared drawer has an empty label; a finished message shows the
+        // whole text. Anything in between is still mid-typewriter.
+        typed: p.msgLabel.text === "" || p.msgLabel.text === p.fullText,
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
       };
     });
-  /** Wait for the typewriter to finish the exact taunt, then check its bounds. */
-  const expectRexFits = async () => {
-    // Poll for the exact full text: an empty label or a partial "Ri..." mid-
-    // typewriter is NOT finished, so accepting it made the later text check
-    // race the typewriter timer (flaked on software-GL CI).
-    let last: Awaited<ReturnType<typeof adviser>> | null = null;
+  type AdviserSample = Awaited<ReturnType<typeof adviser>>;
+  /**
+   * Wait until Rex's visible message has finished typing, then check from the
+   * same sample that the whole wrapped text fits inside his panel.
+   *
+   * The first call (right after showSingle) waits for the exact taunt: the
+   * typewriter goes through partial strings ("Ri...") that are NOT finished,
+   * so accepting them raced the later text check on software-GL CI.
+   *
+   * The second call runs after Continue → map → clearDialogues(), where the
+   * drawer may be showing a different rival message, an empty cleared label,
+   * or (on a fast machine) the taunt again. Waiting for `taunt` there could
+   * never be satisfied for a displaced message and timed out every retry.
+   * So it accepts any finished sample: the full text, or the empty cleared
+   * label. Bounds are still measured from the very sample that proved it
+   * finished, never from a second read.
+   */
+  const expectRexFits = async (mode: "taunt" | "any-finished") => {
+    const finished = (s: AdviserSample) =>
+      mode === "taunt"
+        ? s.text === taunt
+        : // A closed drawer shows no text body; a mid-typewriter close
+          // freezes the label at a partial string, which is not a live
+          // overflow risk — only an open drawer's text has to fit.
+          !s.drawerOpen || s.typed;
+    let last: AdviserSample | null = null;
     await expect
       .poll(
         async () => {
           last = await adviser();
-          return last.text === taunt;
+          return finished(last);
         },
-        { timeout: 90_000, intervals: [250] },
+        {
+          timeout: 90_000,
+          intervals: [250],
+          message:
+            mode === "taunt"
+              ? "Rex's typewriter finishes the exact taunt"
+              : "Rex's message finishes typing (or the cleared drawer stays empty)",
+        },
       )
       .toBe(true);
-    // Measure from the same sample that proved the text is complete: tweening
-    // / a resize between two reads could otherwise skew the bounds check.
-    const rex = last ?? (await adviser());
-    expect(
-      rex.bottom,
-      "Rex's full wrapped message fits inside his panel",
-    ).toBeLessThanOrEqual(rex.panelHeight);
+    const rex = last as unknown as AdviserSample;
+    if (mode === "taunt") {
+      expect(
+        rex.bottom,
+        "Rex's full wrapped message fits inside his panel",
+      ).toBeLessThanOrEqual(rex.panelHeight);
+    } else if (rex.drawerOpen && rex.text !== "") {
+      // Any *other* message the drawer is relaying over the map still has to
+      // fit inside the panel. A cleared or closed drawer has nothing to fit.
+      expect(
+        rex.bottom,
+        "Rex's relayed message fits inside his panel",
+      ).toBeLessThanOrEqual(rex.panelHeight);
+    }
   };
   const closeRex = async () => {
     await page.evaluate(() => {
@@ -538,7 +575,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       hud.adviserPanel.closeDrawer();
     });
   };
-  await expectRexFits();
+  await expectRexFits("taunt");
   expect((await adviser()).text).toBe(taunt);
 
   await page.screenshot({
@@ -584,9 +621,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   await clearDialogues();
 
   // ── Map visual acceptance ───────────────────────────────────────────────
-  // Rex may be relaying a rival's message over the map by now. It has to fit
-  // too; then close his drawer so it does not hide the galaxy.
-  await expectRexFits();
+  // Rex may be relaying a rival's message over the map by now (or the drawer
+  // was cleared by clearDialogues()). Either way it has to fit; then close
+  // his drawer so it does not hide the galaxy.
+  await expectRexFits("any-finished");
   await closeRex();
 
   // The map opens on the player's home system. Zoom out with the real mouse

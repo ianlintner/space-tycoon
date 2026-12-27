@@ -46,23 +46,40 @@ export function shouldShowHalftimeBanner(
   );
 }
 
-/** Rank/gap/quarters-remaining call to action shown in the Q5 banner. */
+/**
+ * Rank/gap/quarters-remaining call to action shown in the Q5 banner.
+ *
+ * A player at #1 is either the outright leader (`leadOverSecond > 0`, or a
+ * `gapToLeader` of 0 while `rank === 1` and no tie is signalled) or tied for
+ * #1. The banner used to tell a sole leader they were "tied for #1" and that
+ * they still had to "take #1" — both wrong. Callers pass `leadOverSecond`
+ * (from `getStandings`) so the copy can say "You lead #2 by §N" and "stay #1"
+ * instead. Without it, a #1 player with no positive lead is treated as tied.
+ */
 export function formatHalftimeBannerText(
   rank: number,
   of: number,
   gapToLeader: number,
   maxTurns: number = GAME_LENGTH_PRESETS.sprint.maxTurns,
+  leadOverSecond = 0,
 ): string {
-  const gap =
-    gapToLeader > 0
-      ? `Gap to #1: \u00A7${Math.round(gapToLeader).toLocaleString("en-US")}. `
-      : "You are tied for #1. ";
   const remaining = Math.max(0, maxTurns - SPRINT_HALFTIME_TURN);
-  return (
-    `HALFTIME CHECK (Q${SPRINT_HALFTIME_TURN}/${maxTurns}) — ` +
-    `You are #${rank}/${of}. ${gap}` +
-    `${remaining} quarters left to take #1.`
-  );
+  const head = `HALFTIME CHECK (Q${SPRINT_HALFTIME_TURN}/${maxTurns}) — You are #${rank}/${of}. `;
+  if (gapToLeader > 0) {
+    return (
+      `${head}Gap to #1: \u00A7${Math.round(gapToLeader).toLocaleString("en-US")}. ` +
+      `${remaining} quarters left to take #1.`
+    );
+  }
+  if (rank === 1 && leadOverSecond > 0) {
+    // Sole leader: do not call them tied, and do not tell them to "take" a
+    // spot they already hold — the goal is to defend it.
+    return (
+      `${head}You lead #2 by \u00A7${Math.round(leadOverSecond).toLocaleString("en-US")}. ` +
+      `${remaining} quarters left to stay #1.`
+    );
+  }
+  return `${head}You are tied for #1. ${remaining} quarters left to take #1.`;
 }
 
 export interface GameOverCopyState {

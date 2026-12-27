@@ -38,6 +38,12 @@ import {
   formatHalftimeBannerText,
   shouldShowHalftimeBanner,
 } from "../game/scoring/SprintCopy.ts";
+import {
+  halftimeBandHeight as bannerBandHeight,
+  measureHalftimeBannerHeight,
+  placeHalftimeBanner,
+  TR_TAB_H,
+} from "./turnReportHalftimeBanner.ts";
 
 function formatCash(amount: number): string {
   const sign = amount < 0 ? "-" : "";
@@ -62,8 +68,8 @@ function getTurnGrade(
 
 // Row spacing inside the P&L list — unchanged by the tab refactor.
 const TR_PL_ROW_GAP = 20;
-// Height of the tab strip that replaces the old panel-stacking layout.
-const TR_TAB_H = 30;
+// TR_TAB_H (the tab strip height) lives in turnReportHalftimeBanner.ts, where
+// the pure layout math pairs it with the reserved banner band.
 // Height of the Continue CTA on the Turn Report (kept as a const so
 // continueButtonY() and the Button config can never disagree).
 const CONTINUE_BTN_HEIGHT = 38;
@@ -220,6 +226,7 @@ export class TurnReportScene extends Phaser.Scene {
         standings.of,
         standings.gapToLeader,
         state.maxTurns,
+        standings.leadOverSecond,
       );
     }
 
@@ -798,8 +805,15 @@ export class TurnReportScene extends Phaser.Scene {
     of: number,
     gapToLeader: number,
     maxTurns: number,
+    leadOverSecond: number,
   ): void {
-    const text = formatHalftimeBannerText(rank, of, gapToLeader, maxTurns);
+    const text = formatHalftimeBannerText(
+      rank,
+      of,
+      gapToLeader,
+      maxTurns,
+      leadOverSecond,
+    );
     this.halftimeText = text;
     this.halftimeBg = this.add
       .rectangle(
@@ -823,8 +837,8 @@ export class TurnReportScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setDepth(29);
     // Size the reserve from the rendered text so a wrapped banner still clears
-    // the panel titles underneath it.
-    this.halftimeH = Math.max(34, Math.ceil(this.halftimeLabel.height) + 10);
+    // the panel titles underneath it (same math as the resize path).
+    this.halftimeH = measureHalftimeBannerHeight(this.halftimeLabel.height);
     const self = this;
     const unregister = registerWidget({
       testId: "sprint-halftime-banner",
@@ -847,18 +861,18 @@ export class TurnReportScene extends Phaser.Scene {
    */
   private layoutHalftimeBanner(L: ReturnType<typeof getLayout>): void {
     if (!this.halftimeLabel || !this.halftimeBg) return;
-    const bandTop = L.contentTop + TR_TAB_H;
-    const cx = L.mainContentLeft + L.mainContentWidth / 2;
-    // Re-measure after a resize: narrower canvases wrap the text taller.
-    const wrapWidth = Math.max(120, L.mainContentWidth - 32);
-    this.halftimeLabel.setWordWrapWidth(wrapWidth);
+    // Re-measure after a resize: narrower canvases wrap the text taller. The
+    // wrap width and height math live in the pure helper so the geometry can
+    // be unit tested (see turnReportHalftimeBanner.ts).
+    const probe = placeHalftimeBanner(L, true, this.halftimeLabel.height);
+    this.halftimeLabel.setWordWrapWidth(probe.wrapWidth);
     this.halftimeLabel.setText(this.halftimeText);
-    this.halftimeH = Math.max(34, Math.ceil(this.halftimeLabel.height) + 10);
-    const cy = bandTop + this.halftimeH / 2;
+    const placed = placeHalftimeBanner(L, true, this.halftimeLabel.height);
+    this.halftimeH = placed.height;
     this.halftimeBg
-      .setPosition(cx, cy)
-      .setSize(L.mainContentWidth - 16, this.halftimeH);
-    this.halftimeLabel.setPosition(cx, cy);
+      .setPosition(placed.cx, placed.cy)
+      .setSize(placed.width, placed.height);
+    this.halftimeLabel.setPosition(placed.cx, placed.cy);
   }
 
   /**
@@ -867,12 +881,13 @@ export class TurnReportScene extends Phaser.Scene {
    * the banner is absent, so every other run keeps the original geometry.
    */
   private halftimeBandHeight(): number {
-    return this.halftimeLabel ? this.halftimeH + 8 : 0;
+    return bannerBandHeight(Boolean(this.halftimeLabel), this.halftimeH);
   }
 
   /** Top of the tab panels, below the tab strip and any halftime banner. */
   private panelTop(L: ReturnType<typeof getLayout>): number {
-    return L.contentTop + TR_TAB_H + this.halftimeBandHeight();
+    return placeHalftimeBanner(L, Boolean(this.halftimeLabel), this.halftimeH)
+      .panelTop;
   }
 
   private buildTabStrip(x: number, y: number, width: number): void {

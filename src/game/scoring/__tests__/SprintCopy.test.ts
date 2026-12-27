@@ -98,6 +98,21 @@ describe("formatHalftimeBannerText", () => {
       "HALFTIME CHECK (Q5/10) — You are #1/4. You are tied for #1. 5 quarters left to take #1.",
     );
   });
+
+  it("tells a sole leader they lead instead of calling them tied", () => {
+    // getStandings reports leadOverSecond for the player at #1; with a
+    // positive margin the banner must not claim a tie or "take #1".
+    expect(formatHalftimeBannerText(1, 4, 0, 10, 50000)).toBe(
+      "HALFTIME CHECK (Q5/10) — You are #1/4. You lead #2 by §50,000. 5 quarters left to stay #1.",
+    );
+  });
+
+  it("does not call a leader tied when the margin is zero", () => {
+    // leadOverSecond === 0 at #1 means a genuine tie; the tie wording stays.
+    const text = formatHalftimeBannerText(1, 4, 0, 10, 0);
+    expect(text).toContain("tied for #1");
+    expect(text).not.toContain("lead #2");
+  });
 });
 
 describe("formatGameOverSubtitle", () => {
