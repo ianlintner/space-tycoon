@@ -2,15 +2,19 @@
 // Returns the updated unlockedNavTabs array (immutable — returns new array).
 
 import type { GameState, NavTabId } from "../../data/types.ts";
-import { NAV_ALWAYS_VISIBLE, NAV_UNLOCK_RULES } from "../../data/constants.ts";
+import {
+  NAV_ALWAYS_VISIBLE,
+  NAV_UNLOCK_RULES,
+  SPRINT_NAV_UNLOCK_TURNS,
+  isSprintPreset,
+} from "../../data/constants.ts";
 
 export function evaluateNavUnlocks(state: GameState): NavTabId[] {
   const current = new Set(state.unlockedNavTabs);
-  // Short campaigns (Sprint) must surface research and rivals early enough
-  // to matter; long games keep the original pacing.
-  const sprint = state.maxTurns <= 10;
-  const sprintTurns: Partial<Record<NavTabId, number>> = sprint
-    ? { research: 2, rivals: 3, hub: 3, market: 3 }
+  // Sprint must surface research and rivals early enough to matter; the
+  // predicate is the chosen preset, not a mutable maxTurns override.
+  const sprintTurns = isSprintPreset(state.gameSize)
+    ? SPRINT_NAV_UNLOCK_TURNS
     : {};
 
   // Always-visible tabs are always in the set

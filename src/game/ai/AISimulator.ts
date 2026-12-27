@@ -7,7 +7,6 @@ import type {
 } from "../../data/types.ts";
 import {
   AI_STARTING_CASH,
-  AI_REPLACEMENT_DELAY,
   AI_REPLACEMENT_CASH_RATIO,
   GAME_LENGTH_PRESETS,
 } from "../../data/constants.ts";
@@ -248,9 +247,7 @@ export function replaceBankruptCompanies(
   if (state.turn > state.maxTurns * 0.8) return companies;
 
   const replacementDelay =
-    state.gameSize === "sprint"
-      ? GAME_LENGTH_PRESETS.sprint.aiReplacementDelay
-      : AI_REPLACEMENT_DELAY;
+    GAME_LENGTH_PRESETS[state.gameSize].aiReplacementDelay;
 
   const existingNames = new Set(companies.map((c) => c.name));
   const empireIds = state.galaxy.empires.map((e) => e.id);

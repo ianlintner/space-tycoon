@@ -375,8 +375,8 @@ export const GAME_LENGTH_PRESETS: Record<GamePreset, GamePresetConfig> = {
     startingCash: 250000,
     startingShips: 0,
     mapScale: 0.8,
-    baseRpPerTurn: 2,
-    aiReplacementDelay: 2,
+    baseRpPerTurn: 1,
+    aiReplacementDelay: 3,
   },
   standard: {
     id: "standard",
@@ -413,6 +413,26 @@ export const GAME_LENGTH_PRESETS: Record<GamePreset, GamePresetConfig> = {
 };
 
 // ── Nav Unlock Rules ───────────────────────────────────────────
+
+/**
+ * Single source of truth for "is this a Sprint run?". All accelerated
+ * pacing/economy/copy paths key off the chosen preset, never off a mutable
+ * `maxTurns` (test hooks and sandbox configs shorten other presets).
+ */
+export function isSprintPreset(gameSize: GamePreset): boolean {
+  return gameSize === "sprint";
+}
+
+/** Sprint surfaces research and rivals earlier so a 10-quarter run is playable. */
+export const SPRINT_NAV_UNLOCK_TURNS: Partial<Record<NavTabId, number>> = {
+  research: 2,
+  rivals: 3,
+  hub: 3,
+  market: 3,
+};
+
+/** Sprint opens standings on Q3 rather than Q5. */
+export const SPRINT_STANDINGS_UNLOCK_TURN = 3;
 
 /** Tabs visible from turn 1 with no prerequisites */
 export const NAV_ALWAYS_VISIBLE: NavTabId[] = [

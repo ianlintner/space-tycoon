@@ -129,13 +129,14 @@ describe("formatStandingsChip", () => {
 });
 
 describe("getStandingsUnlockTurn", () => {
-  it("returns 3 for a 10-quarter Sprint game", () => {
-    expect(getStandingsUnlockTurn({ maxTurns: 10 })).toBe(3);
+  it("returns 3 for a Sprint game", () => {
+    expect(getStandingsUnlockTurn({ gameSize: "sprint" })).toBe(3);
   });
 
-  it("returns 5 for longer games", () => {
-    expect(getStandingsUnlockTurn({ maxTurns: 25 })).toBe(5);
-    expect(getStandingsUnlockTurn({ maxTurns: 45 })).toBe(5);
+  it("returns 5 for other presets, even with a shortened maxTurns", () => {
+    expect(getStandingsUnlockTurn({ gameSize: "quick" })).toBe(5);
+    expect(getStandingsUnlockTurn({ gameSize: "standard" })).toBe(5);
+    expect(getStandingsUnlockTurn({ gameSize: "epic" })).toBe(5);
   });
 });
 

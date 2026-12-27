@@ -91,6 +91,7 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     const state = <T>() => sft.state<T>();
 
     // ── 1. Setup: MainMenu → GalaxySetup → select Sprint ──────────────────
+    await waitRegistered("btn-new-game");
     await clickWhenReady("btn-new-game");
     await waitWidget("btn-sprint");
 
@@ -104,7 +105,7 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     expect(sprintWidget, "btn-sprint is registered").not.toBeNull();
     // The caption is a child text of the button widget (widget label is just
     // "SPRINT"), so read it from the live Phaser text objects.
-    const sprintCaption = await page.evaluate(() => {
+    const sprintCaptions = await page.evaluate(() => {
       const game = (
         window as {
           __SFT_GAME?: {
@@ -124,33 +125,36 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
       ).__SFT_GAME;
       const scene = game?.scene.getScene("GalaxySetupScene");
       if (!scene) return null;
-      const found: Array<{ text: string; width: number }> = [];
+      const found: string[] = [];
       const scan = (obj: {
         text?: string;
         width?: number;
         list?: unknown[];
       }) => {
-        if (typeof obj.text === "string" && obj.text.includes("10q")) {
-          found.push({ text: obj.text, width: obj.width ?? 0 });
+        // Exact match only: any "…"/"..." variant is a clipped caption.
+        if (typeof obj.text === "string" && obj.text.startsWith("10q")) {
+          found.push(obj.text);
         }
         if (Array.isArray(obj.list))
           obj.list.forEach((c) => scan(c as typeof obj));
       };
       scene.children.list.forEach(scan);
-      return found[0] ?? null;
+      return found;
     });
-    expect(sprintCaption, "Sprint caption text is rendered").not.toBeNull();
-    expect(sprintCaption?.text, "Sprint caption is exact").toBe("10q · ~10m");
+    expect(
+      sprintCaptions,
+      "the exact untruncated Sprint caption is rendered",
+    ).toContain("10q · ~10m");
+    expect(
+      sprintCaptions?.every((caption) => caption === "10q · ~10m") ?? false,
+      "no clipped Sprint caption variant is rendered",
+    ).toBe(true);
 
     await clickWhenReady("btn-sprint");
     await screenshot("st-sprint-t2-setup-sprint.png");
 
-    const setup = await state<{
-      gameSize: string;
-      maxTurns: number;
-      startingCash: number;
-    }>();
-    // Setup scene selection is applied on Launch, so assert after launch below.
+    // Setup-scene state has no preset field; the real assertion is on the
+    // game state after Launch below.
     await clickWhenReady("btn-launch");
     await page.waitForFunction(
       () =>
@@ -173,9 +177,6 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     expect(started.maxTurns, "Sprint is 10 quarters").toBe(10);
     expect(started.turn, "fresh Sprint starts on Q1").toBe(1);
     expect(started.activeRoutes.length, "no routes before tutorial").toBe(0);
-    // setup.gameSize is read from the setup scene before launch; suppress lint
-    // by asserting it too (it may be the default quick until launch applies it).
-    void setup;
 
     // ── 2. Guided first route ─────────────────────────────────────────────
     await openDialogue("btn-let-s-go", 90_000);
@@ -229,6 +230,8 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     // ── 3. Q1 → Q10 loop ──────────────────────────────────────────────────
     let halftimeCaptured = false;
     let t3Checked = false;
+    let endTurnActions = 0;
+    const observedTurns = new Set<number>();
     const deadline = Date.now() + 480_000;
     const isOver = async () => (await state<{ gameOver: boolean }>()).gameOver;
 
@@ -258,9 +261,6 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
             ),
         );
         if (!c) break;
-        if (c.testId === "modal-end-turn-confirm-ok") {
-          // Confirming with no routes is a real end-turn action.
-        }
         await sft.click(c.testId);
         await page.waitForTimeout(400);
       }
@@ -268,10 +268,12 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
 
     while (!(await isOver()) && Date.now() < deadline) {
       const before = (await state<{ turn: number }>()).turn;
+      observedTurns.add(before);
       await dismissBlockers();
       let clickedEndTurn = false;
       if (await sft.actions.endTurn()) {
         clickedEndTurn = true;
+        endTurnActions++;
         await dismissBlockers();
       }
       if (clickedEndTurn) {
@@ -327,8 +329,19 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     expect(await isOver(), "Sprint reached game over").toBe(true);
     expect(halftimeCaptured, "Q5 halftime banner was shown").toBe(true);
     expect(t3Checked, "Q3 standings/rivals unlock verified").toBe(true);
+    for (let q = 1; q <= 10; q++) {
+      expect(observedTurns.has(q), `Q${q} was actually played`).toBe(true);
+    }
+    expect(
+      endTurnActions,
+      "all ten quarters were ended via the real end-turn action",
+    ).toBe(10);
     const finalState = await state<{ turn: number; maxTurns: number }>();
     expect(finalState.maxTurns, "Sprint final turn is Q10").toBe(10);
+    expect(
+      finalState.turn,
+      "game over is recorded only after Q10 was resolved",
+    ).toBe(11);
     mark(`game-over after ${finalState.turn} turns`);
 
     // ── 4. Results → Game Over ────────────────────────────────────────────
@@ -351,6 +364,46 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
     expect(outcome.displayed, "Game Over exposes its outcome").not.toBeNull();
     expect(outcome.displayed!.heading).toBe(outcome.outcome.label);
     expect(outcome.outcome.of).toBeGreaterThan(1);
+    const subtitleTexts = await page.evaluate(() => {
+      const scene = (
+        window as {
+          __SFT_GAME?: {
+            scene: {
+              getScene(key: string): {
+                children: { list: Array<{ text?: string; list?: unknown[] }> };
+              };
+            };
+          };
+        }
+      ).__SFT_GAME?.scene.getScene("GameOverScene");
+      const texts: string[] = [];
+      const scan = (obj: { text?: string; list?: unknown[] }) => {
+        if (typeof obj.text === "string") texts.push(obj.text);
+        if (Array.isArray(obj.list))
+          obj.list.forEach((c) => scan(c as typeof obj));
+      };
+      scene?.children.list.forEach((child) => scan(child));
+      return texts;
+    });
+    const subtitle = subtitleTexts.find(
+      (text) =>
+        text.includes("finished #") ||
+        text.includes("bankrupt") ||
+        text.includes("Congratulations"),
+    );
+    expect(subtitle, "Game Over subtitle is rendered").toBeDefined();
+    if (outcome.outcome.kind === "bankruptcy") {
+      expect(
+        subtitle,
+        "bankruptcy copy does not claim a Sprint finale",
+      ).not.toContain("Q10");
+      expect(subtitle).not.toContain("Sprint won");
+    } else {
+      expect(
+        subtitle,
+        "completed Sprint copy names the final quarter",
+      ).toContain("Q10");
+    }
     await screenshot("st-sprint-t2-gameover-q10.png");
 
     console.log(

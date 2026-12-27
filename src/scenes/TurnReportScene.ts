@@ -34,6 +34,10 @@ import type { GameHUDScene } from "./GameHUDScene.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
 import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
+import {
+  formatHalftimeBannerText,
+  shouldShowHalftimeBanner,
+} from "../game/scoring/SprintCopy.ts";
 
 function formatCash(amount: number): string {
   const sign = amount < 0 ? "-" : "";
@@ -204,7 +208,7 @@ export class TurnReportScene extends Phaser.Scene {
     // ── Sprint Q5 halftime check ───────────────────────────────────────────
     // A single, unmissable banner halfway through a 10-quarter campaign:
     // current rank, gap to #1, and how many quarters remain to take the lead.
-    if (state.maxTurns <= 10 && lastTurn.turn === 5) {
+    if (shouldShowHalftimeBanner(state, lastTurn.turn)) {
       this.buildHalftimeBanner(
         L,
         theme,
@@ -783,12 +787,7 @@ export class TurnReportScene extends Phaser.Scene {
     of: number,
     gapToLeader: number,
   ): void {
-    const text =
-      `HALFTIME CHECK (Q5/10) — You are #${rank}/${of}. ` +
-      (gapToLeader > 0
-        ? `Gap to #1: ${formatCash(gapToLeader)}. `
-        : `You are tied for #1. `) +
-      `5 quarters left to take #1.`;
+    const text = formatHalftimeBannerText(rank, of, gapToLeader);
     this.halftimeText = text;
     const y = L.contentTop + TR_TAB_H + 6;
     this.halftimeBg = this.add

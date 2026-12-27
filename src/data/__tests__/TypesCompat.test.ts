@@ -5,6 +5,9 @@ import {
   GAME_LENGTH_PRESETS,
   NAV_UNLOCK_RULES,
   NAV_ALWAYS_VISIBLE,
+  BASE_RP_PER_TURN,
+  AI_REPLACEMENT_DELAY,
+  isSprintPreset,
 } from "../constants";
 import { GameStore, SaveVersionError } from "../GameStore";
 
@@ -79,6 +82,22 @@ describe("Phase 6 data model compatibility", () => {
     expect(GAME_LENGTH_PRESETS.quick.maxTurns).toBe(25);
     expect(GAME_LENGTH_PRESETS.standard.maxTurns).toBe(45);
     expect(GAME_LENGTH_PRESETS.epic.maxTurns).toBe(80);
+  });
+
+  it("declared preset economy fields match the behaviour each preset actually uses", () => {
+    for (const size of ["quick", "standard", "epic"] as const) {
+      expect(GAME_LENGTH_PRESETS[size].baseRpPerTurn).toBe(BASE_RP_PER_TURN);
+      expect(GAME_LENGTH_PRESETS[size].aiReplacementDelay).toBe(
+        AI_REPLACEMENT_DELAY,
+      );
+    }
+  });
+
+  it("isSprintPreset is keyed only on the chosen preset", () => {
+    expect(isSprintPreset("sprint")).toBe(true);
+    expect(isSprintPreset("quick")).toBe(false);
+    expect(isSprintPreset("standard")).toBe(false);
+    expect(isSprintPreset("epic")).toBe(false);
   });
 
   it("NAV_ALWAYS_VISIBLE has map/routes/fleet/finance", () => {

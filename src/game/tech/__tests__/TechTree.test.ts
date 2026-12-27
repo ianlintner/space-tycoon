@@ -319,6 +319,12 @@ describe("Tech Tree System", () => {
       expect(getRPBreakdown(state).total).toBe(3);
     });
 
+    it("keeps legacy base RP for a non-Sprint preset even with a shortened maxTurns", () => {
+      const state = createTestState({ gameSize: "standard", maxTurns: 10 });
+      expect(calculateRPPerTurn(state)).toBe(BASE_RP_PER_TURN);
+      expect(getRPBreakdown(state).base).toBe(BASE_RP_PER_TURN);
+    });
+
     it("adds RP from completed tech with addRPPerTurn effects (no cap)", () => {
       // intelligence_2b has addRPPerTurn value 1
       const state = createTestState({

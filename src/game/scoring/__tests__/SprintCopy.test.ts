@@ -1,0 +1,131 @@
+import { describe, it, expect } from "vitest";
+import {
+  formatGameOverSubtitle,
+  formatHalftimeBannerText,
+  shouldShowHalftimeBanner,
+  type GameOverCopyState,
+  type SprintRunState,
+} from "../SprintCopy.ts";
+import type { GameOutcome } from "../ScoreCalculator.ts";
+
+const sprintRun: SprintRunState = {
+  gameSize: "sprint",
+  turn: 5,
+  maxTurns: 10,
+  gameOverReason: null,
+};
+
+const outcome = (kind: GameOutcome["kind"], rank: number): GameOutcome => ({
+  rank,
+  of: 4,
+  isWin: kind === "victory",
+  kind,
+  label: kind === "victory" ? "VICTORY!" : `FINISHED #${rank} OF 4`,
+});
+
+const gameOver = (
+  overrides: Partial<GameOverCopyState> = {},
+): GameOverCopyState => ({
+  companyName: "Test Co",
+  gameSize: "sprint",
+  turn: 11,
+  maxTurns: 10,
+  gameOverReason: null,
+  outcome: outcome("victory", 1),
+  ...overrides,
+});
+
+describe("shouldShowHalftimeBanner", () => {
+  it("shows at Q5 for a live Sprint run", () => {
+    expect(shouldShowHalftimeBanner(sprintRun, 5)).toBe(true);
+  });
+
+  it("does not show at any other quarter", () => {
+    expect(shouldShowHalftimeBanner(sprintRun, 4)).toBe(false);
+    expect(shouldShowHalftimeBanner(sprintRun, 6)).toBe(false);
+  });
+
+  it("does not show for a shortened non-Sprint run with maxTurns <= 10", () => {
+    expect(
+      shouldShowHalftimeBanner(
+        { ...sprintRun, gameSize: "standard", maxTurns: 10 },
+        5,
+      ),
+    ).toBe(false);
+  });
+
+  it("does not show for a Sprint preset whose maxTurns was shortened", () => {
+    expect(
+      shouldShowHalftimeBanner({ ...sprintRun, maxTurns: 8, turn: 5 }, 5),
+    ).toBe(false);
+  });
+
+  it("does not show once the run has ended (including bankruptcy on Q5)", () => {
+    expect(
+      shouldShowHalftimeBanner(
+        { ...sprintRun, gameOverReason: "bankruptcy" },
+        5,
+      ),
+    ).toBe(false);
+    expect(shouldShowHalftimeBanner({ ...sprintRun, turn: 11 }, 5)).toBe(false);
+  });
+});
+
+describe("formatHalftimeBannerText", () => {
+  it("names the rank, gap and remaining quarters", () => {
+    expect(formatHalftimeBannerText(3, 4, 700259.4)).toBe(
+      "HALFTIME CHECK (Q5/10) — You are #3/4. Gap to #1: §700,259. 5 quarters left to take #1.",
+    );
+  });
+
+  it("handles a tie for first", () => {
+    expect(formatHalftimeBannerText(1, 4, 0)).toBe(
+      "HALFTIME CHECK (Q5/10) — You are #1/4. You are tied for #1. 5 quarters left to take #1.",
+    );
+  });
+});
+
+describe("formatGameOverSubtitle", () => {
+  it("celebrates a completed Sprint victory at Q10", () => {
+    expect(formatGameOverSubtitle(gameOver())).toBe(
+      "Congratulations, Test Co! You finished #1 of 4 companies at Q10. Sprint won — you took the top spot at the final quarter.",
+    );
+  });
+
+  it("reports the true rank for a completed non-victory Sprint run", () => {
+    expect(
+      formatGameOverSubtitle(
+        gameOver({ outcome: outcome("placed", 3), turn: 11 }),
+      ),
+    ).toBe(
+      "Test Co, you finished #3 of 4 companies at Q10 — the top spot is still within reach.",
+    );
+  });
+
+  it("does not claim a Sprint finale when bankruptcy ends the run early", () => {
+    expect(
+      formatGameOverSubtitle(
+        gameOver({
+          turn: 3,
+          maxTurns: 10,
+          gameOverReason: "bankruptcy",
+          outcome: outcome("bankruptcy", 3),
+        }),
+      ),
+    ).toBe("Test Co has gone bankrupt after 2 turns.");
+  });
+
+  it("does not claim a Sprint finale for an early victory via a shortened game", () => {
+    expect(formatGameOverSubtitle(gameOver({ turn: 3, maxTurns: 3 }))).toBe(
+      "Congratulations, Test Co! You finished #1 of 4 companies.",
+    );
+  });
+
+  it("preserves legacy copy for non-Sprint presets", () => {
+    expect(
+      formatGameOverSubtitle(
+        gameOver({ gameSize: "standard", turn: 46, maxTurns: 45 }),
+      ),
+    ).toBe("Congratulations, Test Co! You finished #1 of 4 companies.");
+  });
+});

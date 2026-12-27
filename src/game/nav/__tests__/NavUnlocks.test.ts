@@ -11,6 +11,7 @@ function makeState(
       GameState,
       | "turn"
       | "maxTurns"
+      | "gameSize"
       | "unlockedNavTabs"
       | "contracts"
       | "unlockedEmpireIds"
@@ -101,19 +102,37 @@ function makeState(
 // ---------------------------------------------------------------------------
 
 describe("evaluateNavUnlocks", () => {
-  it("Sprint (maxTurns=10) unlocks research at turn 2 and rivals/hub/market at turn 3", () => {
-    const t1 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 1 }));
+  it("Sprint (gameSize=sprint) unlocks research at turn 2 and rivals/hub/market at turn 3", () => {
+    const t1 = evaluateNavUnlocks(
+      makeState({ gameSize: "sprint", maxTurns: 10, turn: 1 }),
+    );
     expect(t1).not.toContain("research");
     expect(t1).not.toContain("rivals");
 
-    const t2 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 2 }));
+    const t2 = evaluateNavUnlocks(
+      makeState({ gameSize: "sprint", maxTurns: 10, turn: 2 }),
+    );
     expect(t2).toContain("research");
     expect(t2).not.toContain("rivals");
 
-    const t3 = evaluateNavUnlocks(makeState({ maxTurns: 10, turn: 3 }));
+    const t3 = evaluateNavUnlocks(
+      makeState({ gameSize: "sprint", maxTurns: 10, turn: 3 }),
+    );
     for (const tab of ["research", "rivals", "hub", "market"] as NavTabId[]) {
       expect(t3).toContain(tab);
     }
+  });
+
+  it("does not give Sprint unlocks to a non-Sprint run with a shortened maxTurns", () => {
+    const t3 = evaluateNavUnlocks(
+      makeState({ gameSize: "standard", maxTurns: 10, turn: 3 }),
+    );
+    expect(t3).toContain("research"); // legacy: research at turn 3
+    expect(t3).not.toContain("rivals"); // legacy: rivals at turn 5
+    const t5 = evaluateNavUnlocks(
+      makeState({ gameSize: "standard", maxTurns: 10, turn: 5 }),
+    );
+    expect(t5).toContain("rivals");
   });
 
   it("preserves the original unlock schedule for maxTurns > 10", () => {

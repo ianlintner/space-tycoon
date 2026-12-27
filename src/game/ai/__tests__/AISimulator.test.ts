@@ -204,7 +204,7 @@ describe("replaceBankruptCompanies — Sprint preset", () => {
     expect(result[0].bankrupt).toBe(true);
   });
 
-  it("uses the standard 3-turn delay for non-Sprint presets", () => {
+  it("uses the standard 3-turn delay for non-Sprint presets, even with a shortened maxTurns", () => {
     const state = makeState({ gameSize: "standard", turn: 3, maxTurns: 45 });
     const result = replaceBankruptCompanies(
       [makeBankruptCompany()],
@@ -213,6 +213,19 @@ describe("replaceBankruptCompanies — Sprint preset", () => {
     );
     // 2 turns elapsed < 3 → still bankrupt
     expect(result[0].bankrupt).toBe(true);
+
+    const shortened = makeState({
+      gameSize: "standard",
+      turn: 3,
+      maxTurns: 10,
+    });
+    expect(
+      replaceBankruptCompanies(
+        [makeBankruptCompany()],
+        shortened,
+        new SeededRNG(42),
+      )[0].bankrupt,
+    ).toBe(true);
   });
 
   it("gives replacement companies a valid inhabited homeworld", () => {

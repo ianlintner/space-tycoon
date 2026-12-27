@@ -1,7 +1,6 @@
 import type { GameState, TechState, Technology } from "../../data/types.ts";
 import {
   TECH_GRAPH,
-  BASE_RP_PER_TURN,
   GAME_LENGTH_PRESETS,
   HUB_ROOM_DEFINITIONS,
 } from "../../data/constants.ts";
@@ -178,11 +177,9 @@ export function processResearch(
   return tech;
 }
 
-/** Base RP for a run: Sprint gets 3/turn, all other presets keep the legacy 1. */
+/** Base RP for a run comes from the chosen preset (Sprint gets 3/turn). */
 function getBaseRpPerTurn(state: GameState): number {
-  return state.gameSize === "sprint"
-    ? GAME_LENGTH_PRESETS.sprint.baseRpPerTurn
-    : BASE_RP_PER_TURN;
+  return GAME_LENGTH_PRESETS[state.gameSize].baseRpPerTurn;
 }
 
 export function calculateRPPerTurn(state: GameState): number {
