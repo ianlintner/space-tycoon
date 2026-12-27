@@ -98,7 +98,7 @@ describe("formatGameOverSubtitle", () => {
         gameOver({ outcome: outcome("placed", 3), turn: 11 }),
       ),
     ).toBe(
-      "Test Co, you finished #3 of 4 companies at Q10 — the top spot is still within reach.",
+      "Test Co, you finished #3 of 4 companies at Q10. The Sprint is over; take another run at #1.",
     );
   });
 

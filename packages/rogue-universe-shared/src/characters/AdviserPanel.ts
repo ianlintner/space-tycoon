@@ -753,7 +753,11 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     this.updateAccentBar(msg.mood);
     this.startTypewriter(msg.text);
     this.updateNav();
-    this.restartAutoDismiss();
+    // The auto-dismiss countdown must not eat a long message while its
+    // typewriter is still running: on software-rendered CI a 250-character
+    // taunt can take longer than the countdown, leaving half a sentence on
+    // screen. Defer the countdown until typing finishes (or is skipped).
+    this.cancelAutoDismiss();
   }
 
   private nextMessage(): void {
@@ -810,6 +814,9 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
       callback: () => {
         this.charIndex++;
         this.msgLabel.setText(this.fullText.substring(0, this.charIndex));
+        if (this.charIndex >= this.fullText.length && this.drawerOpen) {
+          this.restartAutoDismiss();
+        }
       },
     });
   }
@@ -832,6 +839,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     this.stopTypewriter();
     this.charIndex = this.fullText.length;
     this.msgLabel.setText(this.fullText);
+    if (this.drawerOpen) this.restartAutoDismiss();
   }
 
   private stopTypewriter(): void {

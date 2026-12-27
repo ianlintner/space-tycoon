@@ -79,16 +79,19 @@ export function formatGameOverSubtitle(state: GameOverCopyState): string {
     state.maxTurns === GAME_LENGTH_PRESETS.sprint.maxTurns &&
     gameOverReason !== "bankruptcy" &&
     turn >= state.maxTurns;
-  const finale = completedCampaign ? ` at Q${state.maxTurns}` : "";
+  const ending = completedCampaign
+    ? " The Sprint is over; take another run at #1."
+    : " — the top spot is still within reach.";
+  const finale = completedCampaign ? ` at Q${state.maxTurns}.` : "";
 
   if (outcome.kind === "bankruptcy" || gameOverReason === "bankruptcy") {
     return `${companyName} has gone bankrupt after ${Math.max(0, turn - 1)} turns.`;
   }
   if (outcome.kind === "victory") {
-    const base = `Congratulations, ${companyName}! You finished #1 of ${outcome.of} companies${finale}.`;
+    const base = `Congratulations, ${companyName}! You finished #1 of ${outcome.of} companies${finale}`;
     return completedCampaign
       ? `${base} Sprint won — you took the top spot at the final quarter.`
-      : base;
+      : `${base}.`;
   }
-  return `${companyName}, you finished #${outcome.rank} of ${outcome.of} companies${finale} — the top spot is still within reach.`;
+  return `${companyName}, you finished #${outcome.rank} of ${outcome.of} companies${finale}${ending}`;
 }
