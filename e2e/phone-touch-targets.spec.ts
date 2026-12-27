@@ -323,6 +323,46 @@ test("finger-sized controls across setup, first route and two quarters", async (
   };
   const finderRow = await rowAim("finderTable");
   expectFingerSized("finder row", finderRow);
+
+  // The enlarged zones of neighbouring route filters must not intersect.
+  const filters = await page.evaluate(() => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const scene = (window.__SFT_GAME as any).scene.getScene("RoutesScene");
+    const boxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const walk = (nodes: any[]) => {
+      for (const o of nodes) {
+        const bg = o.list?.[0];
+        if (o.visible && Array.isArray(o.options) && bg?.input?.enabled) {
+          const m = bg.getWorldTransformMatrix();
+          const area = bg.input.hitArea;
+          boxes.push({
+            x: m.tx + area.x - bg.displayOriginX,
+            y: m.ty + area.y - bg.displayOriginY,
+            w: area.width,
+            h: area.height,
+          });
+        }
+        if (o.list) walk(o.list);
+      }
+    };
+    walk(scene.children.list);
+    const overlapping: string[] = [];
+    boxes.forEach((a, i) => {
+      boxes.slice(i + 1).forEach((b, j) => {
+        if (
+          a.x < b.x + b.w &&
+          b.x < a.x + a.w &&
+          a.y < b.y + b.h &&
+          b.y < a.y + a.h
+        ) {
+          overlapping.push(`${i}/${i + 1 + j}`);
+        }
+      });
+    });
+    return { count: boxes.length, overlapping };
+  });
+  expect(filters.count, "all route filters measured").toBeGreaterThanOrEqual(4);
+  expect(filters.overlapping, "filter hit zones do not overlap").toEqual([]);
   await page.touchscreen.tap(
     finderRow.x + finderRow.width / 2,
     finderRow.y + finderRow.height / 2,
