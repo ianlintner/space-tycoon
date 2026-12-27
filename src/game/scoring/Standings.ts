@@ -19,15 +19,14 @@ export interface StandingsSnapshot {
 
 /**
  * Score margin the outright leader holds over the best other company. Works
- * whoever leads (player or rival) and returns 0 for a tie at #1, because
- * every tied #1 row shares the same score (competition ranking). Callers
- * should only print "+N lead" when this is > 0.
+ * whoever leads (player or rival). `rankings` is sorted by score, so a tie at
+ * #1 puts an equal score in second place and the margin is 0, however far
+ * behind the remaining companies are. Callers should only print "+N lead" when
+ * this is > 0.
  */
 export function leaderMargin(rankings: readonly CompanyRanking[]): number {
-  const top = rankings[0]?.score;
-  if (top === undefined) return 0;
-  const runnerUp = rankings.find((r) => r.score < top);
-  return runnerUp ? Math.max(0, top - runnerUp.score) : 0;
+  if (rankings.length < 2) return 0;
+  return Math.max(0, rankings[0].score - rankings[1].score);
 }
 
 /** Derived from the shared rankCompanies() — no second scoring path. */
@@ -46,7 +45,8 @@ export function getStandings(state: GameState): StandingsSnapshot {
   };
 }
 
-function money(amount: number): string {
+/** Short score amount shared by the HUD chip and the report card: "§12K". */
+export function formatScoreAmount(amount: number): string {
   const n = Math.round(Math.abs(amount));
   if (n >= 1_000_000) return `§${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 10_000) return `§${Math.round(n / 1000)}K`;
@@ -62,10 +62,10 @@ export function formatStandingsChip(
   const head = `Rank #${s.rank}/${s.of}`;
   if (s.rank === 1) {
     return s.leadOverSecond > 0
-      ? `${head} · +${money(s.leadOverSecond)} lead`
+      ? `${head} · +${formatScoreAmount(s.leadOverSecond)} lead`
       : `${head} · leading`;
   }
-  return `${head} · −${money(s.gapToLeader)} to #1`;
+  return `${head} · −${formatScoreAmount(s.gapToLeader)} to #1`;
 }
 
 /** "▲2" (moved up), "▼1" (moved down), "＝" unchanged, "" when no prior rank. */

@@ -144,7 +144,7 @@ describe("GalaxySidebarPanel", () => {
             name: "You",
             color: 0xffe89a,
             rank: 1,
-            routeCount: 4,
+            routeCount: 1,
             isPlayer: true,
           },
           {
@@ -164,6 +164,7 @@ describe("GalaxySidebarPanel", () => {
       .filter((o) => "text" in o && typeof o.text === "string")
       .map((o) => (o as unknown as { text: string }).text);
     expect(texts).toContain("COMPANIES");
+    expect(texts).toContain("★ You\n#1 · 1 route");
     expect(
       texts.some(
         (t) =>
@@ -190,5 +191,41 @@ describe("GalaxySidebarPanel", () => {
     const bg = panel.list[0] as unknown as { width: number; height: number };
     expect(bg.width).toBe(320);
     expect(bg.height).toBe(400);
+  }, 15000);
+
+  it("keeps the company legend inside the panel at any height", async () => {
+    mounted = await mountComponent(
+      (scene) =>
+        new GalaxySidebarPanel(scene, { x: 0, y: 0, width: 240, height: 600 }),
+    );
+    const panel = mounted.component;
+    panel.setSidebarData(
+      makeData({
+        companies: ["player", "ai-0", "ai-1", "ai-2"].map((id, i) => ({
+          id,
+          name: `Company ${id}`,
+          color: 0xffffff,
+          rank: i + 1,
+          routeCount: i,
+          isPlayer: id === "player",
+        })),
+      }),
+    );
+    for (let height = 600; height >= 180; height -= 14) {
+      panel.setSize(240, height);
+      for (const o of panel.list) {
+        const t = o as unknown as {
+          text?: string;
+          visible: boolean;
+          y: number;
+          height: number;
+        };
+        const legend = t.text === "EMPIRES" || /\n#\d/.test(t.text ?? "");
+        if (!legend || !t.visible) continue;
+        expect(t.y + t.height, `${t.text} at ${height}`).toBeLessThanOrEqual(
+          height,
+        );
+      }
+    }
   }, 15000);
 });

@@ -1,5 +1,8 @@
 import * as Phaser from "phaser";
 import { getCompanyColor } from "./companyColors.ts";
+import { placeHQBadge } from "./hqBadgeLayout.ts";
+import { shortCompanyName } from "./hqMarkers.ts";
+import type { LabelRect } from "./hqBadgeLayout.ts";
 import earcut from "earcut";
 import type {
   BorderPort,
@@ -98,6 +101,8 @@ const SYSTEM_MODE_EXIT_DISTANCE = 15;
 const HQ_MARKER_DEPTH = 880;
 const HQ_MARKER_Y_OFFSET_WORLD = 2.4;
 const HQ_MARKER_WORLD_SIZE = 2;
+const HQ_MARKER_MIN_PX_PLAYER = 26;
+const HQ_MARKER_MIN_PX_RIVAL = 22;
 
 // Station — player HQ orbiting body shown in system mode.
 // Orbit at 3.8 world units: outside max planet orbit (3.0) but inside hyper gates (4.2).
@@ -200,14 +205,6 @@ export interface HQMarker3D {
   isPlayer: boolean;
   companyId?: string;
   name?: string;
-}
-
-/** Axis-aligned screen rect used to keep map labels from overprinting. */
-interface LabelRect {
-  x0: number;
-  x1: number;
-  y0: number;
-  y1: number;
 }
 
 interface HyperlaneSegment {
@@ -732,10 +729,8 @@ export class GalaxyView2D {
     // fresh when empire names look for a clear slot (otherwise a badge lands
     // on top of an empire name and the text-integrity net fails).
     //
-    // Badges are placed player-first and must clear BOTH the chrome
-    // (`reservedRects`) AND each other: a second badge that would overprint an
-    // already-placed badge lifts upward in steps and, if still blocked, hides
-    // (the HQ marker itself always stays).
+    // Badges are placed player-first; `placeHQBadge` keeps each one inside the
+    // map viewport and clear of the chrome and of badges already placed.
     const badgeOrder: number[] = [];
     for (let i = 0; i < this.hqMarkerSprites.length; i++) {
       if (this.hqMarkerIsPlayer[i] === true) badgeOrder.push(i);
@@ -744,6 +739,12 @@ export class GalaxyView2D {
       if (this.hqMarkerIsPlayer[i] !== true) badgeOrder.push(i);
     }
     const placedBadgeRects: LabelRect[] = [];
+    const badgeBounds: LabelRect = {
+      x0: this.viewport.x,
+      x1: this.viewport.x + this.viewport.w,
+      y0: this.viewport.y,
+      y1: this.viewport.y + this.viewport.h,
+    };
     for (const i of badgeOrder) {
       const sprite = this.hqMarkerSprites[i];
       const badge = this.hqBadgeLabels[i];
@@ -775,52 +776,31 @@ export class GalaxyView2D {
         continue;
       }
       const player = this.hqMarkerIsPlayer[i] === true;
-      const size = HQ_MARKER_WORLD_SIZE * scale * (player ? 1.5 : 1.2);
+      // Zoomed out, a purely world-sized marker shrinks to a few pixels and
+      // loses its company color, so it keeps a readable minimum size.
+      const size = Math.max(
+        HQ_MARKER_WORLD_SIZE * scale * (player ? 1.5 : 1.2),
+        player ? HQ_MARKER_MIN_PX_PLAYER : HQ_MARKER_MIN_PX_RIVAL,
+      );
       sprite.setPosition(proj.x, proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale);
       sprite.setDisplaySize(size, size);
       sprite.setDepth(HQ_MARKER_DEPTH);
       sprite.setVisible(true);
       if (badge) {
-        const baseY = proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale - size / 2 - 2;
-        badge.setPosition(proj.x, baseY);
-        badge.setDepth(HQ_MARKER_DEPTH + 1);
-        const w = badge.width * badge.scaleX;
-        const h = badge.height * badge.scaleY;
-        const obstacles = [...this.reservedRects, ...placedBadgeRects];
-        const collides = (ry: number): boolean => {
-          const r: LabelRect = {
-            x0: proj.x - w / 2,
-            x1: proj.x + w / 2,
-            y0: ry - h,
-            y1: ry,
-          };
-          return obstacles.some(
-            (o) => r.x0 < o.x1 && o.x0 < r.x1 && r.y0 < o.y1 && o.y0 < r.y1,
-          );
-        };
-        // Try the default slot, then lift in ~half-badge steps so a rival tag
-        // stacked near the player's HQ never overprints it.
-        let placedY: number | null = null;
-        const step = Math.max(10, Math.round(h + 2));
-        for (let k = 0; k <= 4; k++) {
-          const candidate = baseY - k * step;
-          if (candidate - h < 0) break;
-          if (!collides(candidate)) {
-            placedY = candidate;
-            break;
-          }
-        }
-        if (placedY === null) {
-          badge.setVisible(false);
-          this.clearHQBadgeRect(i);
-        } else {
-          badge.setPosition(proj.x, placedY);
-          const rect: LabelRect = {
-            x0: proj.x - w / 2,
-            x1: proj.x + w / 2,
-            y0: placedY - h,
-            y1: placedY,
-          };
+        const markerY = proj.y - HQ_MARKER_Y_OFFSET_WORLD * scale;
+        const rect = placeHQBadge({
+          anchorX: proj.x,
+          markerTop: markerY - size / 2,
+          markerBottom: markerY + size / 2,
+          width: badge.width * badge.scaleX,
+          height: badge.height * badge.scaleY,
+          obstacles: [...this.reservedRects, ...placedBadgeRects],
+          bounds: badgeBounds,
+        });
+        if (rect) {
+          // Badge origin is (0.5, 1): bottom-centre of its rect.
+          badge.setPosition((rect.x0 + rect.x1) / 2, rect.y1);
+          badge.setDepth(HQ_MARKER_DEPTH + 1);
           badge.setVisible(true);
           this.hqBadgeRects[i] = rect;
           placedBadgeRects.push(rect);
@@ -1584,7 +1564,7 @@ export class GalaxyView2D {
 
       const tag = m.isPlayer
         ? "YOUR HQ"
-        : `◆ ${(m.name ?? m.companyId ?? "RIVAL").slice(0, 12)}`;
+        : `◆ ${shortCompanyName(m.name ?? m.companyId ?? "RIVAL")}`;
       const badge = this.scene.add
         .text(0, 0, tag, {
           fontSize: "11px",

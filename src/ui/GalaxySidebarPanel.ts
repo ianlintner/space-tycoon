@@ -60,6 +60,7 @@ const COMPANIES_HEADER_TO_ROWS_GAP = 18;
 const COMPANY_ROW_HEIGHT = 16;
 const EMPIRE_ROW_HEIGHT = 32;
 const ROW_BOTTOM_PADDING = 24;
+const ROW_BOTTOM_MARGIN = 6;
 const ROW_LABEL_X = 28;
 const SWATCH_X = 12;
 const SWATCH_SIZE = 10;
@@ -235,6 +236,11 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     this.companiesHeader.setPosition(SWATCH_X, this.companiesHeaderY());
     this.renderCompanyRows(data);
     this.empiresHeader.setPosition(SWATCH_X, this.empiresHeaderY());
+    // The company legend comes first; in a short panel it can use all the room.
+    this.empiresHeader.setVisible(
+      this.empiresHeaderY() + this.empiresHeader.height <=
+        this.panelHeight - ROW_BOTTOM_MARGIN,
+    );
     this.renderEmpireRows(data);
     return this;
   }
@@ -272,15 +278,9 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     const maxNameChars = Math.max(4, Math.floor(rowTextWidth / charWidth) - 2);
     const startY = this.companiesHeaderY() + COMPANIES_HEADER_TO_ROWS_GAP;
     let cy = startY;
+    const maxBottom = this.panelHeight - ROW_BOTTOM_MARGIN;
     for (const co of data.companies ?? []) {
-      if (cy > this.panelHeight - ROW_BOTTOM_PADDING) break;
       const active = data.activeCompanyId === co.id;
-      const shape = this.scene.add
-        .rectangle(SWATCH_X + 4, cy + 6, 8, 8, co.color, 1)
-        .setStrokeStyle(1, 0xffffff, 0.5)
-        .setAngle(co.isPlayer ? 0 : 45);
-      this.add(shape);
-      this.companyRowObjects.push(shape);
       const displayName =
         co.name.length > maxNameChars
           ? co.name.slice(0, maxNameChars - 1) + "…"
@@ -289,7 +289,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
         .text(
           ROW_LABEL_X,
           cy,
-          `${co.isPlayer ? "★ " : "◆ "}${displayName}\n#${co.rank} · ${co.routeCount} routes`,
+          `${co.isPlayer ? "★ " : "◆ "}${displayName}\n#${co.rank} · ${co.routeCount} ${co.routeCount === 1 ? "route" : "routes"}`,
           {
             fontSize: `${theme.fonts.caption.size}px`,
             fontFamily: theme.fonts.caption.family,
@@ -298,11 +298,21 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
             ),
           },
         )
-        .setAlpha(active ? 1 : 0.85)
-        .setInteractive({ useHandCursor: true });
+        .setAlpha(active ? 1 : 0.85);
+      // Two-line rows: check the whole row, or its second line hangs out of a
+      // short panel.
+      if (cy + rowText.height > maxBottom) {
+        rowText.destroy();
+        break;
+      }
+      rowText.setInteractive({ useHandCursor: true });
       rowText.on("pointerdown", () => data.onCompanyClick?.(co.id));
-      this.add(rowText);
-      this.companyRowObjects.push(rowText);
+      const shape = this.scene.add
+        .rectangle(SWATCH_X + 4, cy + 6, 8, 8, co.color, 1)
+        .setStrokeStyle(1, 0xffffff, 0.5)
+        .setAngle(co.isPlayer ? 0 : 45);
+      this.add([shape, rowText]);
+      this.companyRowObjects.push(shape, rowText);
       cy += Math.max(COMPANY_ROW_HEIGHT, rowText.height + 2);
     }
     this.companyRowsHeight = cy - startY;

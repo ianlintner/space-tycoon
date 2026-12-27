@@ -7,6 +7,21 @@ export interface ResolvedHQMarker {
   isPlayer: boolean;
 }
 
+const SHORT_NAME_CHARS = 16;
+const SHORT_NAME_HARD_CAP = 20;
+
+/**
+ * Company name for tight labels. Drops whole trailing words ("Stellar Shipping
+ * Co." becomes "Stellar Shipping"), so a tag never ends mid-word or in "…".
+ */
+export function shortCompanyName(name: string): string {
+  let short = name;
+  while (short.length > SHORT_NAME_CHARS && /\s/.test(short)) {
+    short = short.replace(/\s+\S*$/, "").replace(/[\s&,]+$/, "");
+  }
+  return short.slice(0, SHORT_NAME_HARD_CAP);
+}
+
 /**
  * Cheap change-key for the resolved HQ marker set. `GalaxyMapScene` compares
  * it against the last-built key so HQ markers refresh when the *inputs* to
@@ -63,13 +78,12 @@ function byId(a: StarSystem, b: StarSystem): number {
  * Deterministically resolve the HQ system for the player and every active
  * rival.
  *
- * Rivals are resolved in two phases so the result never depends on the order
- * of `state.aiCompanies`:
- *   1. Claim each rival's explicit home (homeworld planet, else first active
- *      route's origin planet) first, so a fallback picked for one rival can
- *      never steal a homeworld another rival legitimately owns.
- *   2. For rivals still without a system, walk their empire's systems
- *      (inhabited first, then id) for an unclaimed one, then any unclaimed
+ * Rivals are resolved in three phases so the result never depends on the order
+ * of `state.aiCompanies` and a weaker claim can never take a stronger one's
+ * system:
+ *   1. every rival's homeworld planet,
+ *   2. the first active route's origin planet, for rivals without a homeworld,
+ *   3. their empire's systems (inhabited first, then id), then any unclaimed
  *      system in the galaxy (inhabited first, then id).
  *
  * "Occupied" means "already claimed by another marker", not "inside another
@@ -101,25 +115,23 @@ export function resolveHQMarkers(state: GameState): ResolvedHQMarker[] {
     .slice()
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  // Phase 1 — explicit homes, in stable company-id order.
+  const claim = (ai: AICompany, systemId: string | null): void => {
+    if (!systemId || claimed.has(ai.id) || used.has(systemId)) return;
+    used.add(systemId);
+    claimed.set(ai.id, systemId);
+  };
+
+  // Phase 1 — every homeworld, before any weaker claim is considered.
   for (const ai of activeRivals) {
-    const home = systemForPlanet(state, ai.homeworldPlanetId);
-    if (home && !used.has(home)) {
-      used.add(home);
-      claimed.set(ai.id, home);
-      continue;
-    }
-    const routeOrigin = systemForPlanet(
-      state,
-      ai.activeRoutes[0]?.originPlanetId,
-    );
-    if (routeOrigin && !used.has(routeOrigin)) {
-      used.add(routeOrigin);
-      claimed.set(ai.id, routeOrigin);
-    }
+    claim(ai, systemForPlanet(state, ai.homeworldPlanetId));
   }
 
-  // Phase 2 — deterministic fallback for rivals with no usable home.
+  // Phase 2 — first active route's origin for rivals still without an HQ.
+  for (const ai of activeRivals) {
+    claim(ai, systemForPlanet(state, ai.activeRoutes[0]?.originPlanetId));
+  }
+
+  // Phase 3 — deterministic fallback for rivals with no usable home.
   const fallbackFor = (ai: AICompany): string | null => {
     const owned = state.galaxy.systems
       .filter((s) => s.empireId === ai.empireId)

@@ -14,26 +14,25 @@ import {
   attachReflowHandler,
 } from "../ui/index.ts";
 import type { StarfieldHandle } from "../ui/index.ts";
-import { getStandings, formatRankDelta } from "../game/scoring/Standings.ts";
+import {
+  getStandings,
+  formatRankDelta,
+  formatStandingsChip,
+} from "../game/scoring/Standings.ts";
 import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
 import { formatTurnShort } from "../utils/turnFormat.ts";
 import { getCompanyColor } from "./galaxy2d/companyColors.ts";
-import { formatStandingsRowGap } from "./turnReportStandingsRow.ts";
+import {
+  buildStandingsLines,
+  placeStandingsCard,
+  STANDINGS_HEADER_H,
+  STANDINGS_ROW_H,
+} from "./turnReportStandingsRow.ts";
 import { autoSave } from "../game/SaveManager.ts";
 import type { TurnResult } from "../data/types.ts";
 import type { GameHUDScene } from "./GameHUDScene.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
-
-function formatStandingsChipText(s: {
-  rank: number;
-  of: number;
-  gapToLeader: number;
-  leadOverSecond: number;
-}): string {
-  if (s.rank === 1) return `#1/${s.of} · +${s.leadOverSecond} lead`;
-  return `#${s.rank}/${s.of} · −${s.gapToLeader} to #1`;
-}
 
 function formatCash(amount: number): string {
   const sign = amount < 0 ? "-" : "";
@@ -63,6 +62,7 @@ const TR_TAB_H = 30;
 // Height of the Continue CTA on the Turn Report (kept as a const so
 // continueButtonY() and the Button config can never disagree).
 const CONTINUE_BTN_HEIGHT = 38;
+const CONTINUE_BTN_WIDTH = 220;
 
 type TRTab = "financials" | "routes" | "rivals" | "world";
 
@@ -104,12 +104,16 @@ export class TurnReportScene extends Phaser.Scene {
   // Game-over / navigation buttons.
   private resultsButton?: Button;
   private continueButton?: Button;
+  // Accent outline that marks Continue as the primary action (same treatment
+  // as the main menu's primary button).
+  private continueRing?: Phaser.GameObjects.Rectangle;
   // Race Standings card — a container so relayout() can reposition/resize it
   // against the current panel bounds (it used to be positioned once and went
   // offscreen after a canvas resize).
   private standingsCard?: Phaser.GameObjects.Container;
   private standingsBg?: Phaser.GameObjects.Rectangle;
-  private standingsTitle?: Phaser.GameObjects.Text;
+  /** False when the current panel is too small to host the card. */
+  private standingsFits = false;
   private standingsRows: Array<{
     swatch: Phaser.GameObjects.Rectangle;
     text: Phaser.GameObjects.Text;
@@ -134,6 +138,13 @@ export class TurnReportScene extends Phaser.Scene {
       hud.switchContentScene("GalaxyMapScene");
       return;
     }
+
+    // Phaser reuses this scene instance every quarter. Drop handles that are
+    // only created conditionally, so layout never reads last quarter's widgets.
+    this.plStreakBadge = undefined;
+    this.continueButton = undefined;
+    this.continueRing = undefined;
+    this.resultsButton = undefined;
 
     // Auto-save after each completed turn so the player can resume later
     autoSave(state);
@@ -687,10 +698,15 @@ export class TurnReportScene extends Phaser.Scene {
     // Prominent non-mutating Continue CTA. It only navigates; the turn has
     // already been advanced by TurnSimulator before this report was opened.
     if (!state.gameOver) {
+      this.continueRing = this.add
+        .rectangle(0, 0, CONTINUE_BTN_WIDTH + 8, CONTINUE_BTN_HEIGHT + 8)
+        .setOrigin(0, 0)
+        .setStrokeStyle(2, theme.colors.accent, 0.85)
+        .setDepth(19);
       this.continueButton = new Button(this, {
-        x: L.mainContentLeft + L.mainContentWidth / 2 - 110,
+        x: L.mainContentLeft + (L.mainContentWidth - CONTINUE_BTN_WIDTH) / 2,
         y: this.continueButtonY(L),
-        width: 220,
+        width: CONTINUE_BTN_WIDTH,
         height: CONTINUE_BTN_HEIGHT,
         label: `Continue to ${formatTurnShort(state.turn)} ▶`,
         testId: "btn-report-continue",
@@ -821,7 +837,6 @@ export class TurnReportScene extends Phaser.Scene {
     const history = state.rankHistory ?? [];
     const prevRank =
       history.length >= 2 ? history[history.length - 2] : undefined;
-    const leaderScore = rankings[0]?.score ?? 0;
 
     const card = this.add.container(0, 0).setDepth(10);
     const bg = this.add
@@ -830,7 +845,7 @@ export class TurnReportScene extends Phaser.Scene {
       .setStrokeStyle(1, theme.colors.accent, 0.55);
     card.add(bg);
     const title = this.add
-      .text(8, 5, `Race Standings · ${formatStandingsChipText(standings)}`, {
+      .text(8, 5, `Race Standings · ${formatStandingsChip(standings)}`, {
         fontSize: "11px",
         fontFamily: theme.fonts.caption.family,
         color: colorToString(theme.colors.accent),
@@ -839,35 +854,20 @@ export class TurnReportScene extends Phaser.Scene {
     card.add(title);
 
     const rows: typeof this.standingsRows = [];
-    rankings.forEach((r, i) => {
-      const y = 20 + i * 15;
+    buildStandingsLines(rankings, prevRank).forEach((line, i) => {
+      const y = STANDINGS_HEADER_H + i * STANDINGS_ROW_H;
       const swatch = this.add
-        .rectangle(10, y + 6, 7, 7, getCompanyColor(r.companyId))
-        .setAngle(r.isPlayer ? 0 : 45)
+        .rectangle(12, y + 7, 8, 8, getCompanyColor(line.companyId))
+        .setAngle(line.isPlayer ? 0 : 45)
         .setDepth(11);
-      const delta = r.isPlayer ? formatRankDelta(prevRank, r.rank) : "";
-      // #1's margin is computed against the best *other* company (works for a
-      // rival leader too) and is shared by every tied #1 row (`r.rank === 1`,
-      // not the row index): a tie at #1 reads "tied lead" rather than "+0".
-      const gap = formatStandingsRowGap(
-        r.rank,
-        standings.leadOverSecond,
-        leaderScore,
-        r.score,
-      );
       const text = this.add
-        .text(
-          20,
-          y,
-          `${r.isPlayer ? "★" : "◆"} #${r.rank} ${r.name.slice(0, 16)}  ${gap}${delta ? ` ${delta}` : ""}`,
-          {
-            fontSize: "10px",
-            fontFamily: theme.fonts.caption.family,
-            color: colorToString(
-              r.isPlayer ? theme.colors.accent : theme.colors.text,
-            ),
-          },
-        )
+        .text(22, y, line.text, {
+          fontSize: "12px",
+          fontFamily: theme.fonts.caption.family,
+          color: colorToString(
+            line.isPlayer ? theme.colors.accent : theme.colors.text,
+          ),
+        })
         .setDepth(11);
       card.add([swatch, text]);
       rows.push({ swatch, text });
@@ -875,14 +875,12 @@ export class TurnReportScene extends Phaser.Scene {
 
     this.standingsCard = card;
     this.standingsBg = bg;
-    this.standingsTitle = title;
     this.standingsRows = rows;
   }
 
   /**
-   * Position the Race Standings card in the lower-right of the Financials
-   * panel, above the Continue CTA, and size its background to the row count.
-   * Hides the card when the panel is too small to host it without overlap.
+   * Fit the Race Standings card into the Financials panel, or hide it when the
+   * panel is too small. Runs on every layout pass, whichever tab is open.
    */
   private relayoutStandingsCard(
     L: ReturnType<typeof getLayout>,
@@ -890,22 +888,28 @@ export class TurnReportScene extends Phaser.Scene {
     panelH: number,
     continueTop: number,
   ): void {
-    if (!this.standingsCard || !this.standingsBg) return;
-    const rowCount = this.standingsRows.length;
-    const naturalH = 22 + rowCount * 15 + 4;
-    const cardW = Math.min(300, Math.floor(L.mainContentWidth * 0.46));
-    // Bottom stays clear of the Continue button row and the panel edge.
-    const maxBottom = Math.min(panelY + panelH - 10, continueTop - 8);
-    const cardY = maxBottom - naturalH;
-    const minY = panelY + 34; // below the panel title underline
-    const visible = naturalH <= 140 && cardY >= minY;
-    this.standingsCard.setVisible(visible);
-    if (!visible) return;
-    const cardX = L.mainContentLeft + L.mainContentWidth - cardW - 12;
-    this.standingsCard.setPosition(cardX, cardY);
-    this.standingsBg.setSize(cardW, naturalH);
-    this.standingsTitle?.setText(
-      `Race Standings · ${formatStandingsChipText(getStandings(gameStore.getState()))}`,
+    // Last financial line (panel-local Y), so the card never covers a value.
+    const lastLineY = this.plStreakBadge ? this.plStreakRowY : this.plNetRowY;
+    const slot = placeStandingsCard({
+      rowCount: this.standingsRows.length,
+      panelX: L.mainContentLeft,
+      panelY,
+      panelW: L.mainContentWidth,
+      panelH,
+      continueTop,
+      contentBottom: panelY + lastLineY + 24,
+    });
+    this.standingsFits = slot !== null;
+    if (slot) {
+      this.standingsCard?.setPosition(slot.x, slot.y);
+      this.standingsBg?.setSize(slot.width, slot.height);
+    }
+    this.syncStandingsVisibility();
+  }
+
+  private syncStandingsVisibility(): void {
+    this.standingsCard?.setVisible(
+      this.standingsFits && this.activeTab === "financials",
     );
   }
 
@@ -914,8 +918,9 @@ export class TurnReportScene extends Phaser.Scene {
     this.activeTab = tab;
 
     this.plPanel?.setVisible(tab === "financials");
-    this.standingsCard?.setVisible(tab === "financials");
+    this.syncStandingsVisibility();
     this.continueButton?.setVisible(tab === "financials");
+    this.continueRing?.setVisible(tab === "financials");
     this.routePanel?.setVisible(tab === "routes");
     this.routeTableFrame?.setVisible(tab === "routes");
     this.aiPanel?.setVisible(tab === "rivals");
@@ -1024,13 +1029,13 @@ export class TurnReportScene extends Phaser.Scene {
     // Game-over button (below active panel).
     this.resultsButton?.setPosition(L.gameWidth / 2 - 80, panelY + panelH + 8);
     const continueY = this.continueButtonY(L);
-    this.continueButton?.setPosition(
-      L.mainContentLeft + L.mainContentWidth / 2 - 110,
-      continueY,
-    );
+    const continueX =
+      L.mainContentLeft + (L.mainContentWidth - CONTINUE_BTN_WIDTH) / 2;
+    this.continueButton?.setPosition(continueX, continueY);
+    this.continueRing?.setPosition(continueX - 4, continueY - 4);
     // Fit the Race Standings card into the Financials panel above the CTA
     // (the card is built once; resize must re-place it inside bounds).
-    this.relayoutStandingsCard(L, panelY, panelH, continueY);
+    this.relayoutStandingsCard(L, panelY, panelH, continueY - 4);
   }
 
   /**
@@ -1041,8 +1046,8 @@ export class TurnReportScene extends Phaser.Scene {
   private continueButtonY(L: ReturnType<typeof getLayout>): number {
     const panelY = L.contentTop + TR_TAB_H;
     const panelH = L.contentHeight - TR_TAB_H;
-    const lowest = panelY + panelH - CONTINUE_BTN_HEIGHT - 6;
-    const tickerSafe = L.hudBottomBarTop - CONTINUE_BTN_HEIGHT - 6;
+    const lowest = panelY + panelH - CONTINUE_BTN_HEIGHT - 10;
+    const tickerSafe = L.hudBottomBarTop - CONTINUE_BTN_HEIGHT - 10;
     return Math.min(lowest, tickerSafe);
   }
 }

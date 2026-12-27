@@ -12,7 +12,7 @@ const COMPANY_COLORS: readonly number[] = [
   0xff9d3e, // orange
   0xff6dc8, // hot pink
   0x77ffe6, // teal
-  0xffe066, // amber
+  0xa8ff3e, // lime (amber read as the player's gold)
   0x9bc4ff, // sky blue
   0xc0a07a, // tan
 ];

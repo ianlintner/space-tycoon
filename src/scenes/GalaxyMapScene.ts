@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { resolveHQMarkers, buildHQMarkersKey } from "./galaxy2d/hqMarkers.ts";
+import { buildCompanyLegendKey } from "./companyLegendKey.ts";
 import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
 import { getCompanyColor } from "./galaxy2d/companyColors.ts";
 import { gameStore } from "../data/GameStore.ts";
@@ -185,7 +186,7 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.lastHyperlanesRef = state.hyperlanes ?? null;
     this.lastBorderPortsRef = state.borderPorts ?? null;
     this.lastHqMarkerKey = buildHQMarkersKey(state);
-    this.lastLegendKey = this.buildLegendKey(state);
+    this.lastLegendKey = buildCompanyLegendKey(state);
 
     // Create the shared tooltip before building markers so attachments work.
     this.mapTooltip = new Tooltip(this, { showDelay: 400, maxWidth: 280 });
@@ -302,7 +303,7 @@ export class GalaxyMapScene extends Phaser.Scene {
 
       // Keep the company legend (rank, route count, names) and the bottom
       // filter's cycle/label in sync with the latest rankings.
-      const legendKey = this.buildLegendKey(nextState);
+      const legendKey = buildCompanyLegendKey(nextState);
       if (legendKey !== this.lastLegendKey) {
         this.lastLegendKey = legendKey;
         this.refreshCompanyUi(nextState);
@@ -897,8 +898,10 @@ export class GalaxyMapScene extends Phaser.Scene {
     ];
     const labelForFilter = (id: string | null): string => {
       if (id === null) return "Filter: All Companies";
-      if (id === "player") return `Filter: ${state.companyName}`;
-      const co = state.aiCompanies.find((c) => c.id === id);
+      // Read live state: a replacement rival can join after this was built.
+      const live = gameStore.getState();
+      if (id === "player") return `Filter: ${live.companyName}`;
+      const co = live.aiCompanies.find((c) => c.id === id);
       return `Filter: ${co?.name ?? id}`;
     };
 
@@ -1158,32 +1161,13 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.refreshSidebar();
   }
 
-  /** Cheap key over everything the legend (rank / route count / name) reads. */
-  private buildLegendKey(state: GameState): string {
-    return JSON.stringify({
-      n: state.companyName,
-      ai: state.aiCompanies.map((c) => [
-        c.id,
-        c.name,
-        c.cash,
-        c.reputation,
-        c.totalCargoDelivered,
-        c.activeRoutes.length,
-      ]),
-      pr: state.activeRoutes.length,
-      c: state.cash,
-      u: state.unlockedEmpireIds.length,
-    });
-  }
-
   /**
    * After a route is created from the map (RouteBuilder callback), the store's
    * stateChanged subscriber may not fire for our own scene sync — so refresh
    * the legend rank/route counts and the company controls explicitly.
    */
   private syncLegendAfterRouteChange(state: GameState): void {
-    this.lastLegendKey = this.buildLegendKey(state);
-    this.lastHqMarkerKey = buildHQMarkersKey(state);
+    this.lastLegendKey = buildCompanyLegendKey(state);
     this.refreshCompanyUi(state);
   }
 

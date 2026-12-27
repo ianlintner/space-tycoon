@@ -152,6 +152,14 @@ describe("leaderMargin", () => {
         ranking({ score: 1000, rank: 1 }),
       ]),
     ).toBe(0);
+    // A third company far behind does not turn the tie into a lead.
+    expect(
+      leaderMargin([
+        ranking({ score: 1000, rank: 1 }),
+        ranking({ score: 1000, rank: 1 }),
+        ranking({ score: 400, rank: 3 }),
+      ]),
+    ).toBe(0);
     expect(leaderMargin([ranking({ score: 1000 })])).toBe(0);
     expect(leaderMargin([])).toBe(0);
   });

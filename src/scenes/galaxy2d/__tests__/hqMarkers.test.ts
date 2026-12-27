@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { GameState } from "../../../data/types.ts";
 import { AIPersonality } from "../../../data/types.ts";
-import { resolveHQMarkers } from "../hqMarkers.ts";
+import { resolveHQMarkers, shortCompanyName } from "../hqMarkers.ts";
 
 function makeAI(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -148,6 +148,23 @@ describe("resolveHQMarkers", () => {
     expect(new Set(markers.map((m) => m.systemId)).size).toBe(3);
   });
 
+  it("never lets a first-route origin take another rival's homeworld", () => {
+    // "a" has no homeworld and trades out of p-b, which is "b"'s homeworld.
+    // The homeworld is the stronger claim even though "a" sorts first.
+    const rivals = [
+      makeAI("a", {
+        empireId: "empire-a",
+        activeRoutes: [{ originPlanetId: "p-b" }],
+      }),
+      makeAI("b", { empireId: "empire-b", homeworldPlanetId: "p-b" }),
+    ];
+    for (const order of [rivals, [...rivals].reverse()]) {
+      const markers = resolveHQMarkers(stateWith(order));
+      expect(markers.find((m) => m.companyId === "b")?.systemId).toBe("s-b");
+      expect(markers.find((m) => m.companyId === "a")?.systemId).toBe("s-a");
+    }
+  });
+
   it("never drops a rival while a free system exists (both input orders)", () => {
     const rivals = [
       makeAI("a", { empireId: "empire-a", homeworldPlanetId: "p-a" }),
@@ -190,5 +207,19 @@ describe("resolveHQMarkers", () => {
     const markers = resolveHQMarkers(state);
     expect(markers.filter((m) => !m.isPlayer)).toHaveLength(2);
     expect(new Set(markers.map((m) => m.systemId)).size).toBe(3);
+  });
+});
+
+describe("shortCompanyName", () => {
+  it("keeps names that fit and drops whole words from longer ones", () => {
+    expect(shortCompanyName("Solaris-Lumen")).toBe("Solaris-Lumen");
+    expect(shortCompanyName("Drakon Worldwide")).toBe("Drakon Worldwide");
+    expect(shortCompanyName("Stellar Shipping Co.")).toBe("Stellar Shipping");
+    expect(shortCompanyName("Lumen Heavy Industries")).toBe("Lumen Heavy");
+    expect(shortCompanyName("Tessera Prime & Atlas")).toBe("Tessera Prime");
+  });
+
+  it("caps a single very long word", () => {
+    expect(shortCompanyName("Intergalacticmegafreight")).toHaveLength(20);
   });
 });
