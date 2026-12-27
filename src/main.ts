@@ -830,9 +830,12 @@ function resizeGameToViewport(): void {
 
   const size = calculateGameSize(calcW, calcH);
   updateLayout(size.width, size.height);
-  activeGame.scale.resize(size.width, size.height);
+  // setGameSize, not resize: in FIT mode resize() keeps the aspect ratio the
+  // game booted with (the window's), so a differently shaped container showed
+  // the whole game squashed sideways between two empty bars.
+  activeGame.scale.setGameSize(size.width, size.height);
   // Force Phaser to recompute the FIT-scaled display rect against the new
-  // parent box. scale.resize alone doesn't always refresh the layout when
+  // parent box. setGameSize alone doesn't always refresh the layout when
   // the virtual size happens to round to the previous value but the
   // container's aspect changed (e.g., entering Mac fullscreen on a 16:10.4
   // panel after sizing on a 16:9 window).

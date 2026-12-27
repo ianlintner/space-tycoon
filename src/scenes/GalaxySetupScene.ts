@@ -9,7 +9,11 @@ import {
   getLayout,
   attachReflowHandler,
 } from "../ui/index.ts";
-import { applyClippingMask, fitTextWithEllipsis } from "@spacebiz/ui";
+import {
+  applyClippingMask,
+  fitTextWithEllipsis,
+  measureText,
+} from "@spacebiz/ui";
 import { planetTypeName } from "../data/planetNames.ts";
 import { gameStore } from "../data/GameStore.ts";
 import { createNewGame } from "../game/NewGameSetup.ts";
@@ -70,6 +74,13 @@ interface LastSetupChoice {
 }
 let lastSetupChoice: LastSetupChoice | null = null;
 
+/** Below this virtual height (phone landscape is 450) the stacked layout has no
+ * room for the cards, which then covered the Launch button. */
+const COMPACT_MAX_HEIGHT = 600;
+/** 60 virtual px plus the button's 16px padded hit zone stays >=44 CSS px
+ * even when the 568x320 virtual-size clamp drops the FIT scale to ~0.59. */
+const COMPACT_LAUNCH_HEIGHT = 60;
+
 export class GalaxySetupScene extends Phaser.Scene {
   private seed = 0;
   private nameIndex = 0;
@@ -98,6 +109,18 @@ export class GalaxySetupScene extends Phaser.Scene {
   private configW = 0;
   private cardsTopY = 0;
   private cardsBottomY = 0;
+  /** Short screens stack the cards in their own column beside the settings. */
+  private compact = false;
+  /** Geometry of the settings column, kept so preset text changes can reflow
+   * the Shape row without rebuilding every card. */
+  private settingsGeometry: {
+    rightX: number;
+    fieldX: number;
+    rightW: number;
+    fieldW: number;
+    rowTop: number;
+    goalY: number;
+  } | null = null;
 
   // ── Layout-dependent fields kept for reflow ──
   private mainPanel!: GlassPanel;
@@ -461,19 +484,28 @@ export class GalaxySetupScene extends Phaser.Scene {
     const theme = getTheme();
     const L = getLayout();
 
+    this.compact = L.gameHeight < COMPACT_MAX_HEIGHT;
+    const compact = this.compact;
+
     // Centered setup panel — recompute geometry from current viewport.
-    const panelW = Math.min(780, L.gameWidth - 60);
-    const panelH = Math.min(640, L.gameHeight - 60);
+    const panelW = compact
+      ? Math.min(960, L.gameWidth - 32)
+      : Math.min(780, L.gameWidth - 60);
+    const panelH = compact
+      ? L.gameHeight - 20
+      : Math.min(640, L.gameHeight - 60);
     const panelX = Math.floor((L.gameWidth - panelW) / 2);
     const panelY = Math.floor((L.gameHeight - panelH) / 2);
     this.mainPanel.setPosition(panelX, panelY);
     this.mainPanel.setSize(panelW, panelH);
 
     const pad = theme.spacing.lg;
-    const contentTop = panelY + 30 + pad; // 30 = GlassPanel GLASS_TITLE_HEIGHT
+    const contentTop = panelY + 30 + (compact ? theme.spacing.sm : pad); // 30 = GlassPanel GLASS_TITLE_HEIGHT
+    // Compact: settings on the left, starting systems on the right.
+    const settingsW = compact ? Math.floor(panelW * 0.54) : panelW;
 
     // ── CEO portrait geometry ──
-    const portraitSize = 120;
+    const portraitSize = compact ? 80 : 120;
     this.portraitDiameter = portraitSize;
     const portraitAreaW = portraitSize + pad * 2;
     const portraitCenterX = panelX + pad + portraitSize / 2;
@@ -518,8 +550,8 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     // ── Right column geometry ──
     const rightX = panelX + portraitAreaW + pad;
-    const rightW = panelW - portraitAreaW - pad * 2;
-    const labelW = 90;
+    const rightW = settingsW - portraitAreaW - pad * 2;
+    const labelW = compact ? 68 : 90;
     const fieldX = rightX + labelW;
     const fieldW = Math.min(200, rightW - labelW);
     const rowH = 44;
@@ -538,7 +570,7 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     // Length row.
     this.lengthFieldLabel.setPosition(rightX, rowY + 6);
-    const presetBtnH = 32;
+    const presetBtnH = compact ? 40 : 32;
     const presetBtnCount = PRESET_OPTIONS.length;
     const totalPresetW = rightW - labelW;
     const presetGap = 6;
@@ -555,46 +587,93 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       const desc = this.presetDescriptions[idx];
       if (desc) {
-        // Real glyph measurement keeps "25 quarters" inside its own column
-        // instead of running into the neighbouring preset caption.
-        desc.setText(
-          fitTextWithEllipsis(
+        // Measure the real glyphs instead of guessing a fixed width: at
+        // 568x320 the shortened form is the only one that fits without
+        // turning "25 quarters" into "quarte…".
+        const maxW = Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4));
+        const short = description.replace(" quarters", " qtrs");
+        const caption =
+          measureText(
             this,
             description,
-            Math.max(24, presetBtnW - 4),
             theme.fonts.caption.family,
             theme.fonts.caption.size,
-          ),
-        );
+          ).width <= maxW
+            ? description
+            : measureText(
+                  this,
+                  short,
+                  theme.fonts.caption.family,
+                  theme.fonts.caption.size,
+                ).width <= maxW
+              ? short
+              : fitTextWithEllipsis(
+                  this,
+                  description,
+                  maxW,
+                  theme.fonts.caption.family,
+                  theme.fonts.caption.size,
+                );
+        desc.setText(caption);
         desc.setPosition(btnX + presetBtnW / 2, rowY + presetBtnH + 6);
       }
     });
 
-    this.goalLabel.setPosition(fieldX, rowY + presetBtnH + 24);
-    this.goalLabel.setSize(totalPresetW, 20);
+    const goalY = rowY + presetBtnH + 24;
+    this.settingsGeometry = {
+      rightX,
+      fieldX,
+      rightW,
+      fieldW,
+      rowTop: rowY,
+      goalY,
+    };
+    this.applyGoalText(goalY, compact);
+    this.layoutShapeRow();
 
-    rowY += rowH + 46; // room for descriptions + the goal line
+    rowY += rowH + (compact ? 68 : 46); // room for descriptions + the goal line
 
-    // Shape row.
-    this.shapeFieldLabel.setPosition(rightX, rowY + 6);
-    this.shapeDropdown.setPosition(fieldX, rowY + 2);
-    this.shapeDropdown.setSize(fieldW, 32);
+    // Shape row is positioned from the measured goal bounds by
+    // layoutShapeRow() above — never from a fixed offset that can overlap a
+    // three-line goal at small viewports.
 
     rowY += rowH + theme.spacing.md;
 
     // ── Starting system header ──
-    this.selectStartingLabel.setPosition(panelX + pad, rowY);
-
-    this.configX = panelX;
-    this.configW = panelW;
-    this.cardsTopY = rowY + 28;
-    this.cardsBottomY = panelY + panelH - 100;
+    if (compact) {
+      this.selectStartingLabel.setPosition(
+        panelX + settingsW + pad,
+        contentTop,
+      );
+      this.configX = panelX + settingsW;
+      this.configW = panelW - settingsW;
+      this.cardsTopY = contentTop + 24;
+      this.cardsBottomY = panelY + panelH - theme.spacing.sm;
+    } else {
+      this.selectStartingLabel.setPosition(panelX + pad, rowY);
+      this.configX = panelX;
+      this.configW = panelW;
+      this.cardsTopY = rowY + 28;
+      this.cardsBottomY = panelY + panelH - 100;
+    }
 
     // Rebuild starting-system cards at the new geometry.
     this.buildSystemCards();
 
     // ── Launch button ──
     const launchW = 220;
+    if (compact) {
+      const launchY =
+        panelY + panelH - theme.spacing.sm - COMPACT_LAUNCH_HEIGHT;
+      this.launchButton.setPosition(panelX + pad, launchY);
+      this.launchButton.setSize(launchW, COMPACT_LAUNCH_HEIGHT);
+      const boxX = panelX + pad + launchW + pad + 8;
+      const boxY = launchY + COMPACT_LAUNCH_HEIGHT / 2;
+      this.tutorialCheckBox.setPosition(boxX, boxY);
+      this.tutorialCheckMark.setPosition(boxX, boxY);
+      this.tutorialCheckLabel.setPosition(boxX + 14, boxY);
+      return;
+    }
     this.launchButton.setPosition(
       panelX + (panelW - launchW) / 2,
       panelY + panelH - 82,
@@ -607,6 +686,37 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.tutorialCheckBox.setPosition(checkX + 8, checkY);
     this.tutorialCheckMark.setPosition(checkX + 8, checkY);
     this.tutorialCheckLabel.setPosition(checkX + 22, checkY);
+  }
+
+  /** Set the goal line's text and wrap it within the settings column. */
+  private applyGoalText(goalY: number, compact: boolean): void {
+    const g = this.settingsGeometry;
+    if (!g) return;
+    const config = GAME_LENGTH_PRESETS[this.gamePreset];
+    this.goalLabel.setText(
+      formatGoalLine({
+        maxTurns: config.maxTurns,
+        companyCount: config.aiCompanyCount + 1,
+      }),
+    );
+    this.goalLabel.setPosition(compact ? g.rightX : g.fieldX, goalY);
+    if (compact) {
+      this.goalLabel.setWordWrapWidth(g.rightW, true);
+    } else {
+      this.goalLabel.setWordWrapWidth(null);
+      this.goalLabel.setSize(g.rightW - g.fieldX + g.rightX, 20);
+    }
+  }
+
+  /** Position the Shape row below the real (measured) goal text bounds. */
+  private layoutShapeRow(): void {
+    const g = this.settingsGeometry;
+    if (!g) return;
+    const goalBottom = this.goalLabel.y + this.goalLabel.height;
+    const shapeY = Math.max(g.rowTop + 112, goalBottom + getTheme().spacing.sm);
+    this.shapeFieldLabel.setPosition(g.rightX, shapeY + 6);
+    this.shapeDropdown.setPosition(g.fieldX, shapeY + 2);
+    this.shapeDropdown.setSize(g.fieldW, 32);
   }
 
   private regenerate(): void {
@@ -642,14 +752,9 @@ export class GalaxySetupScene extends Phaser.Scene {
       if (!btn) return;
       btn.setActive(preset === this.gamePreset);
     });
-    if (this.goalLabel) {
-      const config = GAME_LENGTH_PRESETS[this.gamePreset];
-      this.goalLabel.setText(
-        formatGoalLine({
-          maxTurns: config.maxTurns,
-          companyCount: config.aiCompanyCount + 1,
-        }),
-      );
+    if (this.goalLabel && this.settingsGeometry) {
+      this.applyGoalText(this.settingsGeometry.goalY, this.compact);
+      this.layoutShapeRow();
     }
   }
 
@@ -712,21 +817,27 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     const theme = getTheme();
 
-    const gap = 16;
+    const compact = this.compact;
+    const gap = compact ? 8 : 16;
     const count = this.startingOptions.length;
     const availW = this.configW - theme.spacing.lg * 2;
-    const cardW = Math.min(
-      240,
-      Math.floor((availW - gap * (count - 1)) / count),
-    );
-    const totalW = cardW * count + gap * (count - 1);
+    const availH = this.cardsBottomY - this.cardsTopY;
+    // Side by side normally; one full-width card per row on short screens.
+    const cardW = compact
+      ? availW
+      : Math.min(240, Math.floor((availW - gap * (count - 1)) / count));
+    const cardH = compact
+      ? Math.floor((availH - gap * (count - 1)) / count)
+      : Math.max(140, availH);
+    const totalW = compact ? cardW : cardW * count + gap * (count - 1);
     const startX = this.configX + (this.configW - totalW) / 2;
-    const cardsY = this.cardsTopY;
-    const cardH = Math.max(140, this.cardsBottomY - cardsY);
     const planets = this.currentState.galaxy.planets;
 
     this.startingOptions.forEach((system, index) => {
-      const cardX = startX + index * (cardW + gap);
+      const cardX = compact ? startX : startX + index * (cardW + gap);
+      const cardsY = compact
+        ? this.cardsTopY + index * (cardH + gap)
+        : this.cardsTopY;
       const systemPlanets = planets.filter((p) => p.systemId === system.id);
 
       // Card panel with title
@@ -745,7 +856,7 @@ export class GalaxySetupScene extends Phaser.Scene {
       const infoX = cardX + theme.spacing.md;
       const infoRight = cardX + cardW - theme.spacing.md;
       const textMaxW = infoRight - infoX;
-      const infoY = cardsY + 30 + theme.spacing.md; // 30 = GlassPanel GLASS_TITLE_HEIGHT
+      const infoY = cardsY + 30 + (compact ? 6 : theme.spacing.md); // 30 = GlassPanel GLASS_TITLE_HEIGHT
 
       const countLabel = new Label(this, {
         x: infoX,
@@ -806,7 +917,8 @@ export class GalaxySetupScene extends Phaser.Scene {
         listY += Math.max(lineH, pLabel.height + 2);
         shown++;
       }
-      if (shown < systemPlanets.length) {
+      // With no room for any planet the "Planets: N" row already says it all.
+      if (shown < systemPlanets.length && !(compact && shown === 0)) {
         const moreLabel = new Label(this, {
           x: infoX,
           y: listY,
