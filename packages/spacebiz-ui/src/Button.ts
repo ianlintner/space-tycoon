@@ -3,6 +3,7 @@ import { getTheme, colorToString, lerpColor } from "./Theme.ts";
 import { playUiSfx } from "./UiSound.ts";
 import { autoButtonWidth, fitTextWithEllipsis } from "./TextMetrics.ts";
 import { registerWidget, slugifyLabel } from "./WidgetHooks.ts";
+import { touchSize } from "./TouchTarget.ts";
 import {
   FocusManager,
   createFocusRing,
@@ -65,8 +66,16 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
   private idleShimmerTween: Phaser.Tweens.Tween | null = null;
   private focusManager: FocusManager | null = null;
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
-  private readonly hitPaddingX = 10;
-  private readonly hitPaddingY = 8;
+  private readonly baseHitPaddingX = 10;
+  private readonly baseHitPaddingY = 8;
+
+  /** Padded hit-zone size. Art keeps its authored size; only touch grows. */
+  private hitSize(w: number, h: number): { width: number; height: number } {
+    return {
+      width: w + this.baseHitPaddingX * 2,
+      height: Math.max(touchSize(h + this.baseHitPaddingY * 2), h),
+    };
+  }
 
   constructor(scene: Phaser.Scene, config: ButtonConfig) {
     super(scene, config.x, config.y);
@@ -98,13 +107,9 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     this.onClickFn = config.onClick;
     this.setSize(width, height);
 
+    const hit = this.hitSize(width, height);
     this.hitZone = scene.add
-      .zone(
-        config.x + width / 2,
-        config.y + height / 2,
-        width + this.hitPaddingX * 2,
-        height + this.hitPaddingY * 2,
-      )
+      .zone(config.x + width / 2, config.y + height / 2, hit.width, hit.height)
       .setOrigin(0.5);
 
     this.syncHitZonePosition();
@@ -171,11 +176,12 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
       isVisible: () => this.visible,
       getBounds: () => {
         const m = this.getWorldTransformMatrix();
+        const hit = this.hitSize(this.widthPx, this.heightPx);
         return {
-          x: m.tx,
-          y: m.ty,
-          width: this.widthPx,
-          height: this.heightPx,
+          x: m.tx + (this.widthPx - hit.width) / 2,
+          y: m.ty + (this.heightPx - hit.height) / 2,
+          width: hit.width,
+          height: hit.height,
         };
       },
     });
@@ -448,10 +454,8 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     this.label?.setPosition(width / 2, height / 2);
     this.focusRing?.setSize(width, height);
     if (this.hitZone) {
-      this.hitZone.setSize(
-        width + this.hitPaddingX * 2,
-        height + this.hitPaddingY * 2,
-      );
+      const hit = this.hitSize(width, height);
+      this.hitZone.setSize(hit.width, hit.height);
       this.syncHitZonePosition();
     }
     return this;

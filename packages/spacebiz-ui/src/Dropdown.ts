@@ -6,6 +6,7 @@ import {
   createFocusRing,
   type Focusable,
 } from "./foundation/FocusManager.ts";
+import { touchSize } from "./TouchTarget.ts";
 
 export interface DropdownOption {
   label: string;
@@ -107,9 +108,19 @@ export class Dropdown
       .setOrigin(0, 0.5);
     this.add(this.arrow);
 
-    // Interactive hit area on the whole dropdown
+    // Interactive hit area on the whole dropdown. On phone layouts the hit
+    // zone extends past the art so the 28px-tall filter is a 44 CSS px tap
+    // target; neighbouring dropdowns have 8px gaps, so the extra padding does
+    // not make them overlap.
+    const hitW = this.widthPx;
+    const hitH = touchSize(this.heightPx);
     this.bg.setInteractive(
-      new Phaser.Geom.Rectangle(0, 0, this.widthPx, this.heightPx),
+      new Phaser.Geom.Rectangle(
+        -(hitW - this.widthPx) / 2,
+        -(hitH - this.heightPx) / 2,
+        hitW,
+        hitH,
+      ),
       Phaser.Geom.Rectangle.Contains,
     );
     if (this.bg.input) {

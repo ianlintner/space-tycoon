@@ -2,6 +2,7 @@ import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
 import { playUiSfx } from "./UiSound.ts";
 import { applyClippingMask } from "./MaskUtils.ts";
+import { touchSize } from "./TouchTarget.ts";
 
 export interface ColumnDef {
   key: string;
@@ -64,7 +65,7 @@ export class DataTable extends Phaser.GameObjects.Container {
   private scrollY = 0;
   private maxScroll = 0;
   private tableConfig: DataTableConfig;
-  private rowHeight = 32;
+  private rowHeight = touchSize(32);
   private headerHeight = 36;
   private sortKey: string | null = null;
   private sortAsc = true;
@@ -552,6 +553,9 @@ export class DataTable extends Phaser.GameObjects.Container {
 
     let yCursor = 0;
     const effectiveWidths = this.computeEffectiveWidths();
+    // Row art grows on phone layouts for finger-sized targets; keep cell
+    // content vertically centred within that taller row.
+    const cellTop = Math.max(8, (this.rowHeight - theme.fonts.body.size) / 2);
 
     sortedRows.forEach((row, i) => {
       const rowTop = yCursor;
@@ -578,7 +582,11 @@ export class DataTable extends Phaser.GameObjects.Container {
           const iconKey = col.iconFn(raw, row);
           if (iconKey && this.scene.textures.exists(iconKey)) {
             const icon = this.scene.add
-              .image(x + 8 + iconSize / 2, rowTop + 8 + iconSize / 2, iconKey)
+              .image(
+                x + 8 + iconSize / 2,
+                rowTop + cellTop + iconSize / 2,
+                iconKey,
+              )
               .setDisplaySize(iconSize, iconSize)
               .setTint(
                 (col.iconTintFn ? col.iconTintFn(raw, row) : null) ??
@@ -590,7 +598,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           }
         }
 
-        const text = this.scene.add.text(cellTextX, rowTop + 8, display, {
+        const text = this.scene.add.text(cellTextX, rowTop + cellTop, display, {
           fontSize: `${theme.fonts.body.size}px`,
           fontFamily: theme.fonts.body.family,
           color: colorToString(color ?? theme.colors.text),

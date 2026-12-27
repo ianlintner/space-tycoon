@@ -7,6 +7,7 @@ import {
   Label,
   getTheme,
   getLayout,
+  touchSize,
   attachReflowHandler,
 } from "../ui/index.ts";
 import {
@@ -438,10 +439,22 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     // ── Tutorial skip checkbox ──
     const tutorialDisabled = !!localStorage.getItem("sft-tutorial-disabled");
+    const checkHit = touchSize(16);
     this.tutorialCheckBox = this.add
       .rectangle(0, 0, 16, 16, 0x000000, 0)
       .setStrokeStyle(1, theme.colors.textDim)
-      .setInteractive({ useHandCursor: true });
+      .setInteractive(
+        new Phaser.Geom.Rectangle(
+          (16 - checkHit) / 2,
+          (16 - checkHit) / 2,
+          checkHit,
+          checkHit,
+        ),
+        Phaser.Geom.Rectangle.Contains,
+      );
+    if (this.tutorialCheckBox.input) {
+      this.tutorialCheckBox.input.cursor = "pointer";
+    }
     this.tutorialCheckMark = new Label(this, {
       x: 0,
       y: 0,

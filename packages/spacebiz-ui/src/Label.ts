@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
+import { isTouchLayout } from "./TouchTarget.ts";
 
 export type LabelStyle = "display" | "heading" | "body" | "caption" | "value";
 
@@ -17,10 +18,17 @@ export class Label extends Phaser.GameObjects.Text {
   constructor(scene: Phaser.Scene, config: LabelConfig) {
     const theme = getTheme();
     const fontConfig = theme.fonts[config.style ?? "body"];
+    // Phone-landscape FIT scaling is ~0.76: a 13px caption renders at 9.9 CSS
+    // px. Lift captions to 16 virtual px (>=12 CSS px) so next-step prompts
+    // and HUD readouts stay readable without changing desktop typography.
+    const fontSize =
+      config.style === "caption" && isTouchLayout()
+        ? Math.max(fontConfig.size, 16)
+        : fontConfig.size;
     const color = config.color ?? theme.colors.text;
 
     super(scene, config.x, config.y, config.text, {
-      fontSize: `${fontConfig.size}px`,
+      fontSize: `${fontSize}px`,
       fontFamily: fontConfig.family,
       color: colorToString(color),
       wordWrap: config.maxWidth ? { width: config.maxWidth } : undefined,
