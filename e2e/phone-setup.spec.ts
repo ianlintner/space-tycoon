@@ -184,6 +184,7 @@ const setupTexts = (page: Page): Promise<TextRect[]> =>
   });
 
 for (const viewport of [
+  { width: 750, height: 342 },
   { width: 844, height: 390 },
   { width: 568, height: 320 },
 ]) {
@@ -222,6 +223,16 @@ for (const viewport of [
         texts.filter((t) => t.text.includes("…")).map((t) => t.text),
         `${preset}: no truncated setup text`,
       ).toEqual([]);
+      const captions = texts
+        .filter((t) => /^\d+ (quarters|qtrs)$/.test(t.text))
+        .sort((a, b) => a.x - b.x);
+      expect(captions.length, "one caption per length preset").toBe(3);
+      for (let i = 1; i < captions.length; i++) {
+        expect(
+          captions[i - 1].x + captions[i - 1].width,
+          `${preset}: "${captions[i - 1].text}" overlaps "${captions[i].text}"`,
+        ).toBeLessThanOrEqual(captions[i].x);
+      }
     }
   });
 }

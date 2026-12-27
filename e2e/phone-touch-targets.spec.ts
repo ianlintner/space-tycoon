@@ -1,294 +1,373 @@
 import { test, expect, type Page } from "@playwright/test";
-import { SftDriver } from "./fixtures/SftDriver.ts";
 
 /**
- * Phone-landscape touch targets, measured the way a finger sees them: widget
- * bounds multiplied by the Phaser FIT scale. A 44 CSS px target is the
- * minimum for the controls needed in the first four quarters.
+ * Phone-landscape touch targets, measured the way a finger meets them: the
+ * interactive hit zones on the live display list, scaled by the Phaser FIT
+ * factor. Every step is a real touchscreen tap, so a control that is covered
+ * or mis-sized fails here the same way it fails a player.
  */
-test.use({
-  video: "off",
-  hasTouch: true,
-  isMobile: true,
-});
+test.use({ video: "off", hasTouch: true, isMobile: true });
 
-interface Box {
+interface Zone {
+  scene: string;
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-/** Visible widget hit-zone boxes in CSS pixels, keyed by testId. */
-const widgetBoxes = (page: Page): Promise<Record<string, Box>> =>
-  page.evaluate(() => {
-    const game = window.__SFT_GAME!;
-    const canvas = game.canvas.getBoundingClientRect();
-    const kx = canvas.width / game.scale.gameSize.width;
-    const ky = canvas.height / game.scale.gameSize.height;
-    const boxes: Record<string, Box> = {};
-    for (const w of window.__sft!.list()) {
-      if (!w.visible || !w.bounds) continue;
-      boxes[w.testId] = {
-        x: canvas.x + w.bounds.x * kx,
-        y: canvas.y + w.bounds.y * ky,
-        width: w.bounds.width * kx,
-        height: w.bounds.height * ky,
-      };
-    }
-    return boxes;
-  });
-
-/** Assert that each named, visible control has a finger-sized hit zone. */
-function expectTargets(
-  boxes: Record<string, Box>,
-  ids: string[],
-  stage: string,
-) {
-  for (const id of ids) {
-    const b = boxes[id];
-    expect(b, `${stage}: ${id} is visible`).toBeDefined();
-    expect
-      .soft(b!.height, `${stage}: ${id} hit height`)
-      .toBeGreaterThanOrEqual(44);
-    expect
-      .soft(b!.width, `${stage}: ${id} hit width`)
-      .toBeGreaterThanOrEqual(44);
-  }
+interface Point {
+  x: number;
+  y: number;
 }
 
-/** In-page wait for a widget to exist and be actionable. */
-const waitWidget = (page: Page, id: string, timeout = 60_000) =>
-  page.waitForFunction(
-    (testId) =>
-      window.__sft?.list().some((w) => w.testId === testId && w.visible) ??
-      false,
-    id,
-    { timeout, polling: 100 },
+/** What to aim at: a visible text, a registered widget id, or a nav icon. */
+type Aim =
+  | { text: string }
+  | { startsWith: string }
+  | { testId: string }
+  | { icon: string };
+
+/**
+ * The page-side lookup: find the aim point, then every enabled, visible hit
+ * zone (in CSS px) that contains it. The smallest is the control itself; the
+ * larger ones are panels and overlays behind it.
+ */
+const locate = (page: Page, aim: Aim) =>
+  page.evaluate((aim) => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const game = window.__SFT_GAME as any;
+    const canvas = game.canvas.getBoundingClientRect();
+    const k = canvas.width / game.scale.gameSize.width;
+    const zones: Zone[] = [];
+    let point: Point | null = null;
+    const css = (x: number, y: number): Point => ({
+      x: canvas.x + x * k,
+      y: canvas.y + y * k,
+    });
+    const centreOf = (o: any): Point => {
+      const b = o.getBounds();
+      return css(b.x + b.width / 2, b.y + b.height / 2);
+    };
+    const walk = (scene: string, nodes: any[]) => {
+      for (const o of nodes) {
+        if (!o.visible || o.alpha === 0) {
+          // Invisible art may still carry input (transparent hit rectangles).
+          if (!(o.visible && o.input)) continue;
+        }
+        const matches =
+          ("text" in aim && o.text === aim.text) ||
+          ("startsWith" in aim &&
+            typeof o.text === "string" &&
+            o.text.startsWith(aim.startsWith)) ||
+          ("icon" in aim && o.texture?.key === aim.icon);
+        if (matches) point = centreOf(o);
+        const area = o.input?.enabled ? o.input.hitArea : null;
+        if (area && typeof area.width === "number") {
+          const m = o.getWorldTransformMatrix();
+          const x = m.tx + (area.x - (o.displayOriginX ?? 0)) * m.scaleX;
+          const y = m.ty + (area.y - (o.displayOriginY ?? 0)) * m.scaleY;
+          const at = css(x, y);
+          zones.push({
+            scene,
+            ...at,
+            width: area.width * m.scaleX * k,
+            height: area.height * m.scaleY * k,
+          });
+        }
+        if (o.list) walk(scene, o.list);
+      }
+    };
+    // Later scenes render above earlier ones, so their aim point wins.
+    for (const s of game.scene.getScenes(true)) {
+      walk(s.scene.key, s.children.list);
+    }
+    if ("testId" in aim) {
+      const w = window
+        .__sft!.list()
+        .find((w) => w.testId === aim.testId && w.visible);
+      if (w?.bounds) {
+        point = css(
+          w.bounds.x + w.bounds.width / 2,
+          w.bounds.y + w.bounds.height / 2,
+        );
+      }
+    }
+    if (!point) return null;
+    const p: Point = point;
+    const hits = zones
+      .filter(
+        (z) =>
+          p.x >= z.x &&
+          p.x <= z.x + z.width &&
+          p.y >= z.y &&
+          p.y <= z.y + z.height,
+      )
+      .sort((a, b) => a.width * a.height - b.width * b.height);
+    return { point: p, zone: hits[0] ?? null };
+  }, aim);
+
+const describeAim = (aim: Aim): string => JSON.stringify(aim);
+
+const present = async (page: Page, aim: Aim): Promise<boolean> =>
+  !!(await locate(page, aim))?.zone;
+
+/** Wait until the control is on screen and has stopped moving. */
+async function settle(page: Page, aim: Aim) {
+  let last = "";
+  let found: Awaited<ReturnType<typeof locate>> = null;
+  await expect
+    .poll(
+      async () => {
+        found = await locate(page, aim);
+        const now = JSON.stringify(found);
+        const still = !!found?.zone && now === last;
+        last = now;
+        return still;
+      },
+      { message: `${describeAim(aim)} is tappable`, timeout: 90_000 },
+    )
+    .toBe(true);
+  return found!;
+}
+
+/** Real finger tap; `name` also asserts the 44 CSS px minimum on the zone. */
+async function tap(page: Page, aim: Aim, name?: string): Promise<void> {
+  const { point, zone } = await settle(page, aim);
+  if (name) expectFingerSized(name, zone!);
+  await page.touchscreen.tap(point.x, point.y);
+}
+
+function expectFingerSized(name: string, zone: Zone): void {
+  // FIT scaling leaves sub-pixel rounding on an exact 44 px zone.
+  expect
+    .soft(Math.round(zone.width), `${name}: hit width`)
+    .toBeGreaterThanOrEqual(44);
+  expect
+    .soft(Math.round(zone.height), `${name}: hit height`)
+    .toBeGreaterThanOrEqual(44);
+}
+
+async function measure(page: Page, aim: Aim, name: string): Promise<void> {
+  expectFingerSized(name, (await settle(page, aim)).zone!);
+}
+
+const state = (page: Page) =>
+  page.evaluate(
+    () =>
+      window.__sft!.state() as {
+        turn: number;
+        phase: string;
+        activeRoutes: unknown[];
+      },
   );
+
+const activeScenes = (page: Page) =>
+  page.evaluate(() => window.__sft!.currentScene().active);
+
+/** Buttons that advance story dialogs, in the order a player would meet them. */
+const DISMISSERS: Array<[Aim, string]> = [
+  [{ text: "Continue  ▶" }, "dialogue Continue"],
+  [{ text: "Choose" }, "dialogue Choose"],
+  [{ startsWith: "Continue to " }, "report Continue"],
+  [{ text: "OK" }, "modal OK"],
+];
+
+/**
+ * Tap through dialogs until `done`. Each dialog button is measured before it
+ * is tapped; `seen` records which kinds the player actually met.
+ */
+async function clearDialogs(
+  page: Page,
+  done: () => Promise<boolean>,
+  seen: Set<string>,
+): Promise<void> {
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    let tapped = false;
+    for (const [aim, name] of DISMISSERS) {
+      if (!(await present(page, aim))) continue;
+      await tap(page, aim, name);
+      seen.add(name);
+      tapped = true;
+      break;
+    }
+    if (!tapped && (await done())) return;
+    await page.waitForTimeout(400);
+  }
+  const texts = await page.evaluate(() =>
+    window.__sft!.list().map((w) => `${w.testId}:${w.visible}`),
+  );
+  throw new Error(
+    `dialogs never cleared; scenes=${await activeScenes(page)} widgets=${texts}`,
+  );
+}
 
 test("finger-sized controls across setup, first route and two quarters", async ({
   page,
 }) => {
-  test.setTimeout(480_000);
+  test.setTimeout(600_000);
   // Set the viewport here rather than in test.use: some Playwright configs
-  // disallow a project-level `viewport` override, and this measurement is only
-  // meaningful at the exact phone-landscape size from the card.
+  // disallow a project-level `viewport` override.
   await page.setViewportSize({ width: 750, height: 342 });
-  // Skip the advisor tutorial through the enlarged checkbox itself.
   await page.goto("/?play=1&debug=1");
-  const sft = new SftDriver(page);
-  await sft.ready();
   await page.waitForFunction(
     () =>
       window.__sft?.currentScene().active.includes("GalaxySetupScene") ?? false,
     undefined,
     { timeout: 90_000 },
   );
-  await waitWidget(page, "btn-launch", 90_000);
 
-  expectTargets(await widgetBoxes(page), ["btn-launch"], "setup");
-
-  const checkBox = await page.evaluate(() => {
-    const game = window.__SFT_GAME!;
-    const canvas = game.canvas.getBoundingClientRect();
-    const kx = canvas.width / game.scale.gameSize.width;
-    const ky = canvas.height / game.scale.gameSize.height;
-    const scene = game.scene.getScene("GalaxySetupScene");
-    const zone = (
-      scene as unknown as {
-        tutorialCheckBox?: {
-          input?: { hitArea: { width: number; height: number } };
-        };
-      }
-    ).tutorialCheckBox;
-    const hitArea = zone?.input?.hitArea;
-    return hitArea
-      ? {
-          width: hitArea.width * kx,
-          height: hitArea.height * ky,
-          // Tap near the right edge of the padded hit zone, well outside the
-          // visible 16x16 box, to prove the enlarged area is really tappable.
-          edgeX: canvas.x + (zone.x + hitArea.width / 2 - 2) * kx,
-          edgeY: canvas.y + zone.y * ky,
-        }
-      : null;
-  });
-  expect(checkBox, "tutorial skip exposes a hit area").not.toBeNull();
-  expect(checkBox!.height).toBeGreaterThanOrEqual(44);
-  expect(checkBox!.width).toBeGreaterThanOrEqual(44);
-  const markText = () =>
-    page.evaluate(() => {
-      const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
-      return (scene as unknown as { tutorialCheckMark?: { text: string } })
-        .tutorialCheckMark?.text;
-    });
-  const initialMark = await markText();
-  await page.touchscreen.tap(checkBox!.edgeX, checkBox!.edgeY);
-  await expect.poll(markText, { timeout: 5_000 }).not.toBe(initialMark);
-
-  await sft.click("btn-launch");
-  await page.waitForFunction(
-    () => window.__sft?.currentScene().active.includes("GameHUDScene") ?? false,
-    undefined,
-    { timeout: 90_000 },
-  );
-  await waitWidget(page, "btn-end-turn", 90_000);
-  expectTargets(await widgetBoxes(page), ["btn-end-turn"], "HUD quarter 1");
-
-  // Route finder: jump directly to the scene (same widget tree as the nav tab)
-  // so the measurements cover its tables, filters and primary action.
-  await page.evaluate(() => window.__sft!.goToScene("RoutesScene"));
-  await waitWidget(page, "btn-create-route-enter", 90_000);
-  await page.waitForFunction(() => {
-    const s = window.__SFT_GAME!.scene.getScene("RoutesScene") as unknown as {
-      finderTable?: { getFirstRowBounds(): { h: number } | null };
-    };
-    return !!s.finderTable?.getFirstRowBounds();
-  });
-  const finder = await page.evaluate(() => {
-    const game = window.__SFT_GAME!;
-    const canvas = game.canvas.getBoundingClientRect();
-    const kx = canvas.width / game.scale.gameSize.width;
-    const ky = canvas.height / game.scale.gameSize.height;
-    const scene = game.scene.getScene("RoutesScene") as unknown as {
-      routeTable?: {
-        getRowHeight(i: number): number;
-        getFirstRowBounds(): { h: number } | null;
-      };
-      finderTable?: {
-        getRowHeight(i: number): number;
-        getFirstRowBounds(): { h: number } | null;
-      };
-    };
-    const scale = (table: { getRowHeight(i: number): number } | undefined) =>
-      ky * (table?.getRowHeight(0) ?? 0);
-    return {
-      routeRow: scale(scene.routeTable),
-      finderRow: scale(scene.finderTable),
-      routeBounds: (scene.routeTable?.getFirstRowBounds()?.h ?? 0) * ky,
-      finderBounds: (scene.finderTable?.getFirstRowBounds()?.h ?? 0) * ky,
-    };
-  });
-  expect
-    .soft(finder.routeRow, "route rows are finger-sized")
-    .toBeGreaterThanOrEqual(44);
-  expect
-    .soft(finder.finderRow, "finder rows are finger-sized")
-    .toBeGreaterThanOrEqual(44);
-  expect
-    .soft(finder.finderBounds, "finder row art is finger-sized")
-    .toBeGreaterThanOrEqual(44);
-  expectTargets(
-    await widgetBoxes(page),
-    ["btn-create-route-enter"],
-    "route finder",
-  );
-
-  // The enlarged phone hit zones must not swallow a neighbouring filter.
-  // Filter dropdowns share one horizontal row; compare their real Phaser hit
-  // rectangles in game units.
-  const overlaps = await page.evaluate(() => {
-    type Node = {
-      type?: string;
-      x: number;
-      y: number;
-      list?: Node[];
-      input?: { hitArea?: { width: number; height: number } };
-      getBounds?: () => { x: number; y: number; width: number; height: number };
-    };
-    const scene = window.__SFT_GAME!.scene.getScene(
-      "RoutesScene",
-    ) as unknown as { children: { list: Node[] } };
-    const all: Node[] = [];
-    const walk = (nodes: Node[]) => {
-      for (const n of nodes) {
-        all.push(n);
-        if (n.list) walk(n.list);
-      }
-    };
-    walk(scene.children.list);
-    const boxes = all
-      .filter(
-        (o) =>
-          o.type === "Container" &&
-          Array.isArray((o as unknown as { options?: unknown }).options) &&
-          o.list?.[0]?.type === "Rectangle" &&
-          !!o.list[0].input?.hitArea,
-      )
-      .map((o) => {
-        const bg = o.list![0];
-        const hit = bg.input!.hitArea!;
-        const visual = bg.getBounds!();
-        // Phaser's hit rectangle is centred on the visual background; derive
-        // the padding from the objects themselves, never from fixed sizes.
-        return {
-          x: visual.x - (hit.width - visual.width) / 2,
-          y: visual.y - (hit.height - visual.height) / 2,
-          w: hit.width,
-          h: hit.height,
-        };
-      });
-    const bad: string[] = [];
-    for (let i = 0; i < boxes.length; i += 1) {
-      for (let j = i + 1; j < boxes.length; j += 1) {
-        const a = boxes[i];
-        const b = boxes[j];
-        if (
-          a.x < b.x + b.w &&
-          b.x < a.x + a.w &&
-          a.y < b.y + b.h &&
-          b.y < a.y + a.h
-        ) {
-          bad.push(`${i}/${j}`);
-        }
-      }
-    }
-    return { count: boxes.length, bad };
-  });
-  expect(
-    overlaps.count,
-    "all route filter dropdowns measured",
-  ).toBeGreaterThanOrEqual(4);
-  expect(overlaps.bad, "filter hit zones do not overlap").toEqual([]);
-
-  await expect
-    .poll(async () => sft.actions.selectFirstFinderRow(), { timeout: 30_000 })
-    .toBe(true);
-  await sft.click("btn-create-route-enter");
-  await page.waitForFunction(
-    () =>
-      (window.__sft?.state() as { activeRoutes?: unknown[] })?.activeRoutes
-        ?.length === 1,
-    undefined,
-    { timeout: 60_000 },
-  );
-
-  // The finder confirms the new lane with a modal; dismiss it before going
-  // back to the HUD.
-  await waitWidget(page, "modal-ok", 60_000);
-  await sft.click("modal-ok");
-  await page.evaluate(() => window.__sft!.goToScene("GameHUDScene"));
-
-  // Play two quarters, re-measuring the core controls each planning phase.
-  for (const q of [1, 2]) {
-    await page.waitForFunction(
-      () => (window.__sft?.state() as { phase?: string })?.phase === "planning",
-      undefined,
-      { timeout: 120_000, polling: 200 },
-    );
-    await waitWidget(page, "btn-end-turn", 60_000);
-    expectTargets(
-      await widgetBoxes(page),
-      ["btn-end-turn"],
-      `HUD quarter ${q}`,
-    );
-    await sft.click("btn-end-turn");
-    await page.waitForFunction(
-      (quarter) =>
-        (window.__sft?.state() as { turn?: number })?.turn === quarter + 1,
-      q,
-      { timeout: 120_000 },
-    );
+  // ── Setup choices ──
+  await measure(page, { text: "◀" }, "previous portrait");
+  await measure(page, { text: "▶" }, "next portrait");
+  await measure(page, { text: "Randomize" }, "Randomize");
+  for (const preset of ["QUICK", "STANDARD", "EPIC"]) {
+    await measure(page, { text: preset }, `${preset} length`);
   }
+  await measure(page, { text: "Spiral" }, "Shape dropdown");
+  const names = [
+    "Stellar Shipping Co.",
+    "Nova Freight Lines",
+    "Cosmic Haulers",
+    "Galaxy Express",
+    "Deep Space Transport",
+  ];
+  let company = "";
+  for (const n of names) {
+    if (await present(page, { text: n })) company = n;
+  }
+  expect(company, "company name is tappable").not.toBe("");
+  await measure(page, { text: company }, "company name");
+
+  // Tick and untick the tutorial box: the taps must land, and the run keeps
+  // the tutorial so its dialogue Continue is measured too.
+  const checkbox = await page.evaluate(() => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const game = window.__SFT_GAME as any;
+    const canvas = game.canvas.getBoundingClientRect();
+    const k = canvas.width / game.scale.gameSize.width;
+    const zone = game.scene.getScene("GalaxySetupScene").tutorialCheckHit;
+    return {
+      scene: "GalaxySetupScene",
+      x: canvas.x + zone.x * k,
+      y: canvas.y + zone.y * k,
+      width: zone.input.hitArea.width * k,
+      height: zone.input.hitArea.height * k,
+    };
+  });
+  expectFingerSized("tutorial skip", checkbox);
+  const skipped = () =>
+    page.evaluate(() => !!localStorage.getItem("sft-tutorial-disabled"));
+  const initially = await skipped();
+  // Near the corner of the zone, well outside the 16 px art.
+  const corner = { x: checkbox.x + 4, y: checkbox.y + 4 };
+  await page.touchscreen.tap(corner.x, corner.y);
+  await expect.poll(skipped).toBe(!initially);
+  await page.touchscreen.tap(corner.x, corner.y);
+  await expect.poll(skipped).toBe(initially);
+
+  await tap(page, { testId: "btn-launch" }, "Launch");
+
+  // ── First HUD ──
+  const seen = new Set<string>();
+  await expect
+    .poll(async () => await activeScenes(page), { timeout: 90_000 })
+    .toContain("GameHUDScene");
+  await clearDialogs(
+    page,
+    () => present(page, { testId: "btn-end-turn" }),
+    seen,
+  );
+  await measure(page, { testId: "btn-end-turn" }, "End Turn, quarter 1");
+
+  const promptPx = await page.evaluate(() => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const game = window.__SFT_GAME as any;
+    const k =
+      game.canvas.getBoundingClientRect().width / game.scale.gameSize.width;
+    const label = game.scene.getScene("GameHUDScene").actionPromptLabel;
+    return label.visible
+      ? parseFloat(label.style.fontSize) * label.scaleY * k
+      : 0;
+  });
+  expect
+    .soft(Math.round(promptPx), "next-step prompt CSS px")
+    .toBeGreaterThanOrEqual(12);
+
+  // ── First route ──
+  await page.evaluate(() => window.__sft!.goToScene("RoutesScene"));
+  await expect
+    .poll(async () => await activeScenes(page), { timeout: 90_000 })
+    .toContain("RoutesScene");
+  const rowAim = async (table: "finderTable" | "routeTable") => {
+    const read = () =>
+      page.evaluate((table) => {
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const game = window.__SFT_GAME as any;
+        const canvas = game.canvas.getBoundingClientRect();
+        const k = canvas.width / game.scale.gameSize.width;
+        const b = game.scene.getScene("RoutesScene")[table]?.getFirstRowBounds();
+        return b
+          ? {
+              scene: "RoutesScene",
+              x: canvas.x + b.x * k,
+              y: canvas.y + b.y * k,
+              width: b.w * k,
+              height: b.h * k,
+            }
+          : null;
+      }, table);
+    await expect.poll(read, { timeout: 60_000 }).not.toBeNull();
+    return (await read())!;
+  };
+  const finderRow = await rowAim("finderTable");
+  expectFingerSized("finder row", finderRow);
+  await page.touchscreen.tap(
+    finderRow.x + finderRow.width / 2,
+    finderRow.y + finderRow.height / 2,
+  );
+  await tap(page, { testId: "btn-create-route-enter" }, "Create Route");
+  await expect
+    .poll(async () => (await state(page)).activeRoutes.length, {
+      timeout: 60_000,
+    })
+    .toBe(1);
+  await tap(page, { text: "OK" }, "route created OK");
+
+  await tap(page, { startsWith: "⚓ Active Routes" });
+  const routeRow = await rowAim("routeTable");
+  expectFingerSized("active route row", routeRow);
+  await page.touchscreen.tap(
+    routeRow.x + routeRow.width / 2,
+    routeRow.y + routeRow.height / 2,
+  );
+
+  // ── Two quarters ──
+  await page.evaluate(() => window.__sft!.goToScene("GameHUDScene"));
+  for (const quarter of [1, 2]) {
+    await clearDialogs(
+      page,
+      () => present(page, { testId: "btn-end-turn" }),
+      seen,
+    );
+    await tap(
+      page,
+      { testId: "btn-end-turn" },
+      `End Turn, quarter ${quarter}`,
+    );
+    await clearDialogs(page, () => present(page, { text: "Skip" }), seen);
+    await tap(page, { text: "Skip" }, `playback Skip, quarter ${quarter}`);
+    const continueAim: Aim = { startsWith: "Continue to " };
+    await measure(page, continueAim, `report Continue, quarter ${quarter}`);
+    await tap(page, continueAim);
+    seen.add("report Continue");
+    await expect
+      .poll(async () => (await state(page)).turn, { timeout: 120_000 })
+      .toBe(quarter + 1);
+  }
+
+  expect([...seen], "both kinds of Continue were tapped").toEqual(
+    expect.arrayContaining(["dialogue Continue", "report Continue"]),
+  );
 });

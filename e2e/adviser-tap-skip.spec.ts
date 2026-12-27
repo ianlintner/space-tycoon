@@ -10,6 +10,8 @@ import { test, expect } from "./fixtures/sft.ts";
  * per-character timer.
  */
 
+test.use({ hasTouch: true });
+
 type QAWindow = {
   __sft?: {
     actions: { newGame(seed?: number): Promise<void> };
@@ -69,12 +71,16 @@ test("adviser body tap skips the typewriter without calling the private method",
     const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "GameHUDScene",
     ) as {
+      time: { paused: boolean };
       adviserPanel: {
         showSingle(text: string, tone: string): void;
         openDrawer(): void;
         setSize(w: number, h: number): void;
       };
     };
+    // Hold the scene clock so the typewriter cannot finish by itself: only
+    // the tap can complete the label.
+    hud.time.paused = true;
     hud.adviserPanel.showSingle(text, "alert");
     hud.adviserPanel.openDrawer();
     hud.adviserPanel.setSize(220, 0);
@@ -96,42 +102,28 @@ test("adviser body tap skips the typewriter without calling the private method",
   });
   expect(before.fullText).toBe(TAUNT);
 
-  // Emit the same public pointerdown event a real tap on the panel body
-  // produces. This is the handler's documented click-to-skip path.
-  await page.evaluate(() => {
-    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-      "GameHUDScene",
-    ) as {
-      adviserPanel: { hitZone: { emit(event: "pointerdown"): void } };
+  // A real finger tap at the centre of the panel body's hit zone.
+  const point = await page.evaluate(() => {
+    const game = window.__SFT_GAME!;
+    const hud = game.scene.getScene("GameHUDScene") as unknown as {
+      adviserPanel: {
+        hitZone: { getBounds(): { centerX: number; centerY: number } };
+      };
     };
-    hud.adviserPanel.hitZone.emit("pointerdown");
+    const b = hud.adviserPanel.hitZone.getBounds();
+    const canvas = game.canvas.getBoundingClientRect();
+    const k = canvas.width / game.scale.gameSize.width;
+    return { x: canvas.x + b.centerX * k, y: canvas.y + b.centerY * k };
   });
+  const label = () =>
+    page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as { adviserPanel: { msgLabel: { text: string } } };
+      return hud.adviserPanel.msgLabel.text;
+    });
+  expect(await label(), "still incomplete just before the tap").not.toBe(TAUNT);
+  await page.touchscreen.tap(point.x, point.y);
 
-  await expect
-    .poll(
-      async () =>
-        page.evaluate(() => {
-          const hud = (
-            window as unknown as QAWindow
-          ).__SFT_GAME!.scene.getScene("GameHUDScene") as {
-            adviserPanel: {
-              msgLabel: { text: string };
-              fullText: string;
-            };
-          };
-          return hud.adviserPanel.msgLabel.text === hud.adviserPanel.fullText;
-        }),
-      { timeout: 10_000 },
-    )
-    .toBe(true);
-
-  const after = await page.evaluate(() => {
-    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-      "GameHUDScene",
-    ) as {
-      adviserPanel: { msgLabel: { text: string } };
-    };
-    return hud.adviserPanel.msgLabel.text;
-  });
-  expect(after).toBe(TAUNT);
+  await expect.poll(label, { timeout: 10_000 }).toBe(TAUNT);
 });
