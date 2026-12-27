@@ -500,8 +500,11 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       const p = hud.adviserPanel;
       return {
         text: p.msgLabel.text,
-        // An empty label means the drawer was cleared: nothing left to type.
-        typed: ["", p.fullText].includes(p.msgLabel.text),
+        // Only the fully typed message proves the typewriter finished. An
+        // empty label is the frame before the first character is written;
+        // accepting it let this poll pass instantly and raced the assertion
+        // below against a still-empty or partially typed label.
+        typed: p.fullText.length > 0 && p.msgLabel.text === p.fullText,
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
       };
