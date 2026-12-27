@@ -8,7 +8,10 @@ import type {
   GameState,
   GalaxyShape as GalaxyShapeT,
 } from "../../data/types.ts";
-import { GAME_LENGTH_PRESETS, isKnownGamePreset } from "../../data/constants.ts";
+import {
+  GAME_LENGTH_PRESETS,
+  isKnownGamePreset,
+} from "../../data/constants.ts";
 import { rankCompanies } from "../scoring/ScoreCalculator.ts";
 import { SimulationLogger } from "./SimulationLogger.ts";
 import type {

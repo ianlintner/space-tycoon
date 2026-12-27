@@ -415,9 +415,7 @@ export const GAME_LENGTH_PRESETS: Record<GamePreset, GamePresetConfig> = {
 // ── Nav Unlock Rules ───────────────────────────────────────────
 
 /** True when `value` is an own key of GAME_LENGTH_PRESETS (never inherited). */
-export function isKnownGamePreset(
-  value: unknown,
-): value is GamePreset {
+export function isKnownGamePreset(value: unknown): value is GamePreset {
   return (
     typeof value === "string" &&
     Object.prototype.hasOwnProperty.call(GAME_LENGTH_PRESETS, value)

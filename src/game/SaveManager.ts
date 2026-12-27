@@ -1,7 +1,7 @@
 import { gameStore } from "../data/GameStore.ts";
 import type { GameState, TechState } from "../data/types.ts";
 import { EMPTY_DIPLOMACY_STATE } from "../data/types.ts";
-import { SAVE_VERSION } from "../data/constants.ts";
+import { SAVE_VERSION, isKnownGamePreset } from "../data/constants.ts";
 import { initAdviserState } from "./adviser/AdviserEngine.ts";
 import { readItem, writeItem, removeItem } from "./storage/saveStorage.ts";
 
@@ -80,6 +80,12 @@ function migrateTechState(tech: TechState): TechState {
 /** Migrate older saves that lack newer fields. */
 export function migrateSave(state: GameState): GameState {
   let migrated = state;
+  // A save from before presets existed (or hand-edited with an unknown key)
+  // must not poison preset lookups: normalize anything that isn't a real
+  // preset id back to "standard".
+  if (!isKnownGamePreset(migrated.gameSize)) {
+    migrated = { ...migrated, gameSize: "standard" };
+  }
   if (!migrated.adviser) {
     migrated = { ...migrated, adviser: initAdviserState() };
   }

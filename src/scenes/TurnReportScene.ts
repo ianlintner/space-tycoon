@@ -802,7 +802,14 @@ export class TurnReportScene extends Phaser.Scene {
     const text = formatHalftimeBannerText(rank, of, gapToLeader, maxTurns);
     this.halftimeText = text;
     this.halftimeBg = this.add
-      .rectangle(0, 0, L.mainContentWidth - 16, 34, theme.colors.background, 0.94)
+      .rectangle(
+        0,
+        0,
+        L.mainContentWidth - 16,
+        34,
+        theme.colors.background,
+        0.94,
+      )
       .setStrokeStyle(2, theme.colors.warning, 0.9)
       .setDepth(28);
     this.halftimeLabel = this.add

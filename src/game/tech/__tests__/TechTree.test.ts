@@ -325,6 +325,16 @@ describe("Tech Tree System", () => {
       expect(getRPBreakdown(state).base).toBe(BASE_RP_PER_TURN);
     });
 
+    it("falls back to legacy base RP for missing/unknown/inherited gameSize", () => {
+      for (const bad of [undefined, "", "future-preset", "constructor"]) {
+        const state = createTestState({
+          gameSize: bad as unknown as GameState["gameSize"],
+        });
+        expect(calculateRPPerTurn(state), String(bad)).toBe(BASE_RP_PER_TURN);
+        expect(getRPBreakdown(state).base, String(bad)).toBe(BASE_RP_PER_TURN);
+      }
+    });
+
     it("adds RP from completed tech with addRPPerTurn effects (no cap)", () => {
       // intelligence_2b has addRPPerTurn value 1
       const state = createTestState({

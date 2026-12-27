@@ -53,7 +53,10 @@ describe("shouldShowHalftimeBanner", () => {
       ),
     ).toBe(true);
     expect(
-      shouldShowHalftimeBanner({ ...sprintRun, gameSize: "quick", maxTurns: 8 }, 5),
+      shouldShowHalftimeBanner(
+        { ...sprintRun, gameSize: "quick", maxTurns: 8 },
+        5,
+      ),
     ).toBe(true);
   });
 

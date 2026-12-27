@@ -253,4 +253,21 @@ describe("replaceBankruptCompanies — Sprint preset", () => {
     );
     expect(result[0].bankrupt).toBe(true);
   });
+
+  it("falls back to the legacy delay for missing/unknown/inherited gameSize", () => {
+    for (const bad of [undefined, "", "future-preset", "constructor"]) {
+      const state = makeState({
+        gameSize: bad as unknown as GameState["gameSize"],
+        turn: 3,
+      });
+      // 2 turns elapsed: unknown presets must not crash and must use the
+      // legacy 3-turn delay (still bankrupt at turn 3).
+      const result = replaceBankruptCompanies(
+        [makeBankruptCompany()],
+        state,
+        new SeededRNG(42),
+      );
+      expect(result[0].bankrupt, `gameSize=${String(bad)}`).toBe(true);
+    }
+  });
 });
