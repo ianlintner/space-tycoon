@@ -33,7 +33,7 @@ type QAWindow = {
     clickIfPresent(id: string): unknown;
     list(): WidgetInfo[];
     currentScene(): { active: string[] };
-    modalStack(): unknown[];
+    modalStack(): Array<{ key: string | null }>;
   };
   __SFT_GAME?: {
     scene: {
@@ -43,7 +43,10 @@ type QAWindow = {
   };
 };
 
+type Rect = { x0: number; x1: number; y0: number; y1: number };
+
 type MapSceneProbe = {
+  hqBadgeRects: Rect[];
   hqSprites: number;
   hqBadgesVisible: number;
   hqBadgeTexts: string[];
@@ -130,13 +133,38 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     );
     await page.waitForTimeout(300);
   };
-  const waitNoModal = () =>
-    page.waitForFunction(
+  const modalKeys = () =>
+    page.evaluate(
       () =>
-        ((window as unknown as QAWindow).__sft?.modalStack().length ?? 0) === 0,
-      undefined,
-      { timeout: 30_000, polling: 200 },
+        (window as unknown as QAWindow).__sft?.modalStack().map((m) => m.key) ??
+        [],
     );
+  /**
+   * Dismiss until the HUD reports nothing open and nothing queued. End Turn is
+   * driven through the HUD below, so a leftover modal (a dilemma's outcome
+   * card, say) would not block it the way it blocks a real pointer.
+   */
+  const clearDialogues = () =>
+    expect
+      .poll(
+        async () => {
+          await dismissDialogue();
+          return page.evaluate(() => {
+            const w = window as unknown as QAWindow;
+            const hud = w.__SFT_GAME?.scene.getScene("GameHUDScene") as {
+              drainingDialogues: boolean;
+              rdIntroPending: boolean;
+            };
+            return (
+              hud.drainingDialogues ||
+              hud.rdIntroPending ||
+              w.__sft!.modalStack().length > 0
+            );
+          });
+        },
+        { timeout: 180_000, message: "all dialogues can be dismissed" },
+      )
+      .toBe(false);
   const waitScene = (key: string) =>
     page.waitForFunction(
       (k) =>
@@ -147,38 +175,76 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       { timeout: 120_000, polling: 200 },
     );
 
+  // Let boot finish first. Starting a game earlier leaves HUD textures missing
+  // and lets the late main menu start on top of the running game.
+  await waitScene("MainMenuScene");
   await page.evaluate(async () => {
     await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
+  });
+  // The setup screen rolls its own random seed. Pin it, so every run plays the
+  // same galaxy with the same rivals.
+  await waitScene("GalaxySetupScene");
+  await page.evaluate(() => {
+    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxySetupScene",
+    ) as { seed: number; nameIndex: number };
+    setup.seed = 4242;
+    setup.nameIndex = 0;
   });
   await page.evaluate(() =>
     (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
   );
   await dismissDialogue();
 
-  // Seed ONE real player route so the map screenshot shows a player network.
-  // Same minimal shape layout-bounds.spec.ts uses to let End Turn run.
-  await page.evaluate(async () => {
+  // Give the player ONE route from the homeworld to the nearest other system, so
+  // the map has a player network to draw. (Two planets of the same system
+  // would be a valid route with no line on the map.)
+  const seeded = await page.evaluate(async () => {
     const mod = await import("/src/data/GameStore.ts");
     const st = mod.gameStore.getState();
-    const [a, b] = st.galaxy.planets;
-    if (!a || !b) return;
+    const planets = st.galaxy.planets;
+    const home = planets.find((p) => p.id === st.homeworldPlanetId);
+    if (!home) return false;
+    // Nearest other system in the home empire that has a planet, by lanes.
+    const empireOf = new Map(st.galaxy.systems.map((x) => [x.id, x.empireId]));
+    const queue = [home.systemId];
+    const seen = new Set(queue);
+    let destination: (typeof planets)[number] | undefined;
+    while (queue.length > 0 && !destination) {
+      const here = queue.shift()!;
+      for (const lane of st.hyperlanes ?? []) {
+        if (lane.systemA !== here && lane.systemB !== here) continue;
+        const next = lane.systemA === here ? lane.systemB : lane.systemA;
+        if (seen.has(next)) continue;
+        if (empireOf.get(next) !== empireOf.get(home.systemId)) continue;
+        seen.add(next);
+        queue.push(next);
+        destination ??= planets.find((p) => p.systemId === next);
+      }
+    }
+    if (!destination) return false;
     mod.gameStore.update({
       activeRoutes: [
         {
           id: "e2e-sprint-route",
-          originPlanetId: a.id,
-          destinationPlanetId: b.id,
+          originPlanetId: home.id,
+          destinationPlanetId: destination.id,
           distance: 1,
           cargoType: "food",
         },
       ],
     });
+    return true;
   });
+  expect(seeded, "the home empire has another system to trade with").toBe(
+    true,
+  );
   await page.waitForTimeout(250);
 
   // Advance four real turns. Each end-turn runs the full simulation path and
   // leaves us on TurnReportScene; Continue returns to GalaxyMapScene.
   const endTurn = async () => {
+    await clearDialogues();
     const ended = await page.evaluate(() => {
       const game = (window as unknown as QAWindow).__SFT_GAME;
       const hud = game?.scene.getScene("GameHUDScene") as {
@@ -190,65 +256,79 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
     expect(ended).toBe(true);
   };
-  // Software-WebGL CI runs a 1× quarter playback for ~40-60s; clicking the
-  // real Skip button (same as pace.spec) bounds the shard so the sibling
-  // specs on this worker are not starved. A `0` hand-off delay means the
-  // report opens on the same tick, so we also accept an already-open report.
-  // Under heavy CI/software-GL load the playback scene can take tens of
-  // seconds to draw its first frame (and thus register `btn-skip`), so poll in
-  // rounds and press Skip as soon as it appears instead of a one-shot wait.
+  // A software renderer can need tens of seconds to draw playback's first
+  // frame (and so to register `btn-skip`), so press the real Skip button as
+  // soon as it appears. The hand-off after Skip is immediate, so an already
+  // open report counts too.
   const finishPlayback = async () => {
-    const deadline = Date.now() + 300_000;
-    while (Date.now() < deadline) {
-      const onReport = await page.evaluate(() =>
-        (
-          (window as unknown as QAWindow).__sft?.currentScene().active ?? []
-        ).includes("TurnReportScene"),
-      );
-      if (onReport) return;
-      await page.evaluate(() =>
-        (window as unknown as QAWindow).__sft!.clickIfPresent("btn-skip"),
-      );
-      await page
-        .waitForFunction(
-          () =>
-            (
-              (window as unknown as QAWindow).__sft?.currentScene().active ?? []
-            ).includes("TurnReportScene") ||
-            ((window as unknown as QAWindow).__sft
-              ?.list()
-              .some((w) => w.testId === "btn-skip" && w.visible && w.enabled) ??
-              false),
-          undefined,
-          { timeout: 5_000, polling: 100 },
-        )
-        .catch(() => undefined);
-    }
-    await waitScene("TurnReportScene");
+    await page.waitForFunction(
+      () => {
+        const sft = (window as unknown as QAWindow).__sft;
+        if (!sft) return false;
+        if (sft.currentScene().active.includes("TurnReportScene")) return true;
+        sft.clickIfPresent("btn-skip");
+        return false;
+      },
+      undefined,
+      { timeout: 180_000, polling: 250 },
+    );
+  };
+  /**
+   * The report belongs to the player until they press Continue. Research
+   * unlocks on the same tick that opens the turn-3 report, and the R&D
+   * chief's intro used to pop up over it and jump to the research tree when
+   * closed. Give the HUD clock (not the wall clock, which outruns it on
+   * software GL) enough time for any such late modal to appear.
+   */
+  const expectReportStays = async () => {
+    const hudNow = () =>
+      page.evaluate(() => {
+        const hud = (
+          window as unknown as QAWindow
+        ).__SFT_GAME?.scene.getScene("GameHUDScene") as
+          | { time: { now: number } }
+          | undefined;
+        return hud?.time.now ?? 0;
+      });
+    const start = await hudNow();
+    await expect
+      .poll(async () => (await hudNow()) - start, { timeout: 60_000 })
+      .toBeGreaterThan(1_500);
+    expect(await active(), "the quarter report stays open").toContain(
+      "TurnReportScene",
+    );
+    expect(await modalKeys(), "nothing covers the quarter report").toEqual([]);
   };
   for (let i = 0; i < 4; i++) {
     await endTurn();
-    await dismissDialogue();
     await finishPlayback();
-    const cont = await page.evaluate(() =>
-      (window as unknown as QAWindow).__sft!.clickIfPresent(
-        "btn-report-continue",
-      ),
+    await expectReportStays();
+    await page.evaluate(() =>
+      (window as unknown as QAWindow).__sft!.click("btn-report-continue"),
     );
-    if (!cont) {
-      await page.evaluate(() =>
-        (window as unknown as QAWindow).__sft!.click("btn-report-continue"),
-      );
-    }
     await waitScene("GalaxyMapScene");
-    await dismissDialogue();
+    if (i === 1) {
+      // Turn 3: the R&D intro waited for Continue. It opens over the map now
+      // and leads to the research tree.
+      await page.waitForFunction(
+        () =>
+          (window as unknown as QAWindow)
+            .__sft!.modalStack()
+            .some((m) => m.key === "communication"),
+        undefined,
+        { timeout: 60_000, polling: 200 },
+      );
+      await dismissDialogue();
+      expect(await active()).toContain("TechTreeScene");
+    } else {
+      await dismissDialogue();
+    }
   }
 
   // A fifth end-turn puts the report at Q1 Y2 once state.turn is 6.
   await endTurn();
-  await dismissDialogue();
   await finishPlayback();
-  await waitNoModal();
+  await expectReportStays();
 
   const before = await state();
   expect(before?.turn).toBe(6);
@@ -333,11 +413,17 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     );
     const cont = visible.find((t) => t.text.includes("Continue to "));
     const tickerTop = gameH - 24;
+    const card = (
+      scene as unknown as {
+        standingsBg?: { getBounds(): { right: number } };
+      } | null
+    )?.standingsBg;
     return {
       standingsTexts: standings.map((t) => t.text),
       standingsMaxBottom: Math.max(0, ...standings.map((t) => t.y + t.h)),
       standingsMinX: Math.min(gameW, ...standings.map((t) => t.x)),
       standingsMaxX: Math.max(0, ...standings.map((t) => t.x + t.w)),
+      cardRight: card ? card.getBounds().right : 0,
       continueBottom: cont ? cont.y + cont.h : 0,
       continueX: cont?.x ?? 0,
       tickerTop,
@@ -354,18 +440,23 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     reportProbe.standingsTexts.filter((t) => /^[★◆] ?#\d /.test(t)).length,
     "Race Standings lists at least two companies",
   ).toBeGreaterThanOrEqual(2);
-  expect(
-    reportProbe.standingsTexts.some(
-      (t) => t.includes(" lead") || t.includes(" to #1") || t.includes("tied"),
-    ),
-    "Race Standings shows a leader margin or gap (not a blank/zero lead)",
-  ).toBe(true);
+  const leaders = reportProbe.standingsTexts.filter((t) => /^[★◆] #1 /.test(t));
+  expect(leaders.length, "someone is #1").toBeGreaterThanOrEqual(1);
+  for (const line of leaders) {
+    expect(line, "the leader's margin is real, whoever leads").toMatch(
+      leaders.length === 1 ? /\+§[\d,.]+[KM]? lead/ : /tied lead/,
+    );
+  }
   expect(
     reportProbe.standingsMaxBottom,
     "Race Standings card stays above the HUD ticker",
   ).toBeLessThanOrEqual(reportProbe.tickerTop);
   expect(
     reportProbe.standingsMaxX,
+    "Race Standings text stays inside its card",
+  ).toBeLessThanOrEqual(reportProbe.cardRight);
+  expect(
+    reportProbe.cardRight,
     "Race Standings card stays inside the 1280 viewport",
   ).toBeLessThanOrEqual(reportProbe.viewportMaxX);
   expect(
@@ -373,77 +464,66 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     "Continue CTA bottom must not spill into the HUD ticker strip",
   ).toBeLessThanOrEqual(reportProbe.tickerTop);
 
-  // ── Open Rex's drawer so the screenshot proves unclipped adviser text ───
-  const adviser = await page.evaluate(() => {
-    const game = (
-      window as unknown as {
-        __SFT_GAME?: {
-          scene: {
-            getScene(k: string): unknown;
-            getScenes(active: boolean): Array<{ scene: { key: string } }>;
-          };
-        };
-      }
-    ).__SFT_GAME;
-    const activeKeys =
-      game?.scene.getScenes(true).map((s) => s.scene.key) ?? [];
-    if (!activeKeys.includes("GameHUDScene")) return { opened: false };
-    const hud = game?.scene.getScene("GameHUDScene") as unknown as {
-      adviserPanel?: {
-        openDrawer?: () => void;
-        showMessage?: (m: unknown) => void;
-        showSingle?: (text: string, tone?: string) => void;
-        msgLabel?: { text: string; height: number };
-        panelHeight?: number;
-        contentHeight?: number;
-      };
-    };
-    const panel = hud?.adviserPanel;
-    if (!panel || typeof panel.openDrawer !== "function") {
-      return { opened: false };
-    }
-    // A multi-sentence rival taunt is what used to clip mid-sentence: seed one
-    // directly into the drawer so the capture exercises the wrapped path.
-    const taunt =
-      "Rival One just undercut your freight lane and poached two of your contracts. " +
-      "They are bragging about it on every open channel. Do something about it, or " +
-      "they will be the ones writing the history of this sector.";
-    if (typeof panel.showSingle === "function")
-      panel.showSingle(taunt, "rival");
-    panel.openDrawer?.();
-    return { opened: true, textLength: taunt.length };
-  });
-  if (adviser.opened) {
-    await page.waitForTimeout(700);
-    const clipping = await page.evaluate(() => {
-      const game = (
-        window as unknown as {
-          __SFT_GAME?: {
-            scene: { getScene(k: string): unknown };
-          };
-        }
-      ).__SFT_GAME;
-      const hud = game?.scene.getScene("GameHUDScene") as unknown as {
-        adviserPanel?: {
-          msgLabel?: { text: string; height: number };
-          panelHeight?: number;
-          contentHeight?: number;
-        };
-      };
-      const p = hud?.adviserPanel;
-      if (!p?.msgLabel) return { ok: true, detail: "no msgLabel" };
-      const h = p.msgLabel.height;
-      const room = p.contentHeight ?? p.panelHeight ?? Infinity;
-      return { ok: h <= room, h, room, text: p.msgLabel.text.slice(0, 40) };
-    });
-    expect(
-      clipping.ok,
-      `Rex's wrapped text must fit its panel (msgLabel h=${clipping.h} room=${clipping.room})`,
-    ).toBe(true);
-  }
-
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t1-report-q5.png"),
+  });
+
+  // ── Open Rex's drawer so the screenshot proves unclipped adviser text ───
+  // A multi-sentence rival taunt is what used to clip mid-sentence.
+  const taunt =
+    "Rival One just undercut your freight lane and poached two of your contracts. " +
+    "They are bragging about it on every open channel. Do something about it, or " +
+    "they will be the ones writing the history of this sector.";
+  await page.evaluate((text) => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as {
+      adviserPanel: {
+        showSingle(text: string, mood: string): void;
+        openDrawer(): void;
+        setSize(w: number, h: number): void;
+      };
+    };
+    hud.adviserPanel.showSingle(text, "alert");
+    hud.adviserPanel.openDrawer();
+    // The HUD does exactly this on every layout pass; it used to shrink the
+    // panel back to its minimum height with the long message still inside.
+    hud.adviserPanel.setSize(220, 0);
+  }, taunt);
+  const adviserText = () =>
+    page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as {
+        adviserPanel: {
+          msgLabel: { text: string; y: number; height: number };
+          panelHeight: number;
+        };
+      };
+      const p = hud.adviserPanel;
+      return {
+        text: p.msgLabel.text,
+        bottom: p.msgLabel.y + p.msgLabel.height,
+        panelHeight: p.panelHeight,
+      };
+    });
+  await expect
+    .poll(async () => (await adviserText()).text, { timeout: 90_000 })
+    .toBe(taunt);
+  const rex = await adviserText();
+  expect(
+    rex.bottom,
+    "Rex's full wrapped message fits inside his panel",
+  ).toBeLessThanOrEqual(rex.panelHeight);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t1-report-q5-rex.png"),
+  });
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { adviserPanel: { closeDrawer(): void } };
+    hud.adviserPanel.closeDrawer();
   });
 
   // ── Real pointer click on the Continue CTA ──────────────────────────────
@@ -477,17 +557,42 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   );
   await page.mouse.click(clickPoint.x, clickPoint.y);
   await waitScene("GalaxyMapScene");
-  // Rex can queue a direct transmission on the first map frame; clear any
-  // late-arriving dialogue before capturing the map state.
-  for (let i = 0; i < 8; i++) {
-    await dismissDialogue();
-    await page.waitForTimeout(200);
-  }
   const after = await state();
-  expect(after?.turn).toBe(before?.turn);
-  await dismissDialogue();
+  expect(after?.turn, "Continue does not advance the turn").toBe(before?.turn);
+  // Ambassador and rival messages follow the report; clear them all before
+  // capturing the map.
+  await clearDialogues();
 
   // ── Map visual acceptance ───────────────────────────────────────────────
+  // The map opens on the player's home system. Zoom out with the real mouse
+  // wheel, as a player would, until every company's HQ is in view.
+  const canvasBox = (await page.locator("canvas").first().boundingBox())!;
+  await page.mouse.move(
+    canvasBox.x + canvasBox.width * 0.6,
+    canvasBox.y + canvasBox.height * 0.8,
+  );
+  await expect
+    .poll(
+      async () => {
+        const hidden = await page.evaluate(() => {
+          const map = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+            "GalaxyMapScene",
+          ) as { view3D: { hqMarkerSprites: Array<{ visible: boolean }> } };
+          return map.view3D.hqMarkerSprites.filter((s) => !s.visible).length;
+        });
+        if (hidden > 0) await page.mouse.wheel(0, 120);
+        return hidden;
+      },
+      {
+        timeout: 90_000,
+        intervals: [400],
+        message: "zooming out brings every company HQ into view",
+      },
+    )
+    .toBe(0);
+  // Let the last zoom step draw before reading and capturing the map.
+  await page.waitForTimeout(800);
+
   const mapProbe: MapSceneProbe = await page.evaluate(() => {
     const game = (
       window as unknown as {
@@ -501,9 +606,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
         hqMarkerSprites?: Array<{ visible: boolean }>;
         hqBadgeLabels?: Array<{ visible: boolean; text: string }>;
         hqMarkerIsPlayer?: boolean[];
+        hqBadgeRects?: Rect[];
         routes?: { routeOwners?: string[] };
       };
-      sidebar?: { children?: { list: unknown[] } };
+      sidebar?: { list?: unknown[] };
     } | null;
     const v = scene?.view3D;
     const badges = (v?.hqBadgeLabels ?? []).filter((b) => b?.visible);
@@ -515,11 +621,12 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
         legendTexts.push(t.text);
       if (Array.isArray(t.list)) for (const c of t.list) visit(c);
     };
-    for (const c of scene?.sidebar?.children?.list ?? []) visit(c);
+    for (const c of scene?.sidebar?.list ?? []) visit(c);
     return {
       hqSprites: (v?.hqMarkerSprites ?? []).filter((s) => s?.visible).length,
       hqBadgesVisible: badges.length,
       hqBadgeTexts: badges.map((b) => b.text),
+      hqBadgeRects: (v?.hqBadgeRects ?? []).filter((r) => r.x1 > r.x0),
       playerHQ: (v?.hqMarkerIsPlayer ?? []).some(Boolean),
       routeOwners: [...(v?.routes?.routeOwners ?? [])],
       legendTexts,
@@ -528,7 +635,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   expect(
     mapProbe.hqSprites,
     "HQ markers are visible on the map",
-  ).toBeGreaterThanOrEqual(2);
+  ).toBeGreaterThanOrEqual(3);
   expect(mapProbe.playerHQ, "player HQ marker exists").toBe(true);
   expect(
     mapProbe.hqBadgeTexts.some((t) => t.includes("YOUR HQ")),
@@ -536,11 +643,18 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   ).toBe(true);
   expect(
     mapProbe.hqBadgeTexts.filter((t) => t.startsWith("◆")).length,
-    "at least one rival HQ tag visible",
-  ).toBeGreaterThanOrEqual(1);
+    "at least two rival HQ tags visible",
+  ).toBeGreaterThanOrEqual(2);
+  mapProbe.hqBadgeRects.forEach((a, i) => {
+    for (const b of mapProbe.hqBadgeRects.slice(i + 1)) {
+      const overlap =
+        a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      expect(overlap, "HQ badges never overprint each other").toBe(false);
+    }
+  });
   expect(
-    new Set(mapProbe.routeOwners).size,
-    "at least two distinct company networks are rendered",
+    new Set(mapProbe.routeOwners.filter((id) => id !== "player")).size,
+    "at least two distinct rival networks are rendered",
   ).toBeGreaterThanOrEqual(2);
   expect(
     mapProbe.routeOwners.includes("player"),
@@ -557,6 +671,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   // Mirror to the always-uploaded e2e/screenshots dir.
   for (const name of [
     "st-sprint-t1-report-q5.png",
+    "st-sprint-t1-report-q5-rex.png",
     "st-sprint-t1-map-q5.png",
   ]) {
     fs.copyFileSync(
