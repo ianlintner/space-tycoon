@@ -45,6 +45,10 @@ export function calculateGameSize(
   const safeW = screenW > 0 ? screenW : 1280;
   const safeH = screenH > 0 ? screenH : 720;
   const ratio = safeW / safeH;
+  // Half-pixel quantisation keeps the virtual aspect (so FIT fills the
+  // frame) while collapsing sub-pixel source changes to the same size —
+  // otherwise a clamped 5120x720 and 5121x720 produce different heights.
+  const roundHalf = (n: number): number => Math.round(n * 2) / 2;
 
   if (ratio >= 1) {
     // Landscape: fixed height, variable width. Phones get a shorter virtual
@@ -53,15 +57,23 @@ export function calculateGameSize(
       ? PHONE_LANDSCAPE_BASE_HEIGHT
       : BASE_HEIGHT;
     const w = Math.round(baseHeight * ratio);
+    // FIT mode can only fill the container if the virtual canvas keeps the
+    // container's aspect ratio. When a clamp binds, adjust the *other*
+    // dimension instead of leaving it at the base height — otherwise the
+    // game is letterboxed (up to 659 CSS px of unused width on 1800x430).
+    const width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, w));
     return {
-      width: Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, w)),
-      height: baseHeight,
+      width,
+      height: roundHalf(width / ratio),
     };
   }
-  // Portrait: fixed width at MIN_WIDTH, variable height
+  // Portrait: fixed width at MIN_WIDTH, variable height. The 1600px cap also
+  // has to scale width down, or the virtual aspect ratio changes and FIT
+  // leaves a bar at the side of the frame.
   const h = Math.round(MIN_WIDTH / ratio);
+  const height = Math.min(h, 1600);
   return {
-    width: MIN_WIDTH,
-    height: Math.min(h, 1600),
+    width: roundHalf(height * ratio),
+    height,
   };
 }

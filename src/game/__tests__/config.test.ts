@@ -17,17 +17,18 @@ describe("calculateGameSize", () => {
       expect(size.width).toBe(Math.round(BASE_HEIGHT * (1920 / 1080)));
     });
 
-    it("clamps width to MIN_WIDTH on near-square viewports", () => {
-      // 720x720 ratio is 1.0 → width = 720, but clamped to MIN_WIDTH (960)
+    it("clamps width to MIN_WIDTH on near-square viewports and keeps the aspect", () => {
+      // 720x720 ratio is 1.0 → width would be 720, but clamped to MIN_WIDTH
+      // (960). Height must grow too so FIT mode still fills the frame.
       const size = calculateGameSize(720, 720);
       expect(size.width).toBe(MIN_WIDTH);
-      expect(size.height).toBe(BASE_HEIGHT);
+      expect(size.height).toBe(MIN_WIDTH);
     });
 
-    it("clamps width to MAX_WIDTH on ultra-wide viewports", () => {
+    it("clamps width to MAX_WIDTH on ultra-wide viewports and keeps the aspect", () => {
       const size = calculateGameSize(5120, 720); // ultra-wide ratio
       expect(size.width).toBe(MAX_WIDTH);
-      expect(size.height).toBe(BASE_HEIGHT);
+      expect(size.height).toBeCloseTo(MAX_WIDTH / (5120 / 720), 1);
     });
 
     // 16" MacBook Pro effective viewport — the new MAX_WIDTH cap of 2400
@@ -88,7 +89,8 @@ describe("calculateGameSize", () => {
     it("never drops below MIN_WIDTH on a 4:3 phone landscape", () => {
       const size = calculateGameSize(667, 375);
       expect(size.width).toBe(MIN_WIDTH);
-      expect(size.height).toBe(PHONE_LANDSCAPE_BASE_HEIGHT);
+      // Aspect stays intact after the clamp: 960 / (667/375) ≈ 540.
+      expect(size.height).toBeCloseTo(MIN_WIDTH / (667 / 375), 0);
     });
 
     it("keeps desktop sizing for a short but wide window", () => {
@@ -104,25 +106,40 @@ describe("calculateGameSize", () => {
       ).toBe(BASE_HEIGHT);
     });
 
-    it("leaves portrait sizing untouched", () => {
-      expect(calculateGameSize(390, 844)).toEqual({
-        width: MIN_WIDTH,
-        height: 1600,
-      });
+    it("leaves portrait sizing on the same aspect as the viewport", () => {
+      const size = calculateGameSize(390, 844);
+      expect(size.height).toBe(1600);
+      expect(size.width).toBeCloseTo(1600 * (390 / 844), 0);
     });
   });
 
   describe("portrait (ratio < 1)", () => {
     it("locks width to MIN_WIDTH and scales height inversely", () => {
       const size = calculateGameSize(600, 1200); // ratio 0.5
-      expect(size.width).toBe(MIN_WIDTH);
-      // height = MIN_WIDTH / ratio = 960 / 0.5 = 1920, capped at 1600
       expect(size.height).toBe(1600);
+      expect(size.width).toBe(800);
     });
 
-    it("respects the 1600px portrait cap", () => {
+    it("respects the 1600px portrait cap and keeps the aspect ratio", () => {
       const size = calculateGameSize(360, 800);
       expect(size.height).toBeLessThanOrEqual(1600);
+      expect(size.width / size.height).toBeCloseTo(360 / 800, 2);
+    });
+
+    it("keeps the viewport aspect at every clamp boundary", () => {
+      // Regression: fixed-height width clamps left FIT-mode letterboxing
+      // (54px at 568x320, 659px at 1800x430).
+      for (const [w, h] of [
+        [568, 320],
+        [1024, 900],
+        [1800, 430],
+        [720, 720],
+        [5120, 720],
+        [390, 844],
+      ]) {
+        const size = calculateGameSize(w, h);
+        expect(size.width / size.height).toBeCloseTo(w / h, 2);
+      }
     });
   });
 

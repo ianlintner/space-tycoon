@@ -27,3 +27,5 @@ e2e/screenshots/
 # Superpowers brainstorming session artifacts
 .superpowers/
 dist-subpath/
+dist-budget/
+

@@ -18,7 +18,9 @@ const FADE_MS = 600;
  */
 export class VideoBackdropScene extends Phaser.Scene {
   private video!: Phaser.GameObjects.Video;
-  private index = Math.floor(Math.random() * VIDEO_URLS.length);
+  // Start with the smallest clip so the title screen's first paint is cheap.
+  // Subsequent clips are fetched only when the first one finishes.
+  private index = 0;
 
   constructor() {
     super({ key: "VideoBackdropScene" });
