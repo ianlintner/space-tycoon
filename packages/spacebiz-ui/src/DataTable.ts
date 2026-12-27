@@ -333,7 +333,9 @@ export class DataTable extends Phaser.GameObjects.Container {
    * left fully visible; the filter mask handles edge clipping. We avoid
    * resizing/cropping their backgrounds because that would interfere with
    * row geometry stored in this.rowEntries and create reentrancy bugs
-   * across repeated scroll frames.
+   * across repeated scroll frames — but their *hit area* is clipped to the
+   * visible slice so a finger tap just below the frame lands on whatever is
+   * underneath instead of a hidden half-row.
    */
   private clipRowsToViewport(): void {
     if (this.contentSized) return;
@@ -353,7 +355,45 @@ export class DataTable extends Phaser.GameObjects.Container {
           child as unknown as { setVisible?: (v: boolean) => void }
         ).setVisible?.(visible);
       }
+      if (this.isRowHitAreaReady(entry)) {
+        this.clipRowHitArea(entry, viewTop, viewBottom);
+      }
     }
+  }
+
+  /**
+   * Restrict a row's interactive rectangle to the part of it that is actually
+   * inside the table viewport. Rows peeking past the frame keep their full
+   * art (the mask clips it), but their hit area shrinks so it can never
+   * intersect controls drawn below/above the table.
+   *
+   * `hitTop`/`hitBottom` are in row-local coordinates (0 at the row's top).
+   */
+  private clipRowHitArea(
+    entry: { bg: Phaser.GameObjects.Rectangle; top: number; height: number },
+    viewTop: number,
+    viewBottom: number,
+  ): void {
+    const hitArea = entry.bg.input?.hitArea as
+      | Phaser.Geom.Rectangle
+      | undefined;
+    if (!hitArea) return;
+    const localTop = Math.max(0, viewTop - entry.top);
+    const localBottom = Math.min(entry.height, viewBottom - entry.top);
+    const visibleH = Math.max(0, localBottom - localTop);
+    if (visibleH <= 0) {
+      entry.bg.disableInteractive();
+      return;
+    }
+    // Keep the hit area a Rectangle matching the visible slice of the row.
+    hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
+  }
+
+  /** True when a row's bg exists and is still interactive. */
+  private isRowHitAreaReady(entry: {
+    bg: Phaser.GameObjects.Rectangle;
+  }): boolean {
+    return !!entry.bg?.input?.hitArea;
   }
 
   private renderHeader(): void {
@@ -839,6 +879,8 @@ export class DataTable extends Phaser.GameObjects.Container {
     // Rows outside the viewport move in world-space (the whole DataTable
     // shifts as ScrollFrame scrolls) and their invisible rectangles would
     // otherwise block pointer events on UI elements above or below the frame.
+    // Partially visible rows get a *clipped* hit area (the slice inside the
+    // frame) so their hit rect can never poke past the frame either.
     const viewportBodyH = this.tableConfig.height - this.headerHeight;
     for (const entry of this.rowEntries) {
       const inViewport =
@@ -853,6 +895,21 @@ export class DataTable extends Phaser.GameObjects.Container {
       } else if (!inViewport && entry.viewportActive) {
         entry.bg.disableInteractive();
         entry.viewportActive = false;
+      }
+      if (entry.viewportActive) {
+        // Clip the hit rect to the visible slice [scrollY, scrollY+viewportBodyH].
+        const localTop = Math.max(0, scrollY - entry.top);
+        const localBottom = Math.min(
+          entry.height,
+          scrollY + viewportBodyH - entry.top,
+        );
+        const visibleH = Math.max(0, localBottom - localTop);
+        const hitArea = entry.bg.input?.hitArea as
+          | Phaser.Geom.Rectangle
+          | undefined;
+        if (hitArea) {
+          hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
+        }
       }
     }
   }

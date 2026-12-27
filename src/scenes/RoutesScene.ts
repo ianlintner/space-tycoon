@@ -26,6 +26,7 @@ import {
   SceneUiDirector,
   createStarfield,
   getLayout,
+  touchMinPx,
   getCargoIconKey,
   getCargoColor,
   getCargoLabel,
@@ -271,6 +272,7 @@ export class RoutesScene extends Phaser.Scene {
       panelH,
       contentInnerW,
       L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+      touchMinPx(),
     );
     this.finderColumns = planFinderColumns(
       contentInnerW,
@@ -982,6 +984,7 @@ export class RoutesScene extends Phaser.Scene {
       L.contentHeight,
       innerW,
       L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+      touchMinPx(),
     );
     const { finderTableTop, finderTableHeight } = this.finderLayout;
     const { activeTableTop, activeTableHeight } = this.finderLayout;
@@ -1316,10 +1319,11 @@ export class RoutesScene extends Phaser.Scene {
   }
 
   /**
-   * Lay out a row of buttons left-to-right, wrapping to a new line when the
-   * next button would exceed `maxX`. Adds each button to `container` and
-   * returns the y-coordinate of the bottom of the last placed button — so
-   * callers can stack rows without hardcoding heights.
+   * Lay buttons out in a horizontally-flowing row using their *hit* footprint
+   * (art + padded tap zone) rather than their art width. On a phone the padded
+   * zones are 44 CSS px even for small buttons, so spacing by art width makes
+   * neighbouring actions' tap targets intersect — a tap between "Create Route"
+   * and "Custom Route..." would land on whichever is drawn last.
    */
   private flowButtonRow(
     container: Phaser.GameObjects.Container,
@@ -1334,16 +1338,19 @@ export class RoutesScene extends Phaser.Scene {
     let y = startY;
     let rowHeight = 0;
     for (const btn of buttons) {
-      if (x !== startX && x + btn.width > maxX) {
+      const padLeft = (btn.hitWidth - btn.width) / 2;
+      if (x !== startX && x + btn.hitWidth > maxX) {
         // wrap
         y += rowHeight + rowGap;
         x = startX;
         rowHeight = 0;
       }
-      btn.setPosition(x, y);
+      btn.setPosition(x + padLeft, y);
       container.add(btn);
-      x += btn.width + gap;
-      if (btn.height > rowHeight) rowHeight = btn.height;
+      // Advance by the full padded zone (plus the gap) so the next button's
+      // zone starts clear of this one.
+      x += Math.max(btn.hitWidth, btn.width) + gap;
+      if (btn.hitHeight > rowHeight) rowHeight = btn.hitHeight;
     }
     return y + rowHeight;
   }

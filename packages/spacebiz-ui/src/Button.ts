@@ -62,6 +62,8 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
   private widthPx: number;
   private heightPx: number;
   private isDisabled: boolean;
+  /** Gates the root-level hit zone, e.g. when a parent tab is hidden. */
+  private hitEnabled = true;
   private isFocused = false;
   private onClickFn: () => void;
   private idleShimmerTween: Phaser.Tweens.Tween | null = null;
@@ -231,6 +233,23 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     });
   }
 
+  /**
+   * Enable/disable only the tap target, leaving the art alone. Phaser keeps
+   * an inactive TabGroup tab's container hidden yet still dispatches pointer
+   * input to elements inside it; callers that flip tab visibility use this to
+   * silence the hidden tab's buttons (their hit zones live on the scene root).
+   */
+  setHitEnabled(enabled: boolean): void {
+    this.hitEnabled = enabled;
+    if (!this.hitZone) return;
+    if (enabled && !this.isDisabled && this.visible) {
+      this.hitZone.setInteractive({ useHandCursor: true });
+      if (this.hitZone.input) this.hitZone.input.cursor = "pointer";
+    } else {
+      this.hitZone.disableInteractive();
+    }
+  }
+
   private setupInteractive(): void {
     if (!this.hitZone) return;
 
@@ -241,9 +260,13 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     this.hitZone.off("pointerupoutside");
 
     this.startIdleShimmer();
-    this.hitZone.setInteractive({ useHandCursor: true });
-    if (this.hitZone.input) {
-      this.hitZone.input.cursor = "pointer";
+    if (!this.hitEnabled) {
+      this.hitZone.disableInteractive();
+    } else {
+      this.hitZone.setInteractive({ useHandCursor: true });
+      if (this.hitZone.input) {
+        this.hitZone.input.cursor = "pointer";
+      }
     }
     this.hitZone.on("pointerover", () => {
       playUiSfx("ui_hover");
@@ -489,7 +512,7 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
     if (!this.hitZone) {
       return this;
     }
-    if (value && !this.isDisabled) {
+    if (value && !this.isDisabled && this.hitEnabled) {
       this.hitZone.setActive(true);
       this.hitZone.setInteractive({ useHandCursor: true });
       if (this.hitZone.input) {
