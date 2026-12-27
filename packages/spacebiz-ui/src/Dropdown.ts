@@ -110,8 +110,10 @@ export class Dropdown
 
     // Interactive hit area on the whole dropdown. On phone layouts the hit
     // zone extends past the art so the 28px-tall filter is a 44 CSS px tap
-    // target; neighbouring dropdowns have 8px gaps, so the extra padding does
-    // not make them overlap.
+    // target. Phone filter rows place all four dropdowns side by side (no
+    // stacked neighbours), and hit width is unchanged, so the vertical
+    // padding cannot overlap another dropdown. Desktop rows keep their
+    // authored 28px hit zone even though their visual gap is only 4px.
     const hitW = this.widthPx;
     const hitH = touchSize(this.heightPx);
     this.bg.setInteractive(

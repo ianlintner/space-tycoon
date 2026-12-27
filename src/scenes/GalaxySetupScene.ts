@@ -472,7 +472,14 @@ export class GalaxySetupScene extends Phaser.Scene {
     });
     this.tutorialCheckLabel.setOrigin(0, 0.5);
     this.tutorialCheckLabel.setInteractive({ useHandCursor: true });
+    // The enlarged phone hit area overlaps the start of the label, so a tap
+    // there reaches BOTH objects. Ignore the duplicate handler invocation
+    // from the same pointer event; both visual affordances still toggle.
+    let lastToggleAt = 0;
     const toggleTutorial = (): void => {
+      const now = performance.now();
+      if (now - lastToggleAt < 100) return;
+      lastToggleAt = now;
       const nowDisabled = !localStorage.getItem("sft-tutorial-disabled");
       if (nowDisabled) {
         localStorage.setItem("sft-tutorial-disabled", "1");

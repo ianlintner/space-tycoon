@@ -8,7 +8,6 @@ import { SftDriver } from "./fixtures/SftDriver.ts";
  */
 test.use({
   video: "off",
-  viewport: { width: 750, height: 342 },
   hasTouch: true,
   isMobile: true,
 });
@@ -72,10 +71,11 @@ test("finger-sized controls across setup, first route and two quarters", async (
   page,
 }) => {
   test.setTimeout(480_000);
-  // Skip advisor tutorial so the route/first-quarter path is deterministic.
-  await page.addInitScript(() => {
-    localStorage.setItem("sft-tutorial-disabled", "1");
-  });
+  // Set the viewport here rather than in test.use: some Playwright configs
+  // disallow a project-level `viewport` override, and this measurement is only
+  // meaningful at the exact phone-landscape size from the card.
+  await page.setViewportSize({ width: 750, height: 342 });
+  // Skip the advisor tutorial through the enlarged checkbox itself.
   await page.goto("/?play=1&debug=1");
   const sft = new SftDriver(page);
   await sft.ready();
@@ -104,12 +104,28 @@ test("finger-sized controls across setup, first route and two quarters", async (
     ).tutorialCheckBox;
     const hitArea = zone?.input?.hitArea;
     return hitArea
-      ? { width: hitArea.width * kx, height: hitArea.height * ky }
+      ? {
+          width: hitArea.width * kx,
+          height: hitArea.height * ky,
+          // Tap near the right edge of the padded hit zone, well outside the
+          // visible 16x16 box, to prove the enlarged area is really tappable.
+          edgeX: canvas.x + (zone.x + hitArea.width / 2 - 2) * kx,
+          edgeY: canvas.y + zone.y * ky,
+        }
       : null;
   });
   expect(checkBox, "tutorial skip exposes a hit area").not.toBeNull();
   expect(checkBox!.height).toBeGreaterThanOrEqual(44);
   expect(checkBox!.width).toBeGreaterThanOrEqual(44);
+  const markText = () =>
+    page.evaluate(() => {
+      const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
+      return (scene as unknown as { tutorialCheckMark?: { text: string } })
+        .tutorialCheckMark?.text;
+    });
+  const initialMark = await markText();
+  await page.touchscreen.tap(checkBox!.edgeX, checkBox!.edgeY);
+  await expect.poll(markText, { timeout: 5_000 }).not.toBe(initialMark);
 
   await sft.click("btn-launch");
   await page.waitForFunction(
@@ -124,18 +140,34 @@ test("finger-sized controls across setup, first route and two quarters", async (
   // so the measurements cover its tables, filters and primary action.
   await page.evaluate(() => window.__sft!.goToScene("RoutesScene"));
   await waitWidget(page, "btn-create-route-enter", 90_000);
+  await page.waitForFunction(() => {
+    const s = window.__SFT_GAME!.scene.getScene("RoutesScene") as unknown as {
+      finderTable?: { getFirstRowBounds(): { h: number } | null };
+    };
+    return !!s.finderTable?.getFirstRowBounds();
+  });
   const finder = await page.evaluate(() => {
     const game = window.__SFT_GAME!;
     const canvas = game.canvas.getBoundingClientRect();
     const kx = canvas.width / game.scale.gameSize.width;
     const ky = canvas.height / game.scale.gameSize.height;
     const scene = game.scene.getScene("RoutesScene") as unknown as {
-      routeTable?: { rowHeight?: number };
-      finderTable?: { rowHeight?: number };
+      routeTable?: {
+        getRowHeight(i: number): number;
+        getFirstRowBounds(): { h: number } | null;
+      };
+      finderTable?: {
+        getRowHeight(i: number): number;
+        getFirstRowBounds(): { h: number } | null;
+      };
     };
+    const scale = (table: { getRowHeight(i: number): number } | undefined) =>
+      ky * (table?.getRowHeight(0) ?? 0);
     return {
-      routeRow: (scene.routeTable?.rowHeight ?? 0) * ky,
-      finderRow: (scene.finderTable?.rowHeight ?? 0) * ky,
+      routeRow: scale(scene.routeTable),
+      finderRow: scale(scene.finderTable),
+      routeBounds: (scene.routeTable?.getFirstRowBounds()?.h ?? 0) * ky,
+      finderBounds: (scene.finderTable?.getFirstRowBounds()?.h ?? 0) * ky,
     };
   });
   expect
@@ -144,11 +176,81 @@ test("finger-sized controls across setup, first route and two quarters", async (
   expect
     .soft(finder.finderRow, "finder rows are finger-sized")
     .toBeGreaterThanOrEqual(44);
+  expect
+    .soft(finder.finderBounds, "finder row art is finger-sized")
+    .toBeGreaterThanOrEqual(44);
   expectTargets(
     await widgetBoxes(page),
     ["btn-create-route-enter"],
     "route finder",
   );
+
+  // The enlarged phone hit zones must not swallow a neighbouring filter.
+  // Filter dropdowns share one horizontal row; compare their real Phaser hit
+  // rectangles in game units.
+  const overlaps = await page.evaluate(() => {
+    type Node = {
+      type?: string;
+      x: number;
+      y: number;
+      list?: Node[];
+      input?: { hitArea?: { width: number; height: number } };
+      getBounds?: () => { x: number; y: number; width: number; height: number };
+    };
+    const scene = window.__SFT_GAME!.scene.getScene(
+      "RoutesScene",
+    ) as unknown as { children: { list: Node[] } };
+    const all: Node[] = [];
+    const walk = (nodes: Node[]) => {
+      for (const n of nodes) {
+        all.push(n);
+        if (n.list) walk(n.list);
+      }
+    };
+    walk(scene.children.list);
+    const boxes = all
+      .filter(
+        (o) =>
+          o.type === "Container" &&
+          Array.isArray((o as unknown as { options?: unknown }).options) &&
+          o.list?.[0]?.type === "Rectangle" &&
+          !!o.list[0].input?.hitArea,
+      )
+      .map((o) => {
+        const bg = o.list![0];
+        const hit = bg.input!.hitArea!;
+        const visual = bg.getBounds!();
+        // Phaser's hit rectangle is centred on the visual background; derive
+        // the padding from the objects themselves, never from fixed sizes.
+        return {
+          x: visual.x - (hit.width - visual.width) / 2,
+          y: visual.y - (hit.height - visual.height) / 2,
+          w: hit.width,
+          h: hit.height,
+        };
+      });
+    const bad: string[] = [];
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (
+          a.x < b.x + b.w &&
+          b.x < a.x + a.w &&
+          a.y < b.y + b.h &&
+          b.y < a.y + a.h
+        ) {
+          bad.push(`${i}/${j}`);
+        }
+      }
+    }
+    return { count: boxes.length, bad };
+  });
+  expect(
+    overlaps.count,
+    "all route filter dropdowns measured",
+  ).toBeGreaterThanOrEqual(4);
+  expect(overlaps.bad, "filter hit zones do not overlap").toEqual([]);
 
   await expect
     .poll(async () => sft.actions.selectFirstFinderRow(), { timeout: 30_000 })

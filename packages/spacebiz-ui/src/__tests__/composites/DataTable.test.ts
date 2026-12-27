@@ -12,6 +12,7 @@ import {
 vi.mock("phaser", () => import("../_harness/mockPhaser.ts"));
 
 import { DataTable, type ColumnDef } from "../../DataTable.ts";
+import { updateLayout } from "../../Layout.ts";
 
 const COLUMNS: ColumnDef[] = [
   { key: "name", label: "Name", width: 100, sortable: true },
@@ -23,6 +24,28 @@ describe("DataTable", () => {
 
   beforeEach(() => {
     scene = createMockScene();
+  });
+
+  it("recomputes finger-sized rows after a resize to phone landscape", () => {
+    updateLayout(1280, 720);
+    const table = new DataTable(scene as never, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      columns: COLUMNS,
+    });
+    table.setRows([{ name: "Alpha", value: 1 }]);
+    expect(table.getRowHeight(0)).toBeLessThan(58);
+
+    // 985x450 is the virtual canvas for a 750x342 CSS px phone viewport.
+    updateLayout(985, 450);
+    try {
+      table.setRows([{ name: "Alpha", value: 1 }]);
+      expect(table.getRowHeight(0)).toBeGreaterThanOrEqual(58);
+    } finally {
+      updateLayout(1280, 720);
+    }
   });
 
   it("expands columns proportionally so they fill the available width", () => {

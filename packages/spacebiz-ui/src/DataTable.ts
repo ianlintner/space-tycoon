@@ -65,7 +65,11 @@ export class DataTable extends Phaser.GameObjects.Container {
   private scrollY = 0;
   private maxScroll = 0;
   private tableConfig: DataTableConfig;
-  private rowHeight = touchSize(32);
+  // Read the layout at render time (not construction time) so a reflow after
+  // the table is created still produces finger-sized rows.
+  private get rowHeight(): number {
+    return touchSize(32);
+  }
   private headerHeight = 36;
   private sortKey: string | null = null;
   private sortAsc = true;
@@ -641,6 +645,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           new Phaser.Geom.Rectangle(0, 0, this.tableConfig.width, rowHeightPx),
           Phaser.Geom.Rectangle.Contains,
         );
+      rowBg.setData("rowIndex", i);
       rowBg.setData("consumesWheel", true);
       if (rowBg.input) {
         rowBg.input.cursor = "pointer";
@@ -1017,7 +1022,8 @@ export class DataTable extends Phaser.GameObjects.Container {
     }
   }
 
-  private getRowHeight(rowIndex: number): number {
+  /** Height of a rendered row's interactive rectangle, in game pixels. */
+  getRowHeight(rowIndex: number): number {
     let currentIndex = 0;
     for (const object of this.bodyContainer.list) {
       if (
@@ -1040,13 +1046,19 @@ export class DataTable extends Phaser.GameObjects.Container {
   /** Screen-space bounds of the first data row (for tutorial highlights). */
   getFirstRowBounds(): { x: number; y: number; w: number; h: number } | null {
     if (this.rows.length === 0) return null;
-    const rowBg = this.bodyContainer.list.find(
-      (
-        object: Phaser.GameObjects.GameObject,
-      ): object is Phaser.GameObjects.Rectangle =>
-        object instanceof Phaser.GameObjects.Rectangle &&
-        object.width === this.tableConfig.width,
-    );
+    const rowBg =
+      (this.bodyContainer.list.find(
+        (object: Phaser.GameObjects.GameObject) =>
+          object instanceof Phaser.GameObjects.Rectangle &&
+          object.getData("rowIndex") === 0,
+      ) as Phaser.GameObjects.Rectangle | undefined) ??
+      (this.bodyContainer.list.find(
+        (
+          object: Phaser.GameObjects.GameObject,
+        ): object is Phaser.GameObjects.Rectangle =>
+          object instanceof Phaser.GameObjects.Rectangle &&
+          object.width === this.tableConfig.width,
+      ) as Phaser.GameObjects.Rectangle | undefined);
     if (!rowBg) return null;
     const b = rowBg.getBounds();
     return { x: b.x, y: b.y, w: b.width, h: b.height };
