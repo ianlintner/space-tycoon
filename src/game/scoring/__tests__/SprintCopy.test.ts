@@ -36,7 +36,7 @@ const gameOver = (
 });
 
 describe("shouldShowHalftimeBanner", () => {
-  it("shows at Q5 for a live Sprint run", () => {
+  it("shows at Q5 for a live sprint run", () => {
     expect(shouldShowHalftimeBanner(sprintRun, 5)).toBe(true);
   });
 
@@ -45,18 +45,27 @@ describe("shouldShowHalftimeBanner", () => {
     expect(shouldShowHalftimeBanner(sprintRun, 6)).toBe(false);
   });
 
-  it("does not show for a shortened non-Sprint run with maxTurns <= 10", () => {
+  it("shows for any live run of 10 quarters or fewer (maxTurns <= 10)", () => {
     expect(
       shouldShowHalftimeBanner(
         { ...sprintRun, gameSize: "standard", maxTurns: 10 },
         5,
       ),
+    ).toBe(true);
+    expect(
+      shouldShowHalftimeBanner({ ...sprintRun, gameSize: "quick", maxTurns: 8 }, 5),
+    ).toBe(true);
+  });
+
+  it("does not show for a run shorter than the Q5 milestone", () => {
+    expect(
+      shouldShowHalftimeBanner({ ...sprintRun, maxTurns: 4, turn: 5 }, 5),
     ).toBe(false);
   });
 
-  it("does not show for a Sprint preset whose maxTurns was shortened", () => {
+  it("does not show for a Sprint whose maxTurns was extended past 10", () => {
     expect(
-      shouldShowHalftimeBanner({ ...sprintRun, maxTurns: 8, turn: 5 }, 5),
+      shouldShowHalftimeBanner({ ...sprintRun, maxTurns: 12, turn: 5 }, 5),
     ).toBe(false);
   });
 
@@ -75,6 +84,9 @@ describe("formatHalftimeBannerText", () => {
   it("names the rank, gap and remaining quarters", () => {
     expect(formatHalftimeBannerText(3, 4, 700259.4)).toBe(
       "HALFTIME CHECK (Q5/10) — You are #3/4. Gap to #1: §700,259. 5 quarters left to take #1.",
+    );
+    expect(formatHalftimeBannerText(3, 4, 100, 8)).toBe(
+      "HALFTIME CHECK (Q5/8) — You are #3/4. Gap to #1: §100. 3 quarters left to take #1.",
     );
   });
 
@@ -113,15 +125,18 @@ describe("formatGameOverSubtitle", () => {
   });
 
   it("does not call a bankruptcy at Q10 a close finish", () => {
+    // TurnSimulator advances the clock to 11 after the Q10 report and keeps
+    // gameOverReason "bankruptcy" (see TurnSimulator bankruptcy precedence),
+    // so the formatter sees turn 11 here.
     expect(
       formatGameOverSubtitle(
         gameOver({
-          turn: 10,
+          turn: 11,
           gameOverReason: "bankruptcy",
           outcome: outcome("bankruptcy", 4),
         }),
       ),
-    ).toBe("Test Co has gone bankrupt after 9 turns.");
+    ).toBe("Test Co has gone bankrupt after 10 turns.");
   });
 
   it("does not claim a Sprint finale when bankruptcy ends the run early", () => {

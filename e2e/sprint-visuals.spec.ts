@@ -500,18 +500,31 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       const p = hud.adviserPanel;
       return {
         text: p.msgLabel.text,
-        // An empty label means the drawer was cleared: nothing left to type.
+        // Kept for the empty-label "cleared drawer" case; the flake-safe wait
+        // now polls for the exact taunt instead of this loose predicate.
         typed: ["", p.fullText].includes(p.msgLabel.text),
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
       };
     });
-  /** Wait for the typewriter, then check the whole message is inside. */
+  /** Wait for the typewriter to finish the exact taunt, then check its bounds. */
   const expectRexFits = async () => {
+    // Poll for the exact full text: an empty label or a partial "Ri..." mid-
+    // typewriter is NOT finished, so accepting it made the later text check
+    // race the typewriter timer (flaked on software-GL CI).
+    let last: Awaited<ReturnType<typeof adviser>> | null = null;
     await expect
-      .poll(async () => (await adviser()).typed, { timeout: 90_000 })
+      .poll(
+        async () => {
+          last = await adviser();
+          return last.text === taunt;
+        },
+        { timeout: 90_000, intervals: [250] },
+      )
       .toBe(true);
-    const rex = await adviser();
+    // Measure from the same sample that proved the text is complete: tweening
+    // / a resize between two reads could otherwise skew the bounds check.
+    const rex = last ?? (await adviser());
     expect(
       rex.bottom,
       "Rex's full wrapped message fits inside his panel",

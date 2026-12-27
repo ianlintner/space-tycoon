@@ -1011,6 +1011,9 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    // Teardown must cancel both timers: a countdown or typewriter callback
+    // firing into a destroyed container would still try to close/type.
+    this.cancelAutoDismiss();
     this.stopTypewriter();
     if (this.animTimer) {
       this.animTimer.destroy();

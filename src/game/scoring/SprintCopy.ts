@@ -1,12 +1,18 @@
 /**
- * Pure copy/gating helpers for the Sprint scenario, shared by the turn report
- * and the Game Over screen so their wording cannot drift apart.
+ * Pure copy/gating helpers for the short-game (Sprint) scenario, shared by the
+ * turn report and the Game Over screen so their wording cannot drift apart.
  *
- * Every Sprint decision is keyed on the chosen preset (`gameSize`), never on a
- * mutable `maxTurns` override — sandbox configs and the QA `setMaxTurns` hook
- * shorten non-Sprint runs and must not inherit Sprint behaviour.
+ * The Q5 halftime banner is keyed on `maxTurns <= 10` (the same run-length
+ * predicate the accelerated nav unlocks use): any 10-quarter run gets the
+ * milestone. The Game Over flourish stays keyed on the chosen Sprint preset
+ * with its stock 10-turn length, so a shortened or extended run never claims
+ * a Sprint finale it did not play.
  */
-import { GAME_LENGTH_PRESETS, isSprintPreset } from "../../data/constants.ts";
+import {
+  GAME_LENGTH_PRESETS,
+  isShortGame,
+  isSprintPreset,
+} from "../../data/constants.ts";
 import type { GameOutcome } from "./ScoreCalculator.ts";
 
 export interface SprintRunState {
@@ -19,21 +25,21 @@ export interface SprintRunState {
 // Import type only to avoid a runtime cycle with constants.ts.
 import type { GameState } from "../../data/types.ts";
 
-/** Q5 is the halfway point of the 10-quarter Sprint. */
+/** Q5 is the halfway point of a 10-quarter run. */
 export const SPRINT_HALFTIME_TURN = 5;
 
 /**
- * True only for a live Sprint run whose just-finished turn was Q5. A run that
- * already ended (including bankruptcy on Q5) must not show a "5 quarters
- * left" call to action.
+ * True for a live short run (<= 10 quarters) whose just-finished turn was Q5.
+ * A run that already ended (including bankruptcy on Q5) must not show a
+ * "5 quarters left" call to action.
  */
 export function shouldShowHalftimeBanner(
   state: SprintRunState,
   lastTurnTurn: number,
 ): boolean {
   return (
-    isSprintPreset(state.gameSize) &&
-    state.maxTurns === GAME_LENGTH_PRESETS.sprint.maxTurns &&
+    isShortGame(state.maxTurns) &&
+    state.maxTurns >= SPRINT_HALFTIME_TURN &&
     state.gameOverReason == null &&
     lastTurnTurn === SPRINT_HALFTIME_TURN &&
     state.turn <= state.maxTurns
@@ -45,14 +51,16 @@ export function formatHalftimeBannerText(
   rank: number,
   of: number,
   gapToLeader: number,
+  maxTurns: number = GAME_LENGTH_PRESETS.sprint.maxTurns,
 ): string {
   const gap =
     gapToLeader > 0
       ? `Gap to #1: \u00A7${Math.round(gapToLeader).toLocaleString("en-US")}. `
       : "You are tied for #1. ";
-  const remaining = GAME_LENGTH_PRESETS.sprint.maxTurns - SPRINT_HALFTIME_TURN;
+  const remaining = Math.max(0, maxTurns - SPRINT_HALFTIME_TURN);
   return (
-    `HALFTIME CHECK (Q5/10) — You are #${rank}/${of}. ${gap}` +
+    `HALFTIME CHECK (Q${SPRINT_HALFTIME_TURN}/${maxTurns}) — ` +
+    `You are #${rank}/${of}. ${gap}` +
     `${remaining} quarters left to take #1.`
   );
 }

@@ -414,25 +414,48 @@ export const GAME_LENGTH_PRESETS: Record<GamePreset, GamePresetConfig> = {
 
 // ── Nav Unlock Rules ───────────────────────────────────────────
 
+/** True when `value` is an own key of GAME_LENGTH_PRESETS (never inherited). */
+export function isKnownGamePreset(
+  value: unknown,
+): value is GamePreset {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(GAME_LENGTH_PRESETS, value)
+  );
+}
+
 /**
- * Single source of truth for "is this a Sprint run?". All accelerated
- * pacing/economy/copy paths key off the chosen preset, never off a mutable
- * `maxTurns` (test hooks and sandbox configs shorten other presets).
+ * Single source of truth for "is this a Sprint run?". Pacing/economy/copy
+ * paths that read the preset keep this check; run-length gating (nav unlocks,
+ * standings, Q5 banner) uses isShortGame(maxTurns) instead.
  */
 export function isSprintPreset(gameSize: GamePreset): boolean {
   return gameSize === "sprint";
 }
 
-/** Sprint surfaces research and rivals earlier so a 10-quarter run is playable. */
-export const SPRINT_NAV_UNLOCK_TURNS: Partial<Record<NavTabId, number>> = {
+/**
+ * Runs this short (10 quarters or fewer — the Sprint preset, or any game
+ * configured to that length) surface research and rivals early so a
+ * 10-quarter campaign is playable. Keyed on `state.maxTurns`, the same
+ * predicate the Q5 halftime banner uses.
+ */
+export const SHORT_GAME_MAX_TURNS = 10;
+
+/** Early nav unlocks for short games (see SHORT_GAME_MAX_TURNS). */
+export const SHORT_GAME_NAV_UNLOCK_TURNS: Partial<Record<NavTabId, number>> = {
   research: 2,
   rivals: 3,
   hub: 3,
   market: 3,
 };
 
-/** Sprint opens standings on Q3 rather than Q5. */
-export const SPRINT_STANDINGS_UNLOCK_TURN = 3;
+/** Short games open standings on Q3 rather than Q5. */
+export const SHORT_GAME_STANDINGS_UNLOCK_TURN = 3;
+
+/** True when the configured run length is short enough for accelerated pacing. */
+export function isShortGame(maxTurns: number): boolean {
+  return maxTurns <= SHORT_GAME_MAX_TURNS;
+}
 
 /** Tabs visible from turn 1 with no prerequisites */
 export const NAV_ALWAYS_VISIBLE: NavTabId[] = [

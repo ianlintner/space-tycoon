@@ -1,7 +1,7 @@
 import type { GameState } from "../../data/types.ts";
 import {
-  SPRINT_STANDINGS_UNLOCK_TURN,
-  isSprintPreset,
+  SHORT_GAME_STANDINGS_UNLOCK_TURN,
+  isShortGame,
 } from "../../data/constants.ts";
 import { rankCompanies } from "./ScoreCalculator.ts";
 import type { CompanyRanking } from "./ScoreCalculator.ts";
@@ -9,12 +9,15 @@ import type { CompanyRanking } from "./ScoreCalculator.ts";
 /** Rivals tab (and therefore the standings view) unlocks on this turn. */
 export const STANDINGS_UNLOCK_TURN = 5;
 
-/** Standings open on Q3 in Sprint games, Q5 otherwise. */
+/**
+ * Standings open on Q3 in short games (<= 10 quarters, i.e. Sprint) and Q5
+ * otherwise. Keyed on maxTurns — the same predicate as the nav unlocks.
+ */
 export function getStandingsUnlockTurn(
-  state: Pick<GameState, "gameSize">,
+  state: Pick<GameState, "maxTurns">,
 ): number {
-  return isSprintPreset(state.gameSize)
-    ? SPRINT_STANDINGS_UNLOCK_TURN
+  return isShortGame(state.maxTurns)
+    ? SHORT_GAME_STANDINGS_UNLOCK_TURN
     : STANDINGS_UNLOCK_TURN;
 }
 

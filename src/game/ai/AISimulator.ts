@@ -6,8 +6,9 @@ import type {
   AITurnSummary,
 } from "../../data/types.ts";
 import {
-  AI_STARTING_CASH,
+  AI_REPLACEMENT_DELAY,
   AI_REPLACEMENT_CASH_RATIO,
+  AI_STARTING_CASH,
   GAME_LENGTH_PRESETS,
 } from "../../data/constants.ts";
 import { AI_PERSONALITIES } from "../NewGameSetup.ts";
@@ -233,6 +234,23 @@ export function simulateAITurns(
 // ---------------------------------------------------------------------------
 
 /**
+ * Turns a bankrupt AI company waits before a replacement spawns. Sprint's
+ * presets declare `aiReplacementDelay`; anything else (including a save that
+ * predates the preset or carries an unknown key) falls back to the legacy
+ * AI_REPLACEMENT_DELAY. Own-property check so inherited keys like
+ * "constructor" can't leak into the preset lookup.
+ */
+function getReplacementDelay(state: GameState): number {
+  const preset = Object.prototype.hasOwnProperty.call(
+    GAME_LENGTH_PRESETS,
+    state.gameSize,
+  )
+    ? GAME_LENGTH_PRESETS[state.gameSize]
+    : undefined;
+  return preset?.aiReplacementDelay ?? AI_REPLACEMENT_DELAY;
+}
+
+/**
  * After AI_REPLACEMENT_DELAY turns of bankruptcy, replace a bankrupt company
  * with a fresh newcomer. The new company gets reduced cash and a random
  * personality — simulating a new entrant seizing the opportunity left by
@@ -246,8 +264,7 @@ export function replaceBankruptCompanies(
   // Don't spawn replacements in the final 20% of the game — too late to matter
   if (state.turn > state.maxTurns * 0.8) return companies;
 
-  const replacementDelay =
-    GAME_LENGTH_PRESETS[state.gameSize].aiReplacementDelay;
+  const replacementDelay = getReplacementDelay(state);
 
   const existingNames = new Set(companies.map((c) => c.name));
   const empireIds = state.galaxy.empires.map((e) => e.id);

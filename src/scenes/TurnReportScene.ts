@@ -88,10 +88,14 @@ export class TurnReportScene extends Phaser.Scene {
   private summaryLabel?: Phaser.GameObjects.Text;
   private dipLines: Phaser.GameObjects.Text[] = [];
 
-  // Q5 halftime milestone banner (Sprint only).
+  // Q5 halftime milestone banner (short games only). The banner reserves its
+  // own vertical band under the tab strip so panels start below it; see
+  // halftimeBandHeight().
   private halftimeLabel?: Phaser.GameObjects.Text;
   private halftimeBg?: Phaser.GameObjects.Rectangle;
   private halftimeText = "";
+  /** Measured banner height for the current layout pass (0 when absent). */
+  private halftimeH = 0;
 
   // P&L panel children (panel-relative coordinates).
   private plLabelTexts: Phaser.GameObjects.Text[] = [];
@@ -205,7 +209,7 @@ export class TurnReportScene extends Phaser.Scene {
     );
     const leaderValue = `${standings.leaderIsPlayer ? "You" : standings.leaderName} ${formatCash(standings.leaderNetWorth)}`;
 
-    // ── Sprint Q5 halftime check ───────────────────────────────────────────
+    // ── Short-game Q5 halftime check ───────────────────────────────────────
     // A single, unmissable banner halfway through a 10-quarter campaign:
     // current rank, gap to #1, and how many quarters remain to take the lead.
     if (shouldShowHalftimeBanner(state, lastTurn.turn)) {
@@ -215,6 +219,7 @@ export class TurnReportScene extends Phaser.Scene {
         standings.rank,
         standings.of,
         standings.gapToLeader,
+        state.maxTurns,
       );
     }
 
@@ -250,8 +255,8 @@ export class TurnReportScene extends Phaser.Scene {
     // Shared panel Y: all tab panels start here (below the tab strip).
     // Only one is visible at a time; setActiveTab() toggles visibility.
     // -----------------------------------------------------------------------
-    const panelY = L.contentTop + TR_TAB_H;
-    const panelH = L.contentHeight - TR_TAB_H;
+    const panelY = this.panelTop(L);
+    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
 
     // ── Financials tab ───────────────────────────────────────────────────────
     this.plPanel = new GlassPanel(this, {
@@ -780,37 +785,39 @@ export class TurnReportScene extends Phaser.Scene {
     attachReflowHandler(this, () => this.relayout());
   }
 
+  /**
+   * Build the Q5 halftime banner in its own band under the tab strip. The
+   * banner is created once (the scene is reused every quarter) and its
+   * measured height becomes the reserve that panels start below — see
+   * `halftimeBandHeight()` and `relayout()`.
+   */
   private buildHalftimeBanner(
     L: ReturnType<typeof getLayout>,
     theme: ReturnType<typeof getTheme>,
     rank: number,
     of: number,
     gapToLeader: number,
+    maxTurns: number,
   ): void {
-    const text = formatHalftimeBannerText(rank, of, gapToLeader);
+    const text = formatHalftimeBannerText(rank, of, gapToLeader, maxTurns);
     this.halftimeText = text;
-    const y = L.contentTop + TR_TAB_H + 6;
     this.halftimeBg = this.add
-      .rectangle(
-        L.mainContentLeft + L.mainContentWidth / 2,
-        y + 17,
-        L.mainContentWidth - 16,
-        34,
-        theme.colors.background,
-        0.94,
-      )
+      .rectangle(0, 0, L.mainContentWidth - 16, 34, theme.colors.background, 0.94)
       .setStrokeStyle(2, theme.colors.warning, 0.9)
       .setDepth(28);
     this.halftimeLabel = this.add
-      .text(L.mainContentLeft + L.mainContentWidth / 2, y + 17, text, {
+      .text(0, 0, text, {
         fontSize: `${theme.fonts.body.size}px`,
         fontFamily: theme.fonts.body.family,
         color: colorToString(theme.colors.warning),
         align: "center",
         wordWrap: { width: L.mainContentWidth - 32 },
       })
-      .setOrigin(0.5)
+      .setOrigin(0.5, 0.5)
       .setDepth(29);
+    // Size the reserve from the rendered text so a wrapped banner still clears
+    // the panel titles underneath it.
+    this.halftimeH = Math.max(34, Math.ceil(this.halftimeLabel.height) + 10);
     const self = this;
     const unregister = registerWidget({
       testId: "sprint-halftime-banner",
@@ -824,6 +831,41 @@ export class TurnReportScene extends Phaser.Scene {
       isVisible: () => self.halftimeLabel?.visible ?? false,
     });
     if (unregister) this.events.once(Phaser.Scenes.Events.SHUTDOWN, unregister);
+  }
+
+  /**
+   * Place the Q5 banner inside its reserved band (between the tab strip and
+   * the panel row) and refresh its measured height + wrap width for the
+   * current canvas width. A no-op when this run has no banner.
+   */
+  private layoutHalftimeBanner(L: ReturnType<typeof getLayout>): void {
+    if (!this.halftimeLabel || !this.halftimeBg) return;
+    const bandTop = L.contentTop + TR_TAB_H;
+    const cx = L.mainContentLeft + L.mainContentWidth / 2;
+    // Re-measure after a resize: narrower canvases wrap the text taller.
+    const wrapWidth = Math.max(120, L.mainContentWidth - 32);
+    this.halftimeLabel.setWordWrapWidth(wrapWidth);
+    this.halftimeLabel.setText(this.halftimeText);
+    this.halftimeH = Math.max(34, Math.ceil(this.halftimeLabel.height) + 10);
+    const cy = bandTop + this.halftimeH / 2;
+    this.halftimeBg
+      .setPosition(cx, cy)
+      .setSize(L.mainContentWidth - 16, this.halftimeH);
+    this.halftimeLabel.setPosition(cx, cy);
+  }
+
+  /**
+   * Vertical band the Q5 banner occupies between the tab strip and the panel
+   * row: the banner box plus a margin before the first panel title. 0 when
+   * the banner is absent, so every other run keeps the original geometry.
+   */
+  private halftimeBandHeight(): number {
+    return this.halftimeLabel ? this.halftimeH + 8 : 0;
+  }
+
+  /** Top of the tab panels, below the tab strip and any halftime banner. */
+  private panelTop(L: ReturnType<typeof getLayout>): number {
+    return L.contentTop + TR_TAB_H + this.halftimeBandHeight();
   }
 
   private buildTabStrip(x: number, y: number, width: number): void {
@@ -1023,6 +1065,10 @@ export class TurnReportScene extends Phaser.Scene {
     // Backdrop covers the full canvas.
     this.backdrop?.setPosition(0, 0).setSize(L.gameWidth, L.gameHeight);
 
+    // Reserve the banner band first: its measured height positions the tab
+    // panels below it (and is 0 on runs without a banner).
+    this.layoutHalftimeBanner(L);
+
     // Refit the starfield to the new canvas size. Stars are randomly placed,
     // so the handle internally tears down + rebuilds with the new bounds —
     // visually equivalent to the original field at the new size.
@@ -1033,15 +1079,8 @@ export class TurnReportScene extends Phaser.Scene {
     this.portrait?.setSize(L.sidebarWidth, L.contentHeight);
 
     // All tab panels share the same position — only one is visible at a time.
-    const panelY = L.contentTop + TR_TAB_H;
-    const panelH = L.contentHeight - TR_TAB_H;
-
-    if (this.halftimeLabel && this.halftimeBg) {
-      const cx = L.mainContentLeft + L.mainContentWidth / 2;
-      const cy = panelY + 23;
-      this.halftimeBg.setPosition(cx, cy).setSize(L.mainContentWidth - 16, 34);
-      this.halftimeLabel.setPosition(cx, cy);
-    }
+    const panelY = this.panelTop(L);
+    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
 
     // Financials panel.
     if (this.plPanel) {
@@ -1123,8 +1162,8 @@ export class TurnReportScene extends Phaser.Scene {
    * content (`hudBottomBarTop`). Computed on every layout pass.
    */
   private continueButtonY(L: ReturnType<typeof getLayout>): number {
-    const panelY = L.contentTop + TR_TAB_H;
-    const panelH = L.contentHeight - TR_TAB_H;
+    const panelY = this.panelTop(L);
+    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
     const lowest = panelY + panelH - CONTINUE_BTN_HEIGHT - 10;
     const tickerSafe = L.hudBottomBarTop - CONTINUE_BTN_HEIGHT - 10;
     return Math.min(lowest, tickerSafe);

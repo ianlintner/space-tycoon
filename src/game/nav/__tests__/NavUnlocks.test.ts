@@ -102,7 +102,7 @@ function makeState(
 // ---------------------------------------------------------------------------
 
 describe("evaluateNavUnlocks", () => {
-  it("Sprint (gameSize=sprint) unlocks research at turn 2 and rivals/hub/market at turn 3", () => {
+  it("a 10-quarter run (maxTurns <= 10) unlocks research at turn 2 and rivals/hub/market at turn 3", () => {
     const t1 = evaluateNavUnlocks(
       makeState({ gameSize: "sprint", maxTurns: 10, turn: 1 }),
     );
@@ -123,16 +123,24 @@ describe("evaluateNavUnlocks", () => {
     }
   });
 
-  it("does not give Sprint unlocks to a non-Sprint run with a shortened maxTurns", () => {
-    const t3 = evaluateNavUnlocks(
+  it("keys the early unlocks on maxTurns <= 10, not on the preset", () => {
+    // A 10-quarter Standard game gets the same accelerated schedule...
+    const standardShort = evaluateNavUnlocks(
       makeState({ gameSize: "standard", maxTurns: 10, turn: 3 }),
     );
-    expect(t3).toContain("research"); // legacy: research at turn 3
-    expect(t3).not.toContain("rivals"); // legacy: rivals at turn 5
-    const t5 = evaluateNavUnlocks(
-      makeState({ gameSize: "standard", maxTurns: 10, turn: 5 }),
+    for (const tab of ["research", "rivals", "hub", "market"] as NavTabId[]) {
+      expect(standardShort).toContain(tab);
+    }
+    // ...and a Sprint extended past 10 quarters does not.
+    const sprintLong = evaluateNavUnlocks(
+      makeState({ gameSize: "sprint", maxTurns: 45, turn: 3 }),
     );
-    expect(t5).toContain("rivals");
+    expect(sprintLong).toContain("research"); // legacy: research at turn 3
+    expect(sprintLong).not.toContain("rivals"); // legacy: rivals at turn 5
+    const sprintLongT5 = evaluateNavUnlocks(
+      makeState({ gameSize: "sprint", maxTurns: 45, turn: 5 }),
+    );
+    expect(sprintLongT5).toContain("rivals");
   });
 
   it("preserves the original unlock schedule for maxTurns > 10", () => {

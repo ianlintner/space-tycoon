@@ -8,8 +8,7 @@ import type {
   GameState,
   GalaxyShape as GalaxyShapeT,
 } from "../../data/types.ts";
-import { GAME_LENGTH_PRESETS } from "../../data/constants.ts";
-import type { GamePreset } from "../../data/constants.ts";
+import { GAME_LENGTH_PRESETS, isKnownGamePreset } from "../../data/constants.ts";
 import { rankCompanies } from "../scoring/ScoreCalculator.ts";
 import { SimulationLogger } from "./SimulationLogger.ts";
 import type {
@@ -68,11 +67,11 @@ export class SimulationRunner extends GameEventEmitter {
     const startTime = performance.now();
     this.aborted = false;
 
-    // Resolve game preset & shape
-    const gamePreset =
-      (config.gameSize as GamePreset) in GAME_LENGTH_PRESETS
-        ? (config.gameSize as GamePreset)
-        : "standard";
+    // Resolve game preset & shape. `hasOwnProperty` rather than `in` so an
+    // unknown or inherited key ("constructor") falls back to standard.
+    const gamePreset = isKnownGamePreset(config.gameSize)
+      ? config.gameSize
+      : "standard";
     const galaxyShape =
       GALAXY_SHAPE_MAP[config.galaxyShape] ?? GalaxyShape.Spiral;
 
@@ -172,10 +171,9 @@ export class SimulationRunner extends GameEventEmitter {
     const startTime = performance.now();
     this.aborted = false;
 
-    const gamePreset =
-      (config.gameSize as GamePreset) in GAME_LENGTH_PRESETS
-        ? (config.gameSize as GamePreset)
-        : "standard";
+    const gamePreset = isKnownGamePreset(config.gameSize)
+      ? config.gameSize
+      : "standard";
     const galaxyShape =
       GALAXY_SHAPE_MAP[config.galaxyShape] ?? GalaxyShape.Spiral;
     const presetConfig = GAME_LENGTH_PRESETS[gamePreset];

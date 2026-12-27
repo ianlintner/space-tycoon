@@ -317,6 +317,20 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
 
       // Q3: standings chip clickable and rivals nav unlocked.
       if (!t3Checked && (await state<{ turn: number }>()).turn >= 3) {
+        await page.waitForFunction(
+          () =>
+            (window as unknown as QAWindow).__sft
+              ?.list()
+              .some(
+                (w) =>
+                  w.testId === "hud-standings" &&
+                  w.visible &&
+                  w.enabled &&
+                  (w.label ?? "").includes("Rank #"),
+              ) ?? false,
+          undefined,
+          { timeout: 30_000, polling: 100 },
+        );
         const widgets = await sft.list();
         const chip = widgets.find((w) => w.testId === "hud-standings");
         expect(chip, "hud-standings chip exists").toBeDefined();
@@ -327,6 +341,34 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
         const unlocked = afterQ3.unlockedNavTabs ?? [];
         expect(unlocked, "rivals nav unlocked by Q3").toContain("rivals");
         expect(unlocked, "research unlocked by Q2").toContain("research");
+
+        // Clicking the chip must actually open the rival standings view:
+        // the Rivals/Competition scene becomes the active content scene.
+        const chipClick = await sft.click("hud-standings");
+        expect(chipClick?.ok, "hud-standings chip click landed").toBe(true);
+        await page.waitForFunction(
+          () =>
+            window.__sft?.currentScene().active.includes("CompetitionScene") ??
+            false,
+          undefined,
+          { timeout: 15_000, polling: 100 },
+        );
+        mark("q3-standings-opened-competition-scene");
+        // Return to the galaxy map (the Rivals view is a content scene like
+        // any other; the HUD's company-name chip opens the map, and the
+        // end-turn button stays reachable from any content scene).
+        await page.evaluate(() => {
+          window.__SFT_GAME?.scene
+            .getScene("GameHUDScene")
+            ?.switchContentScene?.("GalaxyMapScene");
+        });
+        await page.waitForFunction(
+          () =>
+            window.__sft?.currentScene().active.includes("GalaxyMapScene") ??
+            false,
+          undefined,
+          { timeout: 15_000, polling: 100 },
+        );
         t3Checked = true;
         mark("q3-unlocks-verified");
       }
