@@ -500,10 +500,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       const p = hud.adviserPanel;
       return {
         text: p.msgLabel.text,
-        // Only the fully typed message proves the typewriter finished. An
-        // empty label is the frame before the first character is written;
-        // accepting it let this poll pass instantly and raced the assertion
-        // below against a still-empty or partially typed label.
+        // A fully typed message proves the panel is showing real content.
+        // expectRexFits() commits the typewriter before polling, so this is
+        // deterministic even when Phaser timers are starved under software
+        // WebGL in CI.
         typed: p.fullText.length > 0 && p.msgLabel.text === p.fullText,
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
@@ -511,6 +511,23 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
   /** Wait for the typewriter, then check the whole message is inside. */
   const expectRexFits = async () => {
+    // Commit the typewriter instead of waiting on its per-character Phaser
+    // timer: under software WebGL in CI the timer can be starved for minutes.
+    // A real tap on the adviser body does the same thing (see AdviserPanel's
+    // hitZone pointerdown), so this exercises the player-facing path.
+    await page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as {
+        adviserPanel: {
+          fullText: string;
+          finishTypewriter(): void;
+        };
+      };
+      if (hud.adviserPanel.fullText.length > 0) {
+        hud.adviserPanel.finishTypewriter();
+      }
+    });
     await expect
       .poll(async () => (await adviser()).typed, { timeout: 90_000 })
       .toBe(true);
