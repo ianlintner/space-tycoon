@@ -175,6 +175,9 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.systemCards = [];
     this.presetButtons = [];
     this.presetDescriptions = [];
+    // Set by relayout(). A leftover from the previous run would lay out the
+    // Shape row against that run's destroyed widgets.
+    this.settingsGeometry = null;
 
     // 1. Starfield background
     createStarfield(this);

@@ -195,6 +195,9 @@ export class Dropdown
    * arrow, focus ring and hit rectangle; an open menu is re-rendered.
    */
   setSize(width: number, height: number): this {
+    // A scene can hold a reference to a dropdown from its previous run; once
+    // destroyed its children have no geometry left to resize.
+    if (!this.scene) return this;
     super.setSize(width, height);
     const theme = getTheme();
     this.widthPx = width;
