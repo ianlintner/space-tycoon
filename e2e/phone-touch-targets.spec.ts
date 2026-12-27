@@ -351,12 +351,22 @@ test("finger-sized controls across setup, first route and two quarters", async (
       () => present(page, { testId: "btn-end-turn" }),
       seen,
     );
-    await tap(
+    await measure(
       page,
       { testId: "btn-end-turn" },
       `End Turn, quarter ${quarter}`,
     );
-    await clearDialogs(page, () => present(page, { text: "Skip" }), seen);
+    // A story dialog can open just as the finger lands and take the tap. As a
+    // player would, close it and press End Turn again.
+    await expect(async () => {
+      await clearDialogs(page, async () => true, seen);
+      if (!(await present(page, { text: "Skip" }))) {
+        await tap(page, { testId: "btn-end-turn" });
+      }
+      await expect
+        .poll(() => present(page, { text: "Skip" }), { timeout: 15_000 })
+        .toBe(true);
+    }).toPass({ timeout: 180_000 });
     await tap(page, { text: "Skip" }, `playback Skip, quarter ${quarter}`);
     const continueAim: Aim = { startsWith: "Continue to " };
     await measure(page, continueAim, `report Continue, quarter ${quarter}`);
