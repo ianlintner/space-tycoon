@@ -593,27 +593,43 @@ export class SimPlaybackScene extends Phaser.Scene {
     attachReflowHandler(this, () => this.relayout());
   }
 
+  /**
+   * Lay the speed controls out by their padded hit width, centring the row.
+   * On a phone the 34px-tall buttons get a 58px tap zone; spacing them by
+   * their 88px art left the 4× and Skip zones intersecting, so a tap could
+   * land on either.
+   */
+  private layoutSpeedButtons(cCenterX: number, btnBaseY: number): void {
+    if (this.speedButtons.length === 0) return;
+    const gap = this.speedButtonGap;
+    const widths = this.speedButtons.map((b) => Math.max(b.hitWidth, b.width));
+    const total = widths.reduce((a, b) => a + b, 0) + gap * (widths.length - 1);
+    let x = Math.round(cCenterX - total / 2);
+    for (let i = 0; i < this.speedButtons.length; i++) {
+      const btn = this.speedButtons[i];
+      const padLeft = (btn.hitWidth - btn.width) / 2;
+      btn.setPosition(x + padLeft, btnBaseY);
+      x += widths[i] + gap;
+    }
+  }
+
   private relayout(): void {
     const L = getLayout();
     const RPW = 220;
     const RP = 12;
-    const BTN_W = 88;
     const BTN_H = 34;
-    const BTN_GAP = 10;
-    const totalBW = BTN_W * 4 + BTN_GAP * 3;
     const cCenterX = Math.round((L.navSidebarWidth + L.gameWidth) / 2);
 
     this.simLabel.setPosition(cCenterX, L.contentTop + 8);
     this.rightPanelContainer.setPosition(L.gameWidth - RPW - RP, L.contentTop);
 
-    const btnStartX = cCenterX - Math.round(totalBW / 2);
     const btnBaseY = L.hudBottomBarTop - BTN_H - 10;
-    for (let i = 0; i < this.speedButtons.length; i++) {
-      this.speedButtons[i].setPosition(
-        btnStartX + i * (BTN_W + BTN_GAP),
-        btnBaseY,
-      );
-    }
+    this.layoutSpeedButtons(cCenterX, btnBaseY);
+  }
+
+  /** Gap between the padded speed-button zones (art gap was 10). */
+  private get speedButtonGap(): number {
+    return 10;
   }
 
   private setSpeed(multiplier: number): void {

@@ -2273,6 +2273,18 @@ export class GameHUDScene extends Phaser.Scene {
     );
   }
 
+  /**
+   * Grow the prompt chip's height to fit its text. The caption renders at
+   * 16 virtual px on phone layouts so the next-step prompt stays >= 12 CSS px;
+   * the chip must follow so the text isn't clipped.
+   */
+  private syncActionPromptChip(): void {
+    if (!this.isHudUiLive()) return;
+    const h = Math.max(28, Math.ceil(this.actionPromptLabel.height) + 8);
+    this.actionPromptBg.setSize(360, h);
+    this.actionPromptLabel.setSize(340, h - 8);
+  }
+
   private updateActionPrompt(): void {
     if (!this.isHudUiLive()) return;
     const theme = getTheme();
@@ -2293,6 +2305,7 @@ export class GameHUDScene extends Phaser.Scene {
       this.actionPromptLabel.setVisible(true);
       this.actionPromptLabel.setText("Open Routes to create your first lane");
       this.actionPromptLabel.setLabelColor(theme.colors.warning);
+      this.syncActionPromptChip();
       return;
     }
 
@@ -2303,6 +2316,7 @@ export class GameHUDScene extends Phaser.Scene {
       this.actionPromptLabel.setVisible(true);
       this.actionPromptLabel.setText("In debt — use Finance tools");
       this.actionPromptLabel.setLabelColor(theme.colors.loss);
+      this.syncActionPromptChip();
       return;
     }
 
@@ -2317,6 +2331,7 @@ export class GameHUDScene extends Phaser.Scene {
         `${availableContracts.length} contract${availableContracts.length > 1 ? "s" : ""} available — Contracts`,
       );
       this.actionPromptLabel.setLabelColor(theme.colors.accent);
+      this.syncActionPromptChip();
       return;
     }
 
@@ -2325,6 +2340,7 @@ export class GameHUDScene extends Phaser.Scene {
       this.actionPromptLabel.setVisible(true);
       this.actionPromptLabel.setText("No active research — Research");
       this.actionPromptLabel.setLabelColor(theme.colors.warning);
+      this.syncActionPromptChip();
       return;
     }
 
