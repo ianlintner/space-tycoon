@@ -236,9 +236,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
     return true;
   });
-  expect(seeded, "the home empire has another system to trade with").toBe(
-    true,
-  );
+  expect(seeded, "the home empire has another system to trade with").toBe(true);
   await page.waitForTimeout(250);
 
   // Advance four real turns. Each end-turn runs the full simulation path and
@@ -283,11 +281,9 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   const expectReportStays = async () => {
     const hudNow = () =>
       page.evaluate(() => {
-        const hud = (
-          window as unknown as QAWindow
-        ).__SFT_GAME?.scene.getScene("GameHUDScene") as
-          | { time: { now: number } }
-          | undefined;
+        const hud = (window as unknown as QAWindow).__SFT_GAME?.scene.getScene(
+          "GameHUDScene",
+        ) as { time: { now: number } } | undefined;
         return hud?.time.now ?? 0;
       });
     const start = await hudNow();
@@ -490,41 +486,52 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     // panel back to its minimum height with the long message still inside.
     hud.adviserPanel.setSize(220, 0);
   }, taunt);
-  const adviserText = () =>
+  const adviser = () =>
     page.evaluate(() => {
       const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
         "GameHUDScene",
       ) as {
         adviserPanel: {
           msgLabel: { text: string; y: number; height: number };
+          fullText: string;
           panelHeight: number;
         };
       };
       const p = hud.adviserPanel;
       return {
         text: p.msgLabel.text,
+        // An empty label means the drawer was cleared: nothing left to type.
+        typed: ["", p.fullText].includes(p.msgLabel.text),
         bottom: p.msgLabel.y + p.msgLabel.height,
         panelHeight: p.panelHeight,
       };
     });
-  await expect
-    .poll(async () => (await adviserText()).text, { timeout: 90_000 })
-    .toBe(taunt);
-  const rex = await adviserText();
-  expect(
-    rex.bottom,
-    "Rex's full wrapped message fits inside his panel",
-  ).toBeLessThanOrEqual(rex.panelHeight);
+  /** Wait for the typewriter, then check the whole message is inside. */
+  const expectRexFits = async () => {
+    await expect
+      .poll(async () => (await adviser()).typed, { timeout: 90_000 })
+      .toBe(true);
+    const rex = await adviser();
+    expect(
+      rex.bottom,
+      "Rex's full wrapped message fits inside his panel",
+    ).toBeLessThanOrEqual(rex.panelHeight);
+  };
+  const closeRex = async () => {
+    await page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as { adviserPanel: { closeDrawer(): void } };
+      hud.adviserPanel.closeDrawer();
+    });
+  };
+  await expectRexFits();
+  expect((await adviser()).text).toBe(taunt);
 
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t1-report-q5-rex.png"),
   });
-  await page.evaluate(() => {
-    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-      "GameHUDScene",
-    ) as { adviserPanel: { closeDrawer(): void } };
-    hud.adviserPanel.closeDrawer();
-  });
+  await closeRex();
 
   // ── Real pointer click on the Continue CTA ──────────────────────────────
   // Widget bounds are in Phaser game coordinates. The game is embedded in the
@@ -564,6 +571,11 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   await clearDialogues();
 
   // ── Map visual acceptance ───────────────────────────────────────────────
+  // Rex may be relaying a rival's message over the map by now. It has to fit
+  // too; then close his drawer so it does not hide the galaxy.
+  await expectRexFits();
+  await closeRex();
+
   // The map opens on the player's home system. Zoom out with the real mouse
   // wheel, as a player would, until every company's HQ is in view.
   const canvasBox = (await page.locator("canvas").first().boundingBox())!;
@@ -575,9 +587,11 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     .poll(
       async () => {
         const hidden = await page.evaluate(() => {
-          const map = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-            "GalaxyMapScene",
-          ) as { view3D: { hqMarkerSprites: Array<{ visible: boolean }> } };
+          const map = (
+            window as unknown as QAWindow
+          ).__SFT_GAME!.scene.getScene("GalaxyMapScene") as {
+            view3D: { hqMarkerSprites: Array<{ visible: boolean }> };
+          };
           return map.view3D.hqMarkerSprites.filter((s) => !s.visible).length;
         });
         if (hidden > 0) await page.mouse.wheel(0, 120);
@@ -647,8 +661,7 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   ).toBeGreaterThanOrEqual(2);
   mapProbe.hqBadgeRects.forEach((a, i) => {
     for (const b of mapProbe.hqBadgeRects.slice(i + 1)) {
-      const overlap =
-        a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      const overlap = a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
       expect(overlap, "HQ badges never overprint each other").toBe(false);
     }
   });
