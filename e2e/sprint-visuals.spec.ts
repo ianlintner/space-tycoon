@@ -1219,6 +1219,98 @@ test("Ticket 3: Guided First Year Q1→Q4 strip and honest contract modal", asyn
     path: path.join(screenshotDir, "st-sprint-t3-contract-modal.png"),
   });
 
+  // Close the Accept Contract? dialog (Cancel — the modal's own Cancel
+  // button), then prove the real Q4 Rivals visit latch: seed a turn-3 Sprint
+  // state with the Rivals tab unlocked and two routes, have the guide point at
+  // CompetitionScene, click its CTA, and confirm the latch only flips once
+  // CompetitionScene actually opens (the guide then advances to the fallback).
+  await pointerClick("btn-cancel");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => (window as unknown as QAWindow).__sft!.modalStack().length,
+      ),
+    )
+    .toBe(0);
+
+  const q4Seeded = await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const planets = st.galaxy.planets;
+    const origin = planets[0];
+    const dests = planets.filter(
+      (p) => p.id !== origin?.id && p.systemId !== origin?.systemId,
+    );
+    if (!origin || dests.length < 2) return false;
+    const routes = dests.slice(0, 2).map((d, i) => ({
+      id: `e2e-t3-q4-route-${i}`,
+      originPlanetId: origin.id,
+      destinationPlanetId: d.id,
+      distance: 1,
+      cargoType: "food",
+    }));
+    mod.gameStore.setState({
+      ...st,
+      turn: 3,
+      activeRoutes: routes,
+      tech: { ...st.tech, currentResearchId: "e2e-tech" },
+      unlockedNavTabs: Array.from(
+        new Set([...st.unlockedNavTabs, "rivals", "research"]),
+      ),
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as {
+      updateActionPrompt(): void;
+      switchContentScene(key: string): void;
+      guideDismissed?: boolean;
+      guideVisitedRivals?: boolean;
+    };
+    hud.guideDismissed = false;
+    hud.guideVisitedRivals = false;
+    hud.switchContentScene("GalaxyMapScene");
+    hud.updateActionPrompt();
+    return true;
+  });
+  expect(q4Seeded).toBe(true);
+  await waitScene("GalaxyMapScene");
+  await expect
+    .poll(async () => (await promptLabel()).text, { timeout: 30_000 })
+    .toBe("Q4 Goal: Scout Rivals & plan your climb");
+
+  // Click the guide's real CTA: it jumps to the unlocked CompetitionScene...
+  await pointerClick("hud-guide-cta");
+  await waitScene("CompetitionScene");
+  // ...and only then does the Q4 rivals latch flip (the guide advances off
+  // the Rivals objective instead of re-offering it).
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const hud = (
+            window as unknown as QAWindow
+          ).__SFT_GAME!.scene.getScene("GameHUDScene") as {
+            guideVisitedRivals?: boolean;
+          };
+          return Boolean(hud.guideVisitedRivals);
+        }),
+      {
+        timeout: 30_000,
+        message: "the Q4 rivals latch flips on CompetitionScene open",
+      },
+    )
+    .toBe(true);
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene(key: string): void };
+    hud.switchContentScene("GalaxyMapScene");
+  });
+  await waitScene("GalaxyMapScene");
+  await expect
+    .poll(async () => (await promptLabel()).text, { timeout: 30_000 })
+    .not.toBe("Q4 Goal: Scout Rivals & plan your climb");
+
   for (const name of [
     "st-sprint-t3-guide-q2.png",
     "st-sprint-t3-contract-modal.png",
