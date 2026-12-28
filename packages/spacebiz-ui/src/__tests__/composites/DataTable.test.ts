@@ -42,9 +42,22 @@ describe("DataTable", () => {
       });
       table.setRows(rows);
       const internals = table as unknown as {
-        rowEntries: Array<{ bg: { input: { enabled: boolean } } }>;
+        rowEntries: Array<{
+          bg: {
+            input: { enabled: boolean; hitArea: { setTo(): void } };
+            setInteractive(): void;
+            disableInteractive(): void;
+          };
+        }>;
         handleWheel(dz: number): void;
       };
+      // The harness drops input state; model Phaser's: disabling keeps the
+      // input object and only clears `enabled`.
+      for (const { bg } of internals.rowEntries) {
+        bg.input = { enabled: true, hitArea: { setTo: () => {} } };
+        bg.setInteractive = () => void (bg.input.enabled = true);
+        bg.disableInteractive = () => void (bg.input.enabled = false);
+      }
       const enabled = (n: number) => internals.rowEntries[n].bg.input.enabled;
 
       expect(enabled(8)).toBe(true);
