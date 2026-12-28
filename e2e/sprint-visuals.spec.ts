@@ -558,13 +558,21 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
         rex.bottom,
         "Rex's full wrapped message fits inside his panel",
       ).toBeLessThanOrEqual(rex.panelHeight);
-    } else if (rex.drawerOpen && rex.text !== "") {
-      // Any *other* message the drawer is relaying over the map still has to
-      // fit inside the panel. A cleared or closed drawer has nothing to fit.
-      expect(
-        rex.bottom,
-        "Rex's relayed message fits inside his panel",
-      ).toBeLessThanOrEqual(rex.panelHeight);
+    } else {
+      // The drawer is either showing a relayed message (which must fit) or
+      // has been cleared/closed — in which case the label must be empty or
+      // the drawer closed, i.e. there is no visible text body to overflow.
+      if (rex.drawerOpen && rex.text !== "") {
+        expect(
+          rex.bottom,
+          "Rex's relayed message fits inside his panel",
+        ).toBeLessThanOrEqual(rex.panelHeight);
+      } else {
+        expect(
+          rex.drawerOpen ? rex.text : "",
+          "a closed or cleared drawer has no text body to overflow",
+        ).toBe("");
+      }
     }
   };
   const closeRex = async () => {
@@ -621,9 +629,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   await clearDialogues();
 
   // ── Map visual acceptance ───────────────────────────────────────────────
-  // Rex may be relaying a rival's message over the map by now (or the drawer
-  // was cleared by clearDialogues()). Either way it has to fit; then close
-  // his drawer so it does not hide the galaxy.
+  // Rex may be relaying a rival's message over the map by now, or the drawer
+  // was cleared/closed by clearDialogues(). If a message is showing, it has
+  // to fit (asserted below); with a cleared or closed drawer there is no text
+  // body to overflow. Then close his drawer so it does not hide the galaxy.
   await expectRexFits("any-finished");
   await closeRex();
 

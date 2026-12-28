@@ -2,8 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   formatGameOverSubtitle,
   formatHalftimeBannerText,
+  formatHalftimeBannerTextForStandings,
   shouldShowHalftimeBanner,
   type GameOverCopyState,
+  type HalftimeStandings,
   type SprintRunState,
 } from "../SprintCopy.ts";
 import type { GameOutcome } from "../ScoreCalculator.ts";
@@ -112,6 +114,51 @@ describe("formatHalftimeBannerText", () => {
     const text = formatHalftimeBannerText(1, 4, 0, 10, 0);
     expect(text).toContain("tied for #1");
     expect(text).not.toContain("lead #2");
+  });
+});
+
+describe("formatHalftimeBannerTextForStandings (report wiring)", () => {
+  // Shaped exactly like the StandingsSnapshot fields getStandings() returns,
+  // so the Turn Report's sole-leader / tied / chasing branches are locked
+  // end-to-end at the copy boundary (not just the positional helper).
+  const snap = (over: Partial<HalftimeStandings>): HalftimeStandings => ({
+    rank: 1,
+    of: 4,
+    gapToLeader: 0,
+    leadOverSecond: 0,
+    ...over,
+  });
+
+  it("writes the leader line for a sole #1 leader's snapshot", () => {
+    const text = formatHalftimeBannerTextForStandings(
+      snap({ rank: 1, gapToLeader: 0, leadOverSecond: 50000 }),
+      10,
+    );
+    expect(text).toBe(
+      "HALFTIME CHECK (Q5/10) — You are #1/4. You lead #2 by §50,000. 5 quarters left to stay #1.",
+    );
+    expect(text).toContain("stay #1");
+    expect(text).not.toContain("tied for #1");
+  });
+
+  it("writes the tie line for a #1 snapshot with zero margin", () => {
+    const text = formatHalftimeBannerTextForStandings(
+      snap({ rank: 1, gapToLeader: 0, leadOverSecond: 0 }),
+      10,
+    );
+    expect(text).toContain("You are tied for #1.");
+    expect(text).toContain("5 quarters left to take #1.");
+    expect(text).not.toContain("lead #2");
+  });
+
+  it("writes the gap line for a chasing snapshot", () => {
+    const text = formatHalftimeBannerTextForStandings(
+      snap({ rank: 3, gapToLeader: 700259.4, leadOverSecond: 0 }),
+      10,
+    );
+    expect(text).toBe(
+      "HALFTIME CHECK (Q5/10) — You are #3/4. Gap to #1: §700,259. 5 quarters left to take #1.",
+    );
   });
 });
 

@@ -35,11 +35,12 @@ import { getAudioDirector } from "../audio/AudioDirector.ts";
 import { setGalaxy3DVisible } from "./galaxy2d/ActiveGalaxyView.ts";
 import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 import {
-  formatHalftimeBannerText,
+  formatHalftimeBannerTextForStandings,
   shouldShowHalftimeBanner,
 } from "../game/scoring/SprintCopy.ts";
+import type { HalftimeStandings } from "../game/scoring/SprintCopy.ts";
 import {
-  halftimeBandHeight as bannerBandHeight,
+  halftimeWrapWidth,
   measureHalftimeBannerHeight,
   placeHalftimeBanner,
   TR_TAB_H,
@@ -96,7 +97,7 @@ export class TurnReportScene extends Phaser.Scene {
 
   // Q5 halftime milestone banner (short games only). The banner reserves its
   // own vertical band under the tab strip so panels start below it; see
-  // halftimeBandHeight().
+  // panelSpan() / turnReportHalftimeBanner.ts.
   private halftimeLabel?: Phaser.GameObjects.Text;
   private halftimeBg?: Phaser.GameObjects.Rectangle;
   private halftimeText = "";
@@ -219,15 +220,7 @@ export class TurnReportScene extends Phaser.Scene {
     // A single, unmissable banner halfway through a 10-quarter campaign:
     // current rank, gap to #1, and how many quarters remain to take the lead.
     if (shouldShowHalftimeBanner(state, lastTurn.turn)) {
-      this.buildHalftimeBanner(
-        L,
-        theme,
-        standings.rank,
-        standings.of,
-        standings.gapToLeader,
-        state.maxTurns,
-        standings.leadOverSecond,
-      );
+      this.buildHalftimeBanner(L, theme, standings, state.maxTurns);
     }
 
     this.portrait = new PortraitPanel(this, {
@@ -262,8 +255,7 @@ export class TurnReportScene extends Phaser.Scene {
     // Shared panel Y: all tab panels start here (below the tab strip).
     // Only one is visible at a time; setActiveTab() toggles visibility.
     // -----------------------------------------------------------------------
-    const panelY = this.panelTop(L);
-    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
+    const { panelTop: panelY, panelHeight: panelH } = this.panelSpan(L);
 
     // ── Financials tab ───────────────────────────────────────────────────────
     this.plPanel = new GlassPanel(this, {
@@ -801,19 +793,12 @@ export class TurnReportScene extends Phaser.Scene {
   private buildHalftimeBanner(
     L: ReturnType<typeof getLayout>,
     theme: ReturnType<typeof getTheme>,
-    rank: number,
-    of: number,
-    gapToLeader: number,
+    standings: HalftimeStandings,
     maxTurns: number,
-    leadOverSecond: number,
   ): void {
-    const text = formatHalftimeBannerText(
-      rank,
-      of,
-      gapToLeader,
-      maxTurns,
-      leadOverSecond,
-    );
+    // One wiring path from the getStandings snapshot to the copy, so the
+    // sole-leader / tied / chasing branch is locked by a unit test.
+    const text = formatHalftimeBannerTextForStandings(standings, maxTurns);
     this.halftimeText = text;
     this.halftimeBg = this.add
       .rectangle(
@@ -861,11 +846,11 @@ export class TurnReportScene extends Phaser.Scene {
    */
   private layoutHalftimeBanner(L: ReturnType<typeof getLayout>): void {
     if (!this.halftimeLabel || !this.halftimeBg) return;
-    // Re-measure after a resize: narrower canvases wrap the text taller. The
-    // wrap width and height math live in the pure helper so the geometry can
-    // be unit tested (see turnReportHalftimeBanner.ts).
-    const probe = placeHalftimeBanner(L, true, this.halftimeLabel.height);
-    this.halftimeLabel.setWordWrapWidth(probe.wrapWidth);
+    // Re-measure after a resize: narrower canvases wrap the text taller. Set
+    // the wrap width first (it depends only on the content width), re-render
+    // the text at that width, then place the box and label from the measured
+    // height via the pure helper (see turnReportHalftimeBanner.ts).
+    this.halftimeLabel.setWordWrapWidth(halftimeWrapWidth(L));
     this.halftimeLabel.setText(this.halftimeText);
     const placed = placeHalftimeBanner(L, true, this.halftimeLabel.height);
     this.halftimeH = placed.height;
@@ -876,18 +861,20 @@ export class TurnReportScene extends Phaser.Scene {
   }
 
   /**
-   * Vertical band the Q5 banner occupies between the tab strip and the panel
-   * row: the banner box plus a margin before the first panel title. 0 when
-   * the banner is absent, so every other run keeps the original geometry.
+   * Top and height of the tab panel row — delegated to the pure layout helper
+   * so the banner band, the panel row and the Continue button all read the
+   * same numbers (panel bottom == content box bottom, i.e. the ticker top).
    */
-  private halftimeBandHeight(): number {
-    return bannerBandHeight(Boolean(this.halftimeLabel), this.halftimeH);
-  }
-
-  /** Top of the tab panels, below the tab strip and any halftime banner. */
-  private panelTop(L: ReturnType<typeof getLayout>): number {
-    return placeHalftimeBanner(L, Boolean(this.halftimeLabel), this.halftimeH)
-      .panelTop;
+  private panelSpan(L: ReturnType<typeof getLayout>): {
+    panelTop: number;
+    panelHeight: number;
+  } {
+    const placed = placeHalftimeBanner(
+      L,
+      Boolean(this.halftimeLabel),
+      this.halftimeH,
+    );
+    return { panelTop: placed.panelTop, panelHeight: placed.panelHeight };
   }
 
   private buildTabStrip(x: number, y: number, width: number): void {
@@ -1101,8 +1088,7 @@ export class TurnReportScene extends Phaser.Scene {
     this.portrait?.setSize(L.sidebarWidth, L.contentHeight);
 
     // All tab panels share the same position — only one is visible at a time.
-    const panelY = this.panelTop(L);
-    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
+    const { panelTop: panelY, panelHeight: panelH } = this.panelSpan(L);
 
     // Financials panel.
     if (this.plPanel) {
@@ -1184,8 +1170,7 @@ export class TurnReportScene extends Phaser.Scene {
    * content (`hudBottomBarTop`). Computed on every layout pass.
    */
   private continueButtonY(L: ReturnType<typeof getLayout>): number {
-    const panelY = this.panelTop(L);
-    const panelH = L.contentHeight - TR_TAB_H - this.halftimeBandHeight();
+    const { panelTop: panelY, panelHeight: panelH } = this.panelSpan(L);
     const lowest = panelY + panelH - CONTINUE_BTN_HEIGHT - 10;
     const tickerSafe = L.hudBottomBarTop - CONTINUE_BTN_HEIGHT - 10;
     return Math.min(lowest, tickerSafe);

@@ -10,6 +10,10 @@ import { ADVISER_SHEET_KEY } from "../AdviserPortrait.ts";
  * callbacks and their cancellation. Regression guard for the flaky
  * sprint-visuals spec — a stale countdown or typewriter callback firing into
  * a closed / destroyed drawer used to cut the message short.
+ *
+ * The casts below read the panel's private fields on purpose: there is no
+ * public hook for "which timer is armed", and the point of this test is to
+ * drive the real `TimerEvent` callbacks the Clock would fire.
  */
 
 let cleanups: Array<() => void> = [];
@@ -27,6 +31,7 @@ type PanelInternals = {
   isOpen: boolean;
   autoDismissTimer: TimerEvent | null;
   typewriterTimer: TimerEvent | null;
+  slideTween: PhaserNS.Tweens.Tween | null;
   msgLabel: { text: string };
   drawerOpen: boolean;
 };
@@ -79,6 +84,12 @@ function isCancelled(timer: TimerEvent | null): boolean {
   );
 }
 
+/** Drive the slide tween to its `onComplete` (the headless clock never ticks). */
+function completeSlide(tween: PhaserNS.Tweens.Tween | null): void {
+  const t = tween as unknown as { onCompleteHandler?: () => void } | null;
+  t?.onCompleteHandler?.();
+}
+
 describe("AdviserPanel timer lifecycle", () => {
   it("arms the auto-dismiss countdown only after the typewriter finishes", async () => {
     const { panel } = await mountPanel();
@@ -109,10 +120,9 @@ describe("AdviserPanel timer lifecycle", () => {
     expect(panel.isOpen).toBe(true);
     fire(timer);
     expect(panel.autoDismissTimer).toBeNull();
-    expect(panel.isOpen).toBe(true); // slide-out still in flight
-    expect(
-      (panel as unknown as { slideTween?: unknown }).slideTween,
-    ).not.toBeNull();
+    expect(panel.slideTween).not.toBeNull();
+    completeSlide(panel.slideTween);
+    expect(panel.drawerOpen).toBe(false);
 
     // Re-open; closeDrawer() must cancel (inert-mark) the pending countdown
     // so a later clock tick can never yank the drawer shut behind the user.
@@ -124,6 +134,44 @@ describe("AdviserPanel timer lifecycle", () => {
     panel.closeDrawer();
     expect(panel.autoDismissTimer).toBeNull();
     expect(isCancelled(second)).toBe(true);
+  }, 15000);
+
+  it("a closed drawer cannot re-arm auto-dismiss from a late typewriter callback", async () => {
+    const { panel } = await mountPanel();
+    const msg = "A message long enough to outlive the drawer";
+    panel.showSingle(msg, "standby");
+    // Type halfway, capture the stale TimerEvent, then the user dismisses:
+    // closeDrawer() slides the drawer out and its onComplete stops the
+    // typewriter via stopTypewriter().
+    fire(panel.typewriterTimer, 8);
+    const staleTimer = panel.typewriterTimer as unknown as {
+      callback?: (...a: unknown[]) => void;
+      callbackScope?: unknown;
+      args?: unknown[];
+    };
+    const staleCb = staleTimer.callback;
+    expect(typeof staleCb).toBe("function");
+    panel.closeDrawer();
+    completeSlide(panel.slideTween);
+    expect(panel.drawerOpen).toBe(false);
+    expect(panel.typewriterTimer).toBeNull();
+    expect(panel.autoDismissTimer).toBeNull();
+
+    // stopTypewriter() destroyed the TimerEvent: Phaser nulls its `callback`,
+    // so a queued Clock tick / a late invocation cannot type into the closed
+    // drawer or reach the last-character branch that arms auto-dismiss.
+    expect(staleTimer.callback).toBeUndefined();
+    try {
+      (staleTimer.callback as ((...a: unknown[]) => void) | undefined)?.apply(
+        staleTimer.callbackScope,
+        staleTimer.args ?? [],
+      );
+    } catch {
+      // expected — the destroyed timer has no callback
+    }
+    expect(panel.autoDismissTimer).toBeNull();
+    expect(panel.drawerOpen).toBe(false);
+    expect(panel.isOpen).toBe(false);
   }, 15000);
 
   it("destroy() cancels both the countdown and any in-flight typewriter", async () => {

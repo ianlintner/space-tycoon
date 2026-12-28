@@ -253,9 +253,26 @@ test.describe("ST-SPRINT full 10-quarter loop", () => {
             (w) => w.testId === "sprint-halftime-banner" && w.visible,
           );
           if (banner?.label?.includes("HALFTIME CHECK (Q5/10)")) {
-            expect(banner.label).toContain("5 quarters left to take #1");
-            expect(banner.label).toMatch(/Gap to #1|tied for #1/);
-            expect(banner.label).toMatch(/#\d\/4/);
+            // The banner is one of three valid lines depending on where the
+            // player stands after Q5:
+            //   • sole leader  → "You lead #2 by §N. … stay #1."
+            //   • tied at #1   → "You are tied for #1. … take #1."
+            //   • chasing      → "Gap to #1: §N. … take #1."
+            const line = banner.label;
+            expect(line, "banner shows the rank out of 4").toMatch(/#\d\/4/);
+            if (line.includes("You lead #2 by ")) {
+              // Sole leader: defends the spot, never called tied.
+              expect(line).toContain("5 quarters left to stay #1");
+              expect(line).not.toContain("take #1");
+              expect(line).not.toContain("tied for #1");
+              expect(line).toMatch(/You lead #2 by §[\d,]+\./);
+            } else if (line.includes("tied for #1")) {
+              expect(line).toContain("5 quarters left to take #1");
+            } else {
+              // Chasing the leader: gap line.
+              expect(line).toMatch(/Gap to #1: §[\d,]+\./);
+              expect(line).toContain("5 quarters left to take #1");
+            }
             await screenshot("st-sprint-t2-halftime-q5.png");
             halftimeCaptured = true;
             mark("halftime-captured");

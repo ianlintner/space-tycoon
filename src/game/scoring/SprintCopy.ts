@@ -14,6 +14,7 @@ import {
   isSprintPreset,
 } from "../../data/constants.ts";
 import type { GameOutcome } from "./ScoreCalculator.ts";
+import type { StandingsSnapshot } from "./Standings.ts";
 
 export interface SprintRunState {
   gameSize: GameState["gameSize"];
@@ -80,6 +81,33 @@ export function formatHalftimeBannerText(
     );
   }
   return `${head}You are tied for #1. ${remaining} quarters left to take #1.`;
+}
+
+/**
+ * The standings fields the Q5 banner needs (a slice of
+ * `StandingsSnapshot` from `getStandings`).
+ */
+export type HalftimeStandings = Pick<
+  StandingsSnapshot,
+  "rank" | "of" | "gapToLeader" | "leadOverSecond"
+>;
+
+/**
+ * Banner text straight from a `getStandings` snapshot — the single wiring
+ * path the Turn Report uses, so the sole-leader / tied / chasing branch is
+ * exercised with the real field names rather than positional arguments.
+ */
+export function formatHalftimeBannerTextForStandings(
+  standings: HalftimeStandings,
+  maxTurns: number = GAME_LENGTH_PRESETS.sprint.maxTurns,
+): string {
+  return formatHalftimeBannerText(
+    standings.rank,
+    standings.of,
+    standings.gapToLeader,
+    maxTurns,
+    standings.leadOverSecond,
+  );
 }
 
 export interface GameOverCopyState {

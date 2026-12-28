@@ -5,6 +5,13 @@
  * contract — the banner's reserved band sits between the tab strip and every
  * panel, panels start below it, and a wrapped banner grows the band with it —
  * can be unit tested without a browser canvas.
+ *
+ * Vertical frame (see `getLayout()` in spacebiz-ui/Layout.ts): the content box
+ * runs from `contentTop` (below the HUD top bar) for `contentHeight`, i.e. its
+ * bottom edge is `contentTop + contentHeight`, which is exactly
+ * `hudBottomBarTop` (the top of the news ticker). The report's tab strip and
+ * the optional banner band both live *inside* that box, so the panel row must
+ * end on the content box's bottom edge — never past it.
  */
 
 /** Height of the four-tab strip at the top of the report (matches TR_TAB_H). */
@@ -20,10 +27,13 @@ const BANNER_H_INSET = 16;
 /** Horizontal padding of the wrapped label inside the banner box. */
 const BANNER_WRAP_PAD = 32;
 
+/** The slice of `getLayout()` the banner and the report panel row need. */
 export interface HalftimeContentBox {
+  /** Top of the content box (below the HUD top bar). */
   contentTop: number;
   mainContentLeft: number;
   mainContentWidth: number;
+  /** Height of the content box, from `contentTop` down to the ticker top. */
   contentHeight: number;
 }
 
@@ -44,11 +54,18 @@ export interface HalftimeBannerPlacement {
   panelTop: number;
   /** Panel height left after the strip and the reserved band. */
   panelHeight: number;
+  /** Bottom edge of the content box (= ticker top); panel bottom lands here. */
+  contentBottom: number;
 }
 
 /** Banner height for a rendered label height: grows when the text wraps. */
 export function measureHalftimeBannerHeight(labelHeight: number): number {
   return Math.max(HALFTIME_MIN_HEIGHT, Math.ceil(labelHeight) + BANNER_VPAD);
+}
+
+/** Word-wrap width for the banner label at the current content width. */
+export function halftimeWrapWidth(L: HalftimeContentBox): number {
+  return Math.max(120, L.mainContentWidth - BANNER_WRAP_PAD);
 }
 
 /** Reserved band for the banner (box + gap); 0 when this run has no banner. */
@@ -66,17 +83,23 @@ export function halftimeBandHeight(
  * the current `mainContentWidth` (the scene calls `setWordWrapWidth` and reads
  * `label.height`). When `hasBanner` is false the band collapses to 0 so runs
  * without a Q5 milestone keep their original geometry.
+ *
+ * The panel row fills the content box from `panelTop` down to `contentBottom`
+ * (`contentTop + contentHeight`), so reserving the banner band shrinks the
+ * panels by exactly that band and never pushes them past the ticker top.
  */
 export function placeHalftimeBanner(
   L: HalftimeContentBox,
   hasBanner: boolean,
   labelHeight = 0,
 ): HalftimeBannerPlacement {
+  const contentBottom = L.contentTop + L.contentHeight;
   const bandTop = L.contentTop + TR_TAB_H;
   const cx = L.mainContentLeft + L.mainContentWidth / 2;
-  const wrapWidth = Math.max(120, L.mainContentWidth - BANNER_WRAP_PAD);
+  const wrapWidth = halftimeWrapWidth(L);
   const height = hasBanner ? measureHalftimeBannerHeight(labelHeight) : 0;
   const bandHeight = halftimeBandHeight(hasBanner, height);
+  const panelTop = bandTop + bandHeight;
   return {
     cx,
     cy: bandTop + height / 2,
@@ -84,7 +107,8 @@ export function placeHalftimeBanner(
     height,
     wrapWidth,
     bandHeight,
-    panelTop: bandTop + bandHeight,
-    panelHeight: L.contentHeight - TR_TAB_H - bandHeight,
+    panelTop,
+    panelHeight: Math.max(0, contentBottom - panelTop),
+    contentBottom,
   };
 }
