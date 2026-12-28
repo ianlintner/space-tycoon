@@ -3,6 +3,14 @@ import { getTheme, colorToString } from "./Theme.ts";
 import { autoButtonWidth } from "./TextMetrics.ts";
 import { registerWidget } from "./WidgetHooks.ts";
 import { createFocusRing } from "./foundation/FocusManager.ts";
+import { touchSize } from "./TouchTarget.ts";
+
+/** Hit rectangle centred on a w x h control, finger-sized on phone layouts. */
+function fingerHitArea(w: number, h: number): Phaser.Geom.Rectangle {
+  const hitW = touchSize(w);
+  const hitH = touchSize(h);
+  return new Phaser.Geom.Rectangle((w - hitW) / 2, (h - hitH) / 2, hitW, hitH);
+}
 
 export interface ModalConfig {
   title: string;
@@ -156,7 +164,13 @@ export class Modal extends Phaser.GameObjects.Container {
       })
       .setOrigin(1, 0);
     if (this.closable) {
-      closeText.setInteractive({ useHandCursor: true });
+      closeText.setInteractive(
+        fingerHitArea(closeText.width, closeText.height),
+        Phaser.Geom.Rectangle.Contains,
+      );
+      if (closeText.input) {
+        closeText.input.cursor = "pointer";
+      }
       closeText.on("pointerover", () => {
         closeText.setColor(colorToString(theme.color.accent.primary));
       });
@@ -252,7 +266,7 @@ export class Modal extends Phaser.GameObjects.Container {
       )
       .setOrigin(0, 0)
       .setInteractive(
-        new Phaser.Geom.Rectangle(0, 0, buttonWidth, buttonHeight),
+        fingerHitArea(buttonWidth, buttonHeight),
         Phaser.Geom.Rectangle.Contains,
       );
     if (okBg.input) {
@@ -318,7 +332,7 @@ export class Modal extends Phaser.GameObjects.Container {
         )
         .setOrigin(0, 0)
         .setInteractive(
-          new Phaser.Geom.Rectangle(0, 0, buttonWidth, buttonHeight),
+          fingerHitArea(buttonWidth, buttonHeight),
           Phaser.Geom.Rectangle.Contains,
         );
       if (cancelBg.input) {

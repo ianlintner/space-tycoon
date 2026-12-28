@@ -12,6 +12,7 @@ import {
 vi.mock("phaser", () => import("../_harness/mockPhaser.ts"));
 
 import { DataTable, type ColumnDef } from "../../DataTable.ts";
+import { updateLayout } from "../../Layout.ts";
 
 const COLUMNS: ColumnDef[] = [
   { key: "name", label: "Name", width: 100, sortable: true },
@@ -23,6 +24,119 @@ describe("DataTable", () => {
 
   beforeEach(() => {
     scene = createMockScene();
+  });
+
+  it("clips row input to a shrunken frame and restores scrolled-off rows", () => {
+    const rows = Array.from({ length: 20 }, (_, n) => ({
+      name: `R${n}`,
+      value: n,
+    }));
+    for (const contentSized of [true, false]) {
+      const table = new DataTable(scene as never, {
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 400,
+        columns: COLUMNS,
+        contentSized,
+      });
+      table.setRows(rows);
+      const internals = table as unknown as {
+        rowEntries: Array<{
+          bg: {
+            input: { enabled: boolean; hitArea: { setTo(): void } };
+            setInteractive(): void;
+            disableInteractive(): void;
+          };
+        }>;
+        handleWheel(dz: number): void;
+      };
+      // The harness drops input state; model Phaser's: disabling keeps the
+      // input object and only clears `enabled`.
+      for (const { bg } of internals.rowEntries) {
+        bg.input = { enabled: true, hitArea: { setTo: () => {} } };
+        bg.setInteractive = () => void (bg.input.enabled = true);
+        bg.disableInteractive = () => void (bg.input.enabled = false);
+      }
+      const enabled = (n: number) => internals.rowEntries[n].bg.input.enabled;
+
+      expect(enabled(8)).toBe(true);
+      table.setSize(300, 120);
+      expect(enabled(8)).toBe(false);
+      table.setSize(300, 400);
+      expect(enabled(8)).toBe(true);
+
+      if (!contentSized) {
+        internals.handleWheel(10_000);
+        expect(enabled(0)).toBe(false);
+        internals.handleWheel(-10_000);
+        expect(enabled(0)).toBe(true);
+      }
+    }
+  });
+
+  it("recomputes finger-sized rows after a resize to phone landscape", () => {
+    const cssW = window.innerWidth;
+    const cssH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 750,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 342,
+    });
+    updateLayout(1280, 720);
+    try {
+      const table = new DataTable(scene as never, {
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 400,
+        columns: COLUMNS,
+      });
+      table.setRows([{ name: "Alpha", value: 1 }]);
+      expect(table.getRowHeight(0)).toBeLessThan(40);
+
+      // 985x450 is the virtual canvas for a 750x342 CSS px phone viewport.
+      updateLayout(985, 450);
+      // A layout switch with the SAME table width must still re-render the
+      // existing rows at finger size (this is the Routes table resize path).
+      table.setSize(300, 400);
+      expect(table.getRowHeight(0)).toBeGreaterThanOrEqual(58);
+
+      // New rows render finger-sized too.
+      table.setRows([{ name: "Beta", value: 2 }]);
+      expect(table.getRowHeight(0)).toBeGreaterThanOrEqual(58);
+
+      // And switching back to desktop restores the compact row height.
+      updateLayout(1280, 720);
+      table.setSize(300, 400);
+      expect(table.getRowHeight(0)).toBeLessThan(40);
+    } finally {
+      updateLayout(1280, 720);
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: cssW,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: cssH,
+      });
+    }
+  });
+
+  it("getRowHeight returns 0 for a row that is not rendered", () => {
+    updateLayout(1280, 720);
+    const table = new DataTable(scene as never, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      columns: COLUMNS,
+    });
+    table.setRows([]);
+    expect(table.getRowHeight(0)).toBe(0);
   });
 
   it("expands columns proportionally so they fill the available width", () => {

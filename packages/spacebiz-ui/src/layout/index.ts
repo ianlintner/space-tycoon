@@ -14,6 +14,7 @@ export { Anchor } from "./Anchor.ts";
 export type { AnchorConfig } from "./Anchor.ts";
 
 export { ResizeHost, useResize } from "./ResizeHost.ts";
+export { onLayoutChange } from "./layoutChange.ts";
 
 export type {
   AnchorFill,

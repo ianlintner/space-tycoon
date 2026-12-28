@@ -19,6 +19,14 @@ export interface TabGroupConfig {
   tabHeight?: number;
   tabs: TabConfig[];
   defaultTab?: number;
+  /**
+   * Fired after the active tab changes. Callers use it to toggle hit areas of
+   * controls that live outside the tab content container (e.g. Button hit
+   * Zones drawn on the scene root) — Phaser does not stop hidden-container
+   * children from receiving pointer input, so an inactive tab's buttons would
+   * otherwise still react (and overlap the active tab's buttons).
+   */
+  onTabChange?: (index: number) => void;
 }
 
 export class TabGroup
@@ -34,6 +42,7 @@ export class TabGroup
   private isFocused = false;
   private focusManager: FocusManager | null = null;
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
+  private onTabChange?: (index: number) => void;
 
   constructor(scene: Phaser.Scene, config: TabGroupConfig) {
     super(scene, config.x, config.y);
@@ -43,6 +52,7 @@ export class TabGroup
     this.tabHeight = config.tabHeight ?? theme.button.height;
     this.tabGroupWidth = config.width;
     this.activeIndex = config.defaultTab ?? 0;
+    this.onTabChange = config.onTabChange;
 
     // Create tab buttons
     const tabWidth = config.width / config.tabs.length;
@@ -226,6 +236,7 @@ export class TabGroup
     this.updateTabVisuals(index, true);
     this.tabs[index].content.setVisible(true);
     this.positionFocusRing();
+    this.onTabChange?.(index);
   }
 
   destroy(fromScene?: boolean): void {
