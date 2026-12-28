@@ -100,6 +100,15 @@ export class SceneUiDirector {
     );
   }
 
+  /** Destroy only the layer registered under `key`; other open layers stay. */
+  closeLayer(key: string): boolean {
+    const layer = this.keyedLayers.get(key);
+    if (!layer) return false;
+    layer.destroy();
+    this.keyedLayers.delete(key);
+    return true;
+  }
+
   closeAll(): void {
     const layers = [
       ...this.keyedLayers.values(),

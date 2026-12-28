@@ -661,7 +661,7 @@ export class ContractsScene extends Phaser.Scene {
               accentColor: empire?.color,
             });
           },
-        }).setActive(true),
+        }).setDepth(DEPTH_MODAL),
       )
       .setDepth(DEPTH_MODAL);
 

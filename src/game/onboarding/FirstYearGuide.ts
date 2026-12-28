@@ -24,6 +24,24 @@ export interface FirstYearContext {
   dismissed: boolean;
 }
 
+/**
+ * Decides whether a navigation attempt should consume the Q4 "scout Rivals"
+ * objective. The latch is session-only and must be flipped only when the
+ * Rivals tab is actually unlocked and the scene really went active — not on
+ * any programmatic navigation request or a bail-out that never opens it.
+ */
+export function shouldMarkRivalsVisited(
+  sceneName: string,
+  unlockedNavTabs: readonly string[],
+  sceneActive: boolean,
+): boolean {
+  return (
+    sceneName === "CompetitionScene" &&
+    sceneActive &&
+    unlockedNavTabs.includes("rivals")
+  );
+}
+
 function hasAvailableContracts(state: GameState): boolean {
   return (state.contracts ?? []).some((c) => c.status === "available");
 }

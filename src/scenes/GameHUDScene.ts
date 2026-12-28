@@ -21,6 +21,7 @@ import {
 import { TutorialRunner } from "../game/adviser/TutorialRunner.ts";
 import {
   getFirstYearStep,
+  shouldMarkRivalsVisited,
   type FirstYearStep,
 } from "../game/onboarding/FirstYearGuide.ts";
 import { RdAdviser } from "../game/adviser/RdAdviser.ts";
@@ -1824,9 +1825,11 @@ export class GameHUDScene extends Phaser.Scene {
     const audio = getAudioDirector();
     const theme = getTheme();
 
-    if (sceneName === "CompetitionScene") {
-      this.guideVisitedRivals = true;
-    }
+    // The Q4 "visited rivals" latch is session-only UI state, so it must be
+    // flipped only when the tab is genuinely available AND the scene really
+    // launches. Setting it at method entry would burn the objective on
+    // bail-outs and on presets where rivals is still locked.
+    const rivalsTabs = gameStore.getState().unlockedNavTabs;
 
     if (this.settingsPanel?.isVisible()) {
       this.settingsPanel.close();
@@ -1901,6 +1904,9 @@ export class GameHUDScene extends Phaser.Scene {
       sceneName === this.activeContentScene &&
       this.scene.isActive(sceneName)
     ) {
+      if (shouldMarkRivalsVisited(sceneName, rivalsTabs, true)) {
+        this.guideVisitedRivals = true;
+      }
       if (this.isHudUiLive()) {
         this.updateActionPrompt();
         this.updateNavVisualState(sceneName, theme);
@@ -1936,6 +1942,27 @@ export class GameHUDScene extends Phaser.Scene {
       !this.scene.isPaused("GalaxyMapScene")
     ) {
       this.scene.launch("GalaxyMapScene");
+    }
+
+    // Flip the Q4 rivals latch only when the scene's create() actually runs,
+    // not when the navigation is merely requested. The guard at fire time
+    // also prevents a stale queued listener from an aborted navigation from
+    // consuming the objective.
+    if (sceneName === "CompetitionScene" && rivalsTabs.includes("rivals")) {
+      const target = this.scene.get(sceneName);
+      target?.events.once("create", () => {
+        if (
+          shouldMarkRivalsVisited(
+            sceneName,
+            gameStore.getState().unlockedNavTabs,
+            /* sceneActive */ true,
+          ) &&
+          this.activeContentScene === sceneName
+        ) {
+          this.guideVisitedRivals = true;
+          this.updateActionPrompt();
+        }
+      });
     }
 
     // Launch new content scene
@@ -2261,9 +2288,10 @@ export class GameHUDScene extends Phaser.Scene {
         tutorialComplete: true,
       },
     });
-    // Close the Rex dialogue that hosts the "Skip intro" choice. Without
-    // this, choosing skip leaves a blocking modal on screen forever.
-    this.sceneUi.closeAll();
+    // Close only the Rex communication layer that hosts the "Skip intro"
+    // choice. closeAll() would also destroy a pending R&D intro or a queued
+    // dialogue layer on the same director, silently dropping them.
+    this.sceneUi.closeLayer("communication");
     this.hideTutorialHighlight();
   }
 
@@ -2381,6 +2409,10 @@ export class GameHUDScene extends Phaser.Scene {
       visitedRivals: this.guideVisitedRivals,
       dismissed: this.guideDismissed,
     });
+    // The strip is a navigation hint, so it is intentionally hidden once the
+    // player is already on the objective's target scene (there is nowhere to
+    // jump); the generic prompt takes over there. This does not consume the
+    // objective — leaving the scene brings the guide back with the next step.
     this.firstYearStep =
       step && step.targetScene !== this.activeContentScene ? step : null;
     if (this.firstYearStep) {

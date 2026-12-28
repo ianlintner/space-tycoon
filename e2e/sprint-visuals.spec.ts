@@ -880,6 +880,7 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
       rewardReputation: 5,
       rewardResearchPoints: 2,
       rewardTariffReduction: null,
+      rewardSlotBonus: { scope: "Galactic", amount: 1 },
       depositPaid: 1000,
       status: types.ContractStatus.Available,
       linkedRouteId: null,
@@ -996,10 +997,18 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
     modalTexts.some((t) => t.includes("route auto-linked")),
     "the capacity line states the route is auto-linked",
   ).toBe(true);
-  expect(
-    modalTexts.some((t) => /Reputation|Research Pts|Galactic Slot/.test(t)),
-    "reward abbreviations are expanded",
-  ).toBe(true);
+  // Exact expanded labels: the old modal used "Rep"/"RP"/"Gal slot", so
+  // these assertions fail if the rewardSummary rewrite is reverted.
+  for (const label of [
+    "+5 Reputation",
+    "+2 Research Pts",
+    "+1 Galactic slot",
+  ]) {
+    expect(
+      modalTexts.some((t) => t.includes(label)),
+      `reward label "${label}" is spelled out in the modal`,
+    ).toBe(true);
+  }
   // The adviser can add a Rex transmission on top; dismiss extras so the
   // screenshot shows the Accept Contract? dialog unobstructed.
   for (let pass = 0; pass < 4; pass++) {
@@ -1029,9 +1038,18 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
     if (!closed && (await modalStack()).length === 1) break;
   }
   expect((await modalStack()).length).toBeLessThanOrEqual(2);
+  // Assert against the FINAL on-screen state, not a pre-dismissal snapshot —
+  // a checkbox left in the modal would be visible here.
+  const finalTexts = (await modalStack()).flatMap((m) => m.texts ?? []);
+  const liveWidgets = await widgets();
   expect(
-    modalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")),
-    "the dead auto-buy checkbox copy is absent",
+    finalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")) ||
+      liveWidgets.some(
+        (w) =>
+          w.visible &&
+          /auto-?buy|autoBuy/i.test(`${w.testId} ${w.label ?? ""}`),
+      ),
+    "the dead auto-buy checkbox is absent from the open modal",
   ).toBe(false);
 
   await page.screenshot({

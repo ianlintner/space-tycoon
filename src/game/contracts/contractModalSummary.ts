@@ -26,10 +26,15 @@ export function formatContractCapacitySummary(
     : getTotalFreightCapacity(state.tech);
 
   const used = state.activeRoutes
-    .filter((route) =>
-      passengers
-        ? route.cargoType === CargoType.Passengers
-        : route.cargoType !== CargoType.Passengers,
+    .filter(
+      (route) =>
+        // Paused routes consume no pool capacity anywhere else (FleetScene,
+        // AdviserEngine, TurnSimulator), so they must not inflate the modal's
+        // "current usage" or trigger a false overcapacity warning here.
+        !route.paused &&
+        (passengers
+          ? route.cargoType === CargoType.Passengers
+          : route.cargoType !== CargoType.Passengers),
     )
     .reduce(
       (sum, route) =>

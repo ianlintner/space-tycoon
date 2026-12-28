@@ -184,4 +184,30 @@ describe("formatContractCapacitySummary", () => {
       formatContractCapacitySummary(makeContract(CargoType.Passengers), mixed),
     ).toContain("Passenger capacity: 1/4 → 2/4 (+1)");
   });
+
+  it("ignores paused routes in both pools and never warns spuriously", () => {
+    const withPaused = makeState([
+      { ...makeRoute("r1", CargoType.Food), paused: true },
+      { ...makeRoute("r2", CargoType.RawMaterials), paused: true },
+      { ...makeRoute("r3", CargoType.Technology), paused: true },
+      { ...makeRoute("r4", CargoType.Luxury), paused: true },
+      makeRoute("r5", CargoType.Food), // the only route drawing capacity
+    ]);
+    const line = formatContractCapacitySummary(
+      makeContract(CargoType.Food),
+      withPaused,
+    );
+    expect(line).toBe("Freight capacity: 1/4 → 2/4 (+1) · route auto-linked");
+    expect(line).not.toContain("overcapacity");
+
+    const allPausedPassengers = makeState([
+      { ...makeRoute("p1", CargoType.Passengers), paused: true },
+    ]);
+    expect(
+      formatContractCapacitySummary(
+        makeContract(CargoType.Passengers),
+        allPausedPassengers,
+      ),
+    ).toBe("Passenger capacity: 0/4 → 1/4 (+1) · route auto-linked");
+  });
 });

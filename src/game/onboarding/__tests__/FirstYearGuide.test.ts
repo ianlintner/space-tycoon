@@ -11,7 +11,10 @@ import {
   ContractStatus,
 } from "../../../data/types.ts";
 import { initAdviserState } from "../../adviser/AdviserEngine.ts";
-import { getFirstYearStep } from "../FirstYearGuide.ts";
+import {
+  getFirstYearStep,
+  shouldMarkRivalsVisited,
+} from "../FirstYearGuide.ts";
 
 function makeState(overrides: Partial<GameState> = {}): GameState {
   return {
@@ -226,5 +229,29 @@ describe("getFirstYearStep", () => {
     expect(getFirstYearStep(state, context)).toBeNull();
 
     expect(getFirstYearStep(makeState({ turn: 5 }), context)).toBeNull();
+  });
+});
+
+describe("shouldMarkRivalsVisited", () => {
+  const unlocked = ["map", "routes", "rivals", "finance"];
+  const locked = ["map", "routes", "finance"];
+
+  it("marks only an active, unlocked CompetitionScene", () => {
+    expect(shouldMarkRivalsVisited("CompetitionScene", unlocked, true)).toBe(
+      true,
+    );
+  });
+
+  it("ignores navigation requests that did not actually open the scene", () => {
+    expect(shouldMarkRivalsVisited("CompetitionScene", unlocked, false)).toBe(
+      false,
+    );
+  });
+
+  it("ignores locked rivals tabs and unrelated scenes", () => {
+    expect(shouldMarkRivalsVisited("CompetitionScene", locked, true)).toBe(
+      false,
+    );
+    expect(shouldMarkRivalsVisited("RoutesScene", unlocked, true)).toBe(false);
   });
 });
