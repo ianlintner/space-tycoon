@@ -2,10 +2,21 @@
 // Returns the updated unlockedNavTabs array (immutable — returns new array).
 
 import type { GameState, NavTabId } from "../../data/types.ts";
-import { NAV_ALWAYS_VISIBLE, NAV_UNLOCK_RULES } from "../../data/constants.ts";
+import {
+  NAV_ALWAYS_VISIBLE,
+  NAV_UNLOCK_RULES,
+  SHORT_GAME_NAV_UNLOCK_TURNS,
+  isShortGame,
+} from "../../data/constants.ts";
 
 export function evaluateNavUnlocks(state: GameState): NavTabId[] {
   const current = new Set(state.unlockedNavTabs);
+  // Short runs (<= 10 quarters) must surface research and rivals early enough
+  // to matter. Keyed on the run length, so a 10-quarter run of any preset
+  // gets the accelerated schedule and a Sprint extended past 10 does not.
+  const earlyTurns = isShortGame(state.maxTurns)
+    ? SHORT_GAME_NAV_UNLOCK_TURNS
+    : {};
 
   // Always-visible tabs are always in the set
   for (const tab of NAV_ALWAYS_VISIBLE) {
@@ -16,7 +27,8 @@ export function evaluateNavUnlocks(state: GameState): NavTabId[] {
     if (current.has(rule.tabId)) continue; // already unlocked
 
     // Turn-based unlock
-    if (rule.minTurn !== undefined && state.turn >= rule.minTurn) {
+    const minTurn = earlyTurns[rule.tabId] ?? rule.minTurn;
+    if (minTurn !== undefined && state.turn >= minTurn) {
       current.add(rule.tabId);
       continue;
     }

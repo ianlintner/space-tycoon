@@ -12,6 +12,10 @@ import type {
   AdviserMessage,
   AdviserMood,
 } from "../../../../src/data/types.ts";
+import {
+  shouldArmAutoDismiss,
+  shouldFinishTypewriterImmediately,
+} from "./AutoDismissScheduling.ts";
 
 export interface AdviserPanelConfig {
   x: number;
@@ -653,6 +657,11 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
       this.drawerOpen = true;
       this.displayCurrent();
       this.slideOpen();
+    } else {
+      // The queue changed but the visible message did not: keep the original
+      // 60s auto-close invariant alive (unless that message is still typing,
+      // in which case its last-character callback arms the countdown).
+      this.armAutoDismissAfterTyping();
     }
     this.updateNav();
   }
@@ -751,9 +760,17 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     this.currentMood = msg.mood;
     this.updatePortrait(msg.mood);
     this.updateAccentBar(msg.mood);
+    // A countdown belonging to the previous message must not survive into a
+    // new one: it could close the drawer mid-typewriter. Clear it, then let
+    // the deferral logic arm a fresh one when typing completes.
+    this.cancelAutoDismiss();
     this.startTypewriter(msg.text);
     this.updateNav();
-    this.restartAutoDismiss();
+    // Defer the 60s auto-close until the current message is fully typed, so a
+    // long message cannot be closed mid-sentence on slow (software-GL) CI.
+    // `startTypewriter` immediately finishes empty messages, so every path
+    // that displays a message still leaves a countdown armed.
+    this.armAutoDismissAfterTyping();
   }
 
   private nextMessage(): void {
@@ -786,6 +803,27 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     }
   }
 
+  /**
+   * Arm the 60s auto-close only once the visible message has finished typing.
+   * While typing is in progress the typewriter's last-character callback arms
+   * it instead; every other path (empty message, skip, queue append with an
+   * already-finished message) gets a countdown immediately, preserving the
+   * original invariant that an open drawer always has one scheduled.
+   */
+  private armAutoDismissAfterTyping(): void {
+    if (
+      !shouldArmAutoDismiss({
+        drawerOpen: this.drawerOpen,
+        typingInProgress: this.typewriterTimer !== null,
+        charIndex: this.charIndex,
+        textLength: this.fullText.length,
+      })
+    ) {
+      return;
+    }
+    this.restartAutoDismiss();
+  }
+
   private startTypewriter(text: string): void {
     this.stopTypewriter();
     this.fullText = text;
@@ -804,12 +842,22 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     );
     this.resizePanel(neededHeight);
 
+    if (shouldFinishTypewriterImmediately(text.length)) {
+      // An empty message would make `repeat: text.length - 1` (-1) a timer
+      // that never ends. Finish it inline so the countdown is still armed.
+      this.finishTypewriter();
+      return;
+    }
+
     this.typewriterTimer = this.scene.time.addEvent({
       delay: TYPEWRITER_MS,
       repeat: text.length - 1,
       callback: () => {
         this.charIndex++;
         this.msgLabel.setText(this.fullText.substring(0, this.charIndex));
+        if (this.charIndex >= this.fullText.length) {
+          this.armAutoDismissAfterTyping();
+        }
       },
     });
   }
@@ -832,6 +880,7 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
     this.stopTypewriter();
     this.charIndex = this.fullText.length;
     this.msgLabel.setText(this.fullText);
+    this.armAutoDismissAfterTyping();
   }
 
   private stopTypewriter(): void {
@@ -962,6 +1011,9 @@ export class AdviserPanel extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    // Teardown must cancel both timers: a countdown or typewriter callback
+    // firing into a destroyed container would still try to close/type.
+    this.cancelAutoDismiss();
     this.stopTypewriter();
     if (this.animTimer) {
       this.animTimer.destroy();

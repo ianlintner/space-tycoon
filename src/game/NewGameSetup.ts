@@ -169,11 +169,21 @@ function createAICompanies(
     const personality = AI_PERSONALITIES[i % AI_PERSONALITIES.length];
 
     const empireSystems = systems.filter((s) => s.empireId === empireId);
+    const inhabitedSystemIds = new Set(
+      planets.filter((p) => p.population > 0).map((p) => p.systemId),
+    );
+    // Prefer a populated system in this rival's empire so every AI has a real
+    // homeworld even on compact Sprint maps where most systems are empty.
+    const preferredSystems = empireSystems.filter((s) =>
+      inhabitedSystemIds.has(s.id),
+    );
+    const homeworldCandidates =
+      preferredSystems.length > 0 ? preferredSystems : empireSystems;
     const empireSystemId =
-      empireSystems[i % Math.max(1, empireSystems.length)]?.id;
-    const homeworldPlanetId = planets.find(
-      (p) => p.systemId === empireSystemId,
-    )?.id;
+      homeworldCandidates[i % Math.max(1, homeworldCandidates.length)]?.id;
+    const homeworldPlanetId =
+      planets.find((p) => p.systemId === empireSystemId && p.population > 0)
+        ?.id ?? planets.find((p) => p.systemId === empireSystemId)?.id;
 
     const company: AICompany = {
       id: `ai-${i}`,

@@ -41,21 +41,32 @@ const PRESET_OPTIONS: Array<{
   preset: GamePreset;
   label: string;
   description: string;
+  /** Ellipsis-free fallback for phone-width preset buttons. */
+  compactDescription?: string;
 }> = [
+  {
+    preset: "sprint",
+    label: "SPRINT",
+    description: "10q · ~10m",
+    compactDescription: "10q",
+  },
   {
     preset: "quick",
     label: "QUICK",
     description: `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.quick.maxTurns}q`,
   },
   {
     preset: "standard",
     label: "STANDARD",
     description: `${GAME_LENGTH_PRESETS.standard.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.standard.maxTurns}q`,
   },
   {
     preset: "epic",
     label: "EPIC",
     description: `${GAME_LENGTH_PRESETS.epic.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.epic.maxTurns}q`,
   },
 ];
 
@@ -578,7 +589,7 @@ export class GalaxySetupScene extends Phaser.Scene {
       (totalPresetW - presetGap * (presetBtnCount - 1)) / presetBtnCount,
     );
 
-    PRESET_OPTIONS.forEach(({ description }, idx) => {
+    PRESET_OPTIONS.forEach(({ description, compactDescription }, idx) => {
       const btnX = fieldX + idx * (presetBtnW + presetGap);
       const btn = this.presetButtons[idx];
       if (btn) {
@@ -589,24 +600,24 @@ export class GalaxySetupScene extends Phaser.Scene {
       if (desc) {
         // Measure the real glyphs instead of guessing a fixed width: at
         // 568x320 the shortened form is the only one that fits without
-        // turning "25 quarters" into "quarte…".
+        // turning "25 quarters" into "quarte…". Phone tests assert that no
+        // setup text is truncated at all, so prefer an explicitly shorter
+        // caption over an ellipsis when the full one cannot fit.
         const maxW = Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4));
-        const short = description.replace(" quarters", " qtrs");
-        const caption =
+        const fits = (text: string): boolean =>
           measureText(
             this,
-            description,
+            text,
             theme.fonts.caption.family,
             theme.fonts.caption.size,
-          ).width <= maxW
-            ? description
-            : measureText(
-                  this,
-                  short,
-                  theme.fonts.caption.family,
-                  theme.fonts.caption.size,
-                ).width <= maxW
-              ? short
+          ).width <= maxW;
+        const short = description.replace(" quarters", " qtrs");
+        const caption = fits(description)
+          ? description
+          : short !== description && fits(short)
+            ? short
+            : compactDescription && fits(compactDescription)
+              ? compactDescription
               : fitTextWithEllipsis(
                   this,
                   description,

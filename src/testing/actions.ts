@@ -12,7 +12,12 @@ import {
   type SimulationConfig,
   type SimulationResult,
 } from "../game/simulation/SimulationRunner.ts";
-import type { ChoiceEvent, DilemmaTemplate, GameState } from "../data/types.ts";
+import type {
+  ChoiceEvent,
+  DilemmaTemplate,
+  GameState,
+  GameSize,
+} from "../data/types.ts";
 import { createNewGame } from "../game/NewGameSetup.ts";
 import type { RoutesScene } from "../scenes/RoutesScene.ts";
 
@@ -120,7 +125,7 @@ export function waitFor(
 export interface SandboxRunOptions {
   seed?: number;
   turns?: number;
-  gameSize?: "quick" | "standard" | "epic";
+  gameSize?: GameSize;
   galaxyShape?: "spiral" | "elliptical" | "ring" | "irregular";
   companyCount?: number;
 }

@@ -129,9 +129,9 @@ export const HERO_METRICS: HeroMetric[] = [
   },
   {
     label: "Mission Length",
-    value: `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
+    value: `Sprint ${GAME_LENGTH_PRESETS.sprint.maxTurns} quarters / Quick ${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
     detail:
-      "Quick is the default run. Longer presets are there when you're ready for a deeper campaign.",
+      "Sprint is a ~10-minute first-session run with early research and rivals. Quick is the default longer run; Standard and Epic are there when you're ready for a deeper campaign.",
   },
   {
     label: "Starting Hangar",
@@ -217,7 +217,7 @@ export const MANUAL_SECTIONS: GuideSection[] = [
   },
   {
     title: "6. Stick the landing",
-    summary: `A Quick campaign runs ${GAME_LENGTH_PRESETS.quick.maxTurns} quarters (Standard ${GAME_LENGTH_PRESETS.standard.maxTurns}, Epic ${GAME_LENGTH_PRESETS.epic.maxTurns}). Late-game scores reward operators who balance expansion with discipline.`,
+    summary: `A Sprint campaign runs ${GAME_LENGTH_PRESETS.sprint.maxTurns} quarters (~10 minutes), then Quick ${GAME_LENGTH_PRESETS.quick.maxTurns} (Standard ${GAME_LENGTH_PRESETS.standard.maxTurns}, Epic ${GAME_LENGTH_PRESETS.epic.maxTurns}). Late-game scores reward operators who balance expansion with discipline.`,
     bullets: [
       "Keep a cash cushion. The final stretch is when bad events love to show up.",
       "Upgrade only when a new hull unlocks throughput or coverage you're already short on.",
