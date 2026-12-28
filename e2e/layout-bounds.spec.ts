@@ -21,6 +21,13 @@ import * as path from "node:path";
 const VIEWPORT = { width: 1280, height: 720 };
 const SEED = 20261130;
 
+/**
+ * Prefixes the HUD action-prompt slot can show on the turn-1 galaxy map: the
+ * legacy generic hint, or the Guided First Year Q1 objective that replaces it
+ * once the strip is live. Both render through the same `actionPromptLabel`.
+ */
+const PROMPT_COPY = ["Open Routes", "Q1 Goal:"] as const;
+
 interface LayoutSceneCase {
   name: string;
   scene: string;
@@ -254,8 +261,12 @@ test.describe("Layout bounds", () => {
       if (sceneCase.hud) {
         const { texts, playerEmpireName, gameHeight } = await hudTexts(page);
         const mapHint = texts.find((t) => t.text.startsWith("Scroll zoom"));
+        // Turn 1 hosts the Guided First Year strip (Q1 objective) in the
+        // action-prompt slot; older saves/builds without it show the generic
+        // "Open Routes …" hint instead. Either way the prompt must exist and
+        // must not collide with the map hint above it.
         const actionPrompt = texts.find((t) =>
-          t.text.startsWith("Open Routes"),
+          PROMPT_COPY.some((prefix) => t.text.startsWith(prefix)),
         );
         expect(mapHint, "turn-1 map hint").toBeDefined();
         expect(actionPrompt, "turn-1 action prompt").toBeDefined();
@@ -436,6 +447,13 @@ const STALE_PROMPT_COPY = [
   "contracts available",
   "No active research",
   "In debt",
+  // Guided First Year objectives live in the same prompt slot and must obey
+  // the same map-only scope — never leak onto a content scene.
+  "Q1 Goal:",
+  "Q2 Goal:",
+  "Q3 Goal:",
+  "Q4 Goal:",
+  "Go →",
 ];
 
 /**

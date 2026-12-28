@@ -974,6 +974,38 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
       { timeout: 60_000 },
     )
     .toBe(true);
+  // Accept carries the primary emphasis through the Button's selected state
+  // (`setActive(true)`), so it reads as the default choice against a plain
+  // Cancel. `_btnState` is the live draw state behind that highlight.
+  const buttonStates = await page.evaluate(() => {
+    const game = (window as unknown as QAWindow).__SFT_GAME!;
+    const scene = game.scene.getScene("ContractsScene");
+    const out: Record<string, string> = {};
+    const visit = (obj: unknown) => {
+      if (!obj || typeof obj !== "object") return;
+      const node = obj as {
+        _btnState?: string;
+        list?: unknown[];
+        text?: string;
+        type?: string;
+      };
+      if (typeof node._btnState === "string") {
+        const label = (node.list ?? []).find(
+          (c) => (c as { type?: string }).type === "Text",
+        ) as { text?: string } | undefined;
+        const key = String(label?.text ?? "");
+        if (key) out[key] = node._btnState;
+      }
+      for (const child of node.list ?? []) visit(child);
+    };
+    for (const child of scene.children.list) visit(child);
+    return out;
+  });
+  expect(
+    buttonStates.Accept,
+    "Accept shows the primary (active) Button state",
+  ).toBe("hover");
+  expect(buttonStates.Cancel, "Cancel stays a plain Button").toBe("normal");
   await expect
     .poll(
       async () =>

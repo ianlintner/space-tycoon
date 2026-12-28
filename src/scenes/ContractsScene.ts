@@ -661,7 +661,11 @@ export class ContractsScene extends Phaser.Scene {
               accentColor: empire?.color,
             });
           },
-        }).setDepth(DEPTH_MODAL),
+        })
+          // Primary action: light up the Button's selected/hover state so the
+          // Accept CTA reads as the default choice against a plain Cancel.
+          .setActive(true)
+          .setDepth(DEPTH_MODAL),
       )
       .setDepth(DEPTH_MODAL);
 
