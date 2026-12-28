@@ -337,9 +337,9 @@ test("finger-sized controls across setup, first route and two quarters", async (
         const k = canvas.width / game.scale.gameSize.width;
         const row = game.scene
           .getScene("RoutesScene")
-          [table]?.bodyContainer.list.find(
-            (o: any) => o.getData?.("rowIndex") === 0,
-          );
+          [
+            table
+          ]?.bodyContainer.list.find((o: any) => o.getData?.("rowIndex") === 0);
         if (!row?.visible || !row.input?.enabled) return null;
         const area = row.input.hitArea;
         const m = row.getWorldTransformMatrix();

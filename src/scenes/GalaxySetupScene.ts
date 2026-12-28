@@ -642,12 +642,8 @@ export class GalaxySetupScene extends Phaser.Scene {
         // never overlap.
         const maxW = Math.max(24, presetPitch - 4);
         const fits = (text: string): boolean =>
-          measureText(
-            this,
-            text,
-            theme.fonts.caption.family,
-            captionFontSize,
-          ).width <= maxW;
+          measureText(this, text, theme.fonts.caption.family, captionFontSize)
+            .width <= maxW;
         const short = description.replace(" quarters", " qtrs");
         const caption = fits(description)
           ? description

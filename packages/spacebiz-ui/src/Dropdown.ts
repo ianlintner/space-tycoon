@@ -454,7 +454,8 @@ export class Dropdown
         // would make that handler reopen it.
         const world = this.getWorldTransformMatrix();
         const area = this.bg.input?.hitArea as
-          Phaser.Geom.Rectangle | undefined;
+          | Phaser.Geom.Rectangle
+          | undefined;
         const within = (
           r: { x: number; y: number; width: number; height: number },
           x: number,

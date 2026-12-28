@@ -375,7 +375,8 @@ export class DataTable extends Phaser.GameObjects.Container {
     viewBottom: number,
   ): void {
     const hitArea = entry.bg.input?.hitArea as
-      Phaser.Geom.Rectangle | undefined;
+      | Phaser.Geom.Rectangle
+      | undefined;
     if (!hitArea) return;
     const localTop = Math.max(0, viewTop - entry.top);
     const localBottom = Math.min(entry.height, viewBottom - entry.top);
@@ -937,7 +938,8 @@ export class DataTable extends Phaser.GameObjects.Container {
         );
         const visibleH = Math.max(0, localBottom - localTop);
         const hitArea = entry.bg.input?.hitArea as
-          Phaser.Geom.Rectangle | undefined;
+          | Phaser.Geom.Rectangle
+          | undefined;
         if (hitArea) {
           hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
         }
