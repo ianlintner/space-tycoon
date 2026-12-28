@@ -531,7 +531,9 @@ export class ContractsScene extends Phaser.Scene {
       { label: "Cargo", value: getCargoLabel(c.cargoType) },
       { label: "Duration", value: `${c.durationTurns} turns` },
       { label: "Deposit", value: formatCash(c.depositPaid) },
-      { label: "Reward", value: rewardSummary(c) },
+      // Portrait stat rows are single-line and truncate to ~20 chars, so the
+      // compact form keeps every reward component visible here.
+      { label: "Reward", value: rewardTableSummary(c) },
     ];
 
     this.portrait.updatePortrait(
@@ -783,7 +785,8 @@ export class ContractsScene extends Phaser.Scene {
         label: "Status",
         value: hasShip ? "\u2713 On Track" : "\u26A0 No ship assigned!",
       },
-      { label: "Reward", value: rewardSummary(c) },
+      // Single-line portrait row — use the compact reward form.
+      { label: "Reward", value: rewardTableSummary(c) },
     ];
 
     this.portrait.updatePortrait(
