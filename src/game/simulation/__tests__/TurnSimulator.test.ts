@@ -644,3 +644,64 @@ describe("simulateTurn — empire route positive profit", () => {
     expect(result.cash).toBeGreaterThan(state.cash);
   });
 });
+
+describe("simulateTurn — end-of-run precedence (Sprint Q10 bankruptcy)", () => {
+  it("keeps gameOverReason = bankruptcy when the player goes bust on the final quarter", () => {
+    // Q10 of a 10-quarter run: the simulator advances to turn 11, which also
+    // trips the "completed" condition. Bankruptcy must win so the Game Over
+    // screen reports a bust, not a ranked finish.
+    const result = runOneTurn({
+      turn: 10,
+      maxTurns: 10,
+      gameSize: "sprint",
+      cash: -50_000,
+      storyteller: {
+        playerHealthScore: 50,
+        headwindBias: 0,
+        turnsInDebt: 3,
+        consecutiveProfitTurns: 0,
+        turnsSinceLastDecision: 0,
+        turnsSinceLastDilemma: 999,
+        recentIntensity: 0,
+        mode: "steady",
+      } as GameState["storyteller"],
+    });
+    expect(result.turn).toBe(11);
+    expect(result.gameOver).toBe(true);
+    expect(result.gameOverReason).toBe("bankruptcy");
+  });
+
+  it("reports completed when the final quarter ends solvent", () => {
+    const result = runOneTurn({
+      turn: 10,
+      maxTurns: 10,
+      gameSize: "sprint",
+      cash: 500_000,
+      storyteller: {
+        playerHealthScore: 50,
+        headwindBias: 0,
+        turnsInDebt: 0,
+        consecutiveProfitTurns: 0,
+        turnsSinceLastDecision: 0,
+        turnsSinceLastDilemma: 999,
+        recentIntensity: 0,
+        mode: "steady",
+      } as GameState["storyteller"],
+    });
+    expect(result.turn).toBe(11);
+    expect(result.gameOver).toBe(true);
+    expect(result.gameOverReason).toBe("completed");
+  });
+
+  it("still reports completed for a non-final quarter that ends solvent", () => {
+    const result = runOneTurn({
+      turn: 3,
+      maxTurns: 10,
+      gameSize: "sprint",
+      cash: 500_000,
+    });
+    expect(result.turn).toBe(4);
+    expect(result.gameOver).toBe(false);
+    expect(result.gameOverReason).toBeNull();
+  });
+});

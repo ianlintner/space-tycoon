@@ -15,6 +15,7 @@ import {
   fitTextWithEllipsis,
   measureText,
   labelFontSize,
+  isTouchLayout,
 } from "@spacebiz/ui";
 import { planetTypeName } from "../data/planetNames.ts";
 import { gameStore } from "../data/GameStore.ts";
@@ -43,21 +44,32 @@ const PRESET_OPTIONS: Array<{
   preset: GamePreset;
   label: string;
   description: string;
+  /** Ellipsis-free fallback for phone-width preset buttons. */
+  compactDescription?: string;
 }> = [
+  {
+    preset: "sprint",
+    label: "SPRINT",
+    description: "10q · ~10m",
+    compactDescription: "10q",
+  },
   {
     preset: "quick",
     label: "QUICK",
     description: `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.quick.maxTurns}q`,
   },
   {
     preset: "standard",
     label: "STANDARD",
     description: `${GAME_LENGTH_PRESETS.standard.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.standard.maxTurns}q`,
   },
   {
     preset: "epic",
     label: "EPIC",
     description: `${GAME_LENGTH_PRESETS.epic.maxTurns} quarters`,
+    compactDescription: `${GAME_LENGTH_PRESETS.epic.maxTurns}q`,
   },
 ];
 
@@ -339,6 +351,7 @@ export class GalaxySetupScene extends Phaser.Scene {
         width: 1,
         height: 32,
         label,
+        hitPaddingX: 0,
         onClick: () => {
           this.gamePreset = preset;
           this.updatePresetHighlight();
@@ -599,19 +612,24 @@ export class GalaxySetupScene extends Phaser.Scene {
     // Length row.
     this.lengthFieldLabel.setPosition(rightX, rowY + 6);
     const presetBtnH = compact ? 40 : 32;
-    const presetBtnCount = PRESET_OPTIONS.length;
-    const totalPresetW = rightW - labelW;
-    const presetGap = compact ? 8 : 6;
-    // Buttons are spaced on a pitch equal to their padded hit width so the
-    // finger-sized zones never intersect each other.
-    const presetPitch = Math.floor(
-      (totalPresetW - presetGap * (presetBtnCount - 1)) / presetBtnCount,
-    );
-    const presetBtnW = Math.max(48, presetPitch - 20);
+    const presetCount = PRESET_OPTIONS.length;
+    const touch = isTouchLayout(L.gameHeight);
+    // A phone row too narrow for finger-sized, readable buttons also takes the
+    // "Length:" label's column.
+    const minCell = Math.max(touchSize(1), 76);
+    const inline = !touch || (rightW - labelW) / presetCount >= minCell;
+    this.lengthFieldLabel.setVisible(inline);
+    const spanX = inline ? fieldX : rightX;
+    const spanW = inline ? rightW - labelW : rightW;
+    const presetGap = touch ? 4 : 6;
+    const presetPitch =
+      Math.floor((spanW - presetGap * (presetCount - 1)) / presetCount) +
+      presetGap;
+    const presetBtnW = presetPitch - presetGap;
     const captionFontSize = labelFontSize("caption");
 
-    PRESET_OPTIONS.forEach(({ description }, idx) => {
-      const btnX = fieldX + 10 + idx * (presetPitch + presetGap);
+    PRESET_OPTIONS.forEach(({ description, compactDescription }, idx) => {
+      const btnX = spanX + idx * presetPitch;
       const btn = this.presetButtons[idx];
       if (btn) {
         btn.setPosition(btnX, rowY + 2);
@@ -619,26 +637,24 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       const desc = this.presetDescriptions[idx];
       if (desc) {
-        // Measure the real glyphs at the *rendered* caption size (16px on a
-        // phone) instead of the 13px theme size, so the chosen wording fits
-        // inside the button's pitch and neighbouring captions never overlap.
+        // Measure the real glyphs at the rendered caption size, and prefer an
+        // explicitly shorter caption over an ellipsis so neighbouring captions
+        // never overlap.
         const maxW = Math.max(24, presetPitch - 4);
-        const short = description.replace(" quarters", " qtrs");
-        const caption =
+        const fits = (text: string): boolean =>
           measureText(
             this,
-            description,
+            text,
             theme.fonts.caption.family,
             captionFontSize,
-          ).width <= maxW
-            ? description
-            : measureText(
-                  this,
-                  short,
-                  theme.fonts.caption.family,
-                  captionFontSize,
-                ).width <= maxW
-              ? short
+          ).width <= maxW;
+        const short = description.replace(" quarters", " qtrs");
+        const caption = fits(description)
+          ? description
+          : short !== description && fits(short)
+            ? short
+            : compactDescription && fits(compactDescription)
+              ? compactDescription
               : fitTextWithEllipsis(
                   this,
                   description,

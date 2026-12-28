@@ -6,9 +6,10 @@ import type {
   AITurnSummary,
 } from "../../data/types.ts";
 import {
-  AI_STARTING_CASH,
   AI_REPLACEMENT_DELAY,
   AI_REPLACEMENT_CASH_RATIO,
+  AI_STARTING_CASH,
+  GAME_LENGTH_PRESETS,
 } from "../../data/constants.ts";
 import { AI_PERSONALITIES } from "../NewGameSetup.ts";
 import { createContext } from "@lexiconlang/core";
@@ -233,18 +234,37 @@ export function simulateAITurns(
 // ---------------------------------------------------------------------------
 
 /**
+ * Turns a bankrupt AI company waits before a replacement spawns. Sprint's
+ * presets declare `aiReplacementDelay`; anything else (including a save that
+ * predates the preset or carries an unknown key) falls back to the legacy
+ * AI_REPLACEMENT_DELAY. Own-property check so inherited keys like
+ * "constructor" can't leak into the preset lookup.
+ */
+function getReplacementDelay(state: GameState): number {
+  const preset = Object.prototype.hasOwnProperty.call(
+    GAME_LENGTH_PRESETS,
+    state.gameSize,
+  )
+    ? GAME_LENGTH_PRESETS[state.gameSize]
+    : undefined;
+  return preset?.aiReplacementDelay ?? AI_REPLACEMENT_DELAY;
+}
+
+/**
  * After AI_REPLACEMENT_DELAY turns of bankruptcy, replace a bankrupt company
  * with a fresh newcomer. The new company gets reduced cash and a random
  * personality — simulating a new entrant seizing the opportunity left by
  * the defunct company. No starter ship; capacity comes from the base pool.
  */
-function replaceBankruptCompanies(
+export function replaceBankruptCompanies(
   companies: AICompany[],
   state: GameState,
   rng: SeededRNG,
 ): AICompany[] {
   // Don't spawn replacements in the final 20% of the game — too late to matter
   if (state.turn > state.maxTurns * 0.8) return companies;
+
+  const replacementDelay = getReplacementDelay(state);
 
   const existingNames = new Set(companies.map((c) => c.name));
   const empireIds = state.galaxy.empires.map((e) => e.id);
@@ -254,7 +274,7 @@ function replaceBankruptCompanies(
     if (company.bankruptTurn == null) return company;
 
     const turnsSinceBankruptcy = state.turn - company.bankruptTurn;
-    if (turnsSinceBankruptcy < AI_REPLACEMENT_DELAY) return company;
+    if (turnsSinceBankruptcy < replacementDelay) return company;
 
     // Generate a unique name for the replacement company
     let name: string;
@@ -288,6 +308,17 @@ function replaceBankruptCompanies(
 
     const startingCash = AI_STARTING_CASH * AI_REPLACEMENT_CASH_RATIO;
 
+    // Prefer an inhabited system in the selected empire so the newcomer has a
+    // real homeworld (notably important on small Sprint maps).
+    const empireSystems = state.galaxy.systems.filter(
+      (s) => s.empireId === empireId,
+    );
+    const planetsInEmpire = state.galaxy.planets.filter((p) =>
+      empireSystems.some((s) => s.id === p.systemId),
+    );
+    const inhabited = planetsInEmpire.filter((p) => p.population > 0);
+    const homeworld = (inhabited.length > 0 ? inhabited : planetsInEmpire)[0];
+
     const replacement: AICompany = {
       id: company.id, // reuse slot
       name,
@@ -302,6 +333,7 @@ function replaceBankruptCompanies(
       generation: (company.generation ?? 0) + 1,
       ceoName: name,
       ceoPortrait: pickRandomPortrait(rng),
+      homeworldPlanetId: homeworld?.id,
     };
 
     return replacement;

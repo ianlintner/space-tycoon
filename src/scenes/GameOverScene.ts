@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { gameStore } from "../data/GameStore.ts";
+import { formatGameOverSubtitle } from "../game/scoring/SprintCopy.ts";
 import {
   getTheme,
   colorToString,
@@ -152,12 +153,14 @@ export class GameOverScene extends Phaser.Scene {
     this.heading.setStroke("#000000", 3);
 
     // Subtitle
-    const subtitleText =
-      outcome.kind === "victory"
-        ? `Congratulations, ${state.companyName}! You finished #1 of ${outcome.of} companies.`
-        : outcome.kind === "placed"
-          ? `${state.companyName}, you finished #${outcome.rank} of ${outcome.of} companies — the top spot is still within reach.`
-          : `${state.companyName} has gone bankrupt after ${state.turn - 1} turns.`;
+    const subtitleText = formatGameOverSubtitle({
+      companyName: state.companyName,
+      gameSize: state.gameSize,
+      turn: state.turn,
+      maxTurns: state.maxTurns,
+      gameOverReason: state.gameOverReason,
+      outcome,
+    });
     this.subtitle = new Label(this, {
       x: L.gameWidth / 2,
       y: L.contentTop + 60,

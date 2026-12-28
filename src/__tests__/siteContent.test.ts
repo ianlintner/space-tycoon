@@ -3,12 +3,12 @@ import { GAME_LENGTH_PRESETS } from "../data/constants.ts";
 import { HERO_METRICS, MANUAL_SECTIONS } from "../siteContent.ts";
 
 describe("site game-length copy", () => {
-  it("sources the hero mission length from the default preset", () => {
+  it("sources the hero mission length from the Sprint and default presets", () => {
     const mission = HERO_METRICS.find(
       (metric) => metric.label === "Mission Length",
     );
     expect(mission?.value).toBe(
-      `${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
+      `Sprint ${GAME_LENGTH_PRESETS.sprint.maxTurns} quarters / Quick ${GAME_LENGTH_PRESETS.quick.maxTurns} quarters`,
     );
   });
 

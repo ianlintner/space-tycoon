@@ -5,6 +5,7 @@ import {
   getAvailableTechs,
   setResearchTarget,
   calculateRPPerTurn,
+  getRPBreakdown,
   processResearch,
   getCurrentResearch,
   getResearchProgress,
@@ -309,6 +310,29 @@ describe("Tech Tree System", () => {
     it("returns BASE_RP_PER_TURN for an empty state", () => {
       const state = createTestState();
       expect(calculateRPPerTurn(state)).toBe(BASE_RP_PER_TURN);
+    });
+
+    it("uses the accelerated 3 base RP for an empty Sprint state", () => {
+      const state = createTestState({ gameSize: "sprint", maxTurns: 10 });
+      expect(calculateRPPerTurn(state)).toBe(3);
+      expect(getRPBreakdown(state).base).toBe(3);
+      expect(getRPBreakdown(state).total).toBe(3);
+    });
+
+    it("keeps legacy base RP for a non-Sprint preset even with a shortened maxTurns", () => {
+      const state = createTestState({ gameSize: "standard", maxTurns: 10 });
+      expect(calculateRPPerTurn(state)).toBe(BASE_RP_PER_TURN);
+      expect(getRPBreakdown(state).base).toBe(BASE_RP_PER_TURN);
+    });
+
+    it("falls back to legacy base RP for missing/unknown/inherited gameSize", () => {
+      for (const bad of [undefined, "", "future-preset", "constructor"]) {
+        const state = createTestState({
+          gameSize: bad as unknown as GameState["gameSize"],
+        });
+        expect(calculateRPPerTurn(state), String(bad)).toBe(BASE_RP_PER_TURN);
+        expect(getRPBreakdown(state).base, String(bad)).toBe(BASE_RP_PER_TURN);
+      }
     });
 
     it("adds RP from completed tech with addRPPerTurn effects (no cap)", () => {

@@ -48,6 +48,11 @@ export interface ButtonConfig {
    * Override the default font size (theme.fonts.body.size) for the button label.
    */
   fontSize?: number;
+  /**
+   * Extra hit area left and right of the art (default 10). Set 0 for buttons
+   * in a tight row whose art already fills the cell, so zones don't overlap.
+   */
+  hitPaddingX?: number;
 }
 
 type BtnState = "normal" | "hover" | "pressed" | "disabled";
@@ -69,7 +74,7 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
   private idleShimmerTween: Phaser.Tweens.Tween | null = null;
   private focusManager: FocusManager | null = null;
   private keyHandler: ((event: KeyboardEvent) => void) | null = null;
-  private readonly baseHitPaddingX = 10;
+  private readonly baseHitPaddingX: number;
   private readonly baseHitPaddingY = 8;
   private layoutUnsub: (() => void) | null = null;
 
@@ -103,6 +108,7 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
 
   constructor(scene: Phaser.Scene, config: ButtonConfig) {
     super(scene, config.x, config.y);
+    this.baseHitPaddingX = config.hitPaddingX ?? 10;
     const theme = getTheme();
 
     const fontSize = config.fontSize ?? theme.button.fontSize;

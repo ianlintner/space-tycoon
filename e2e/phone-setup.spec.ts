@@ -202,7 +202,7 @@ for (const viewport of [
       { timeout: 90_000 },
     );
 
-    for (const preset of ["QUICK", "STANDARD", "EPIC"]) {
+    for (const preset of ["SPRINT", "QUICK", "STANDARD", "EPIC"]) {
       await page.evaluate((label) => {
         const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
         const btn = scene.children.list.find(
@@ -224,9 +224,9 @@ for (const viewport of [
         `${preset}: no truncated setup text`,
       ).toEqual([]);
       const captions = texts
-        .filter((t) => /^\d+ (quarters|qtrs)$/.test(t.text))
+        .filter((t) => /^(\d+( quarters| qtrs|q)|10q · ~10m)$/.test(t.text))
         .sort((a, b) => a.x - b.x);
-      expect(captions.length, "one caption per length preset").toBe(3);
+      expect(captions.length, "one caption per length preset").toBe(4);
       for (let i = 1; i < captions.length; i++) {
         expect(
           captions[i - 1].x + captions[i - 1].width,

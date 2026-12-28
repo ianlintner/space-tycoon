@@ -246,7 +246,7 @@ test("finger-sized controls across setup, first route and two quarters", async (
   await measure(page, { text: "◀" }, "previous portrait");
   await measure(page, { text: "▶" }, "next portrait");
   await measure(page, { text: "Randomize" }, "Randomize");
-  for (const preset of ["QUICK", "STANDARD", "EPIC"]) {
+  for (const preset of ["SPRINT", "QUICK", "STANDARD", "EPIC"]) {
     await measure(page, { text: preset }, `${preset} length`);
   }
   await measure(page, { text: "Spiral" }, "Shape dropdown");

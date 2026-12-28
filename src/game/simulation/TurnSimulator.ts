@@ -1079,17 +1079,19 @@ export function simulateTurn(state: GameState, rng: SeededRNG): GameState {
   const nextTurn = nextState.turn + 1;
   nextState = { ...nextState, turn: nextTurn };
 
-  // Check bankruptcy
+  // Check bankruptcy.
+  // Precedence: bankruptcy outranks the "run completed" flag, including on the
+  // final quarter (nextTurn === maxTurns + 1). A player who goes bust on Q10
+  // is reported bankrupt, not as a ranked finish; the Game Over copy keys off
+  // gameOverReason to follow the same rule.
   if (checkBankruptcy(nextState.cash, nextState.storyteller.turnsInDebt)) {
     nextState = {
       ...nextState,
       gameOver: true,
       gameOverReason: "bankruptcy",
     };
-  }
-
-  // Check win condition (turn exceeds maxTurns)
-  if (nextTurn > nextState.maxTurns) {
+  } else if (nextTurn > nextState.maxTurns) {
+    // Check win condition (turn exceeds maxTurns)
     nextState = {
       ...nextState,
       gameOver: true,

@@ -404,8 +404,10 @@ export const EventCategory = {
 } as const;
 export type EventCategory = (typeof EventCategory)[keyof typeof EventCategory];
 
+import type { GamePreset } from "./constants.ts";
+
 /** @deprecated Use GamePreset from constants.ts instead */
-export type GameSize = "quick" | "standard" | "epic";
+export type GameSize = GamePreset;
 
 export const GalaxyShape = {
   Spiral: "spiral",

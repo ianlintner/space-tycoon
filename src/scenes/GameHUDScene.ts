@@ -27,7 +27,7 @@ import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 import {
   getStandings,
   formatStandingsChip,
-  STANDINGS_UNLOCK_TURN,
+  getStandingsUnlockTurn,
 } from "../game/scoring/Standings.ts";
 import { formatTurnShort, formatTurnLong } from "../utils/turnFormat.ts";
 import { HorizontalNewsTicker } from "@rogue-universe/shared";
@@ -1014,7 +1014,7 @@ export class GameHUDScene extends Phaser.Scene {
     const open = (): void => {
       const st = gameStore.getState();
       if (st.phase !== "planning") return;
-      if (st.turn < STANDINGS_UNLOCK_TURN) return;
+      if (st.turn < getStandingsUnlockTurn(st)) return;
       this.switchContentScene("CompetitionScene");
     };
     this.standingsLabel.on("pointerup", open);
@@ -1027,7 +1027,10 @@ export class GameHUDScene extends Phaser.Scene {
       },
       scene: this,
       invoke: open,
-      isEnabled: () => gameStore.getState().turn >= STANDINGS_UNLOCK_TURN,
+      isEnabled: () => {
+        const st = gameStore.getState();
+        return st.turn >= getStandingsUnlockTurn(st);
+      },
       isVisible: () => this.standingsLabel.visible,
     });
     if (unregister) this.events.once("shutdown", unregister);
@@ -1084,10 +1087,11 @@ export class GameHUDScene extends Phaser.Scene {
     this.standingsBg.setPosition(right, topMidY);
     this.standingsBg.setSize(this.standingsLabel.displayWidth + padX * 2, 24);
     // Tooltip text depends on the turn; Tooltip has no setText, so re-attach.
+    const unlockTurn = getStandingsUnlockTurn(state);
     const tip =
-      state.turn < STANDINGS_UNLOCK_TURN
-        ? `Your rank among all companies. Standings unlock on turn ${STANDINGS_UNLOCK_TURN}.`
-        : `${full} \u2014 click to open rival standings`;
+      state.turn < unlockTurn
+        ? `Your rank among all companies. Standings unlock on turn ${unlockTurn}.`
+        : `${full} — click to open rival standings`;
     if (tip !== this.standingsTipText) {
       this.standingsTipText = tip;
       this.standingsTooltip.attachTo(this.standingsLabel, tip);
