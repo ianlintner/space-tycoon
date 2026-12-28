@@ -61,6 +61,7 @@ import {
   isLiveHudLabel,
   isLiveHudSceneStatus,
   isQuarterReviewScene,
+  guidePromptGeometry,
   shouldShowActionPrompt,
 } from "./hudActionPrompt.ts";
 
@@ -1272,19 +1273,12 @@ export class GameHUDScene extends Phaser.Scene {
     this.bottomBarBg.setSize(L.gameWidth, 1);
 
     // Keep the prompt below the galaxy map's two-line hint block on resize.
+    // The guide labels are repositioned by layoutPromptChip from the new
+    // geometry (not from the stale pre-resize right edge).
     const promptY = L.contentTop + 60;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
-    this.actionPromptBg.setPosition(
-      L.contentLeft + L.maxContentWidth - 8,
-      promptY,
-    );
-    this.actionPromptBg.setSize(360, 28);
-    this.actionPromptLabel.setPosition(
-      L.contentLeft + L.maxContentWidth - 18,
-      promptY,
-    );
-    this.actionPromptLabel.setSize(340, 16);
+    this.layoutPromptChip(Boolean(this.guideCtaLabel?.visible));
     this.updateActionPrompt();
 
     // End Turn cluster (button + small turn-info label) — right edge.
@@ -1904,7 +1898,13 @@ export class GameHUDScene extends Phaser.Scene {
       sceneName === this.activeContentScene &&
       this.scene.isActive(sceneName)
     ) {
-      if (shouldMarkRivalsVisited(sceneName, rivalsTabs, true)) {
+      if (
+        shouldMarkRivalsVisited(
+          sceneName,
+          rivalsTabs,
+          this.scene.isActive(sceneName),
+        )
+      ) {
         this.guideVisitedRivals = true;
       }
       if (this.isHudUiLive()) {
@@ -2281,6 +2281,10 @@ export class GameHUDScene extends Phaser.Scene {
   skipTutorial(): void {
     const state = gameStore.getState();
     if (!state.adviser) return;
+    // Keep both tutorial flags consistent for existing callers: the final
+    // modal's onDismiss sets tutorialComplete, while the guide checks
+    // tutorialSkipped. Preserving the historical "skip also completes"
+    // contract avoids a half-skipped state for save/QA consumers.
     gameStore.update({
       adviser: {
         ...state.adviser,
@@ -2381,10 +2385,35 @@ export class GameHUDScene extends Phaser.Scene {
     );
   }
 
+  /**
+   * Single source of truth for the action-prompt chip geometry. Both
+   * create()/relayout() and updateActionPrompt() call this so the guide CTA
+   * and dismiss labels follow the resized background/label instead of using
+   * a stale hard-coded right edge after a viewport change.
+   */
+  private layoutPromptChip(guideActive: boolean): void {
+    const L = getLayout();
+    const g = guidePromptGeometry(
+      L.contentLeft,
+      L.maxContentWidth,
+      L.contentTop,
+      guideActive,
+    );
+    this.actionPromptBg.setPosition(g.promptRight, g.promptY).setSize(360, 28);
+    this.guideCtaLabel?.setPosition(g.ctaX, g.promptY);
+    this.guideDismissLabel?.setPosition(g.dismissX, g.promptY);
+    if (!guideActive) {
+      this.guideCtaLabel?.setVisible(false);
+      this.guideDismissLabel?.setVisible(false);
+    }
+    this.actionPromptLabel
+      .setPosition(g.labelX, g.promptY)
+      .setSize(g.labelWidth, 16);
+  }
+
   private updateActionPrompt(): void {
     if (!this.isHudUiLive()) return;
     const theme = getTheme();
-    const L = getLayout();
     const state = gameStore.getState();
 
     const hideGuideControls = (): void => {
@@ -2399,6 +2428,7 @@ export class GameHUDScene extends Phaser.Scene {
       this.actionPromptBg.setVisible(false);
       this.actionPromptLabel.setVisible(false);
       hideGuideControls();
+      this.layoutPromptChip(/* guideActive */ false);
       return;
     }
 
@@ -2421,24 +2451,14 @@ export class GameHUDScene extends Phaser.Scene {
       this.actionPromptLabel.setText(this.firstYearStep.label);
       this.actionPromptLabel.setLabelColor(theme.colors.accent);
       if (this.guideCtaLabel && this.guideDismissLabel) {
-        const labelRight = L.contentLeft + L.maxContentWidth - 18;
-        const promptY = this.actionPromptLabel.y;
-        // The label is right-aligned; move it left to reserve CTA + × space.
-        const guideCtaX = labelRight - 16;
-        const guideDismissX = guideCtaX - 52;
-        this.guideCtaLabel.setPosition(guideCtaX, promptY).setVisible(true);
-        this.guideDismissLabel
-          .setPosition(guideDismissX, promptY)
-          .setVisible(true);
-        this.actionPromptLabel.setPosition(guideDismissX - 14, promptY);
+        this.layoutPromptChip(/* guideActive */ true);
+        this.guideCtaLabel.setVisible(true);
+        this.guideDismissLabel.setVisible(true);
       }
       return;
     }
     hideGuideControls();
-    this.actionPromptLabel.setPosition(
-      L.contentLeft + L.maxContentWidth - 18,
-      this.actionPromptLabel.y,
-    );
+    this.layoutPromptChip(/* guideActive */ false);
 
     // Planning phase — context-sensitive prompt
     if (state.activeRoutes.length === 0) {

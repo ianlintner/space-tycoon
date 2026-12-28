@@ -230,6 +230,28 @@ describe("getFirstYearStep", () => {
 
     expect(getFirstYearStep(makeState({ turn: 5 }), context)).toBeNull();
   });
+
+  it("does not count paused routes toward the first-year objectives", () => {
+    // Paused routes draw no capacity anywhere else; a player whose only
+    // route is paused still needs the Q1 hand-off, not Q2/Q4 fallback.
+    const onlyPaused = makeState({
+      turn: 2,
+      activeRoutes: [{ ...makeRoute("r1"), paused: true }],
+    });
+    expect(getFirstYearStep(onlyPaused, context)).toEqual({
+      label: "Q1 Goal: Open your first freight route",
+      targetScene: "RoutesScene",
+    });
+
+    const mixed = makeState({
+      turn: 4,
+      activeRoutes: [makeRoute("r1"), { ...makeRoute("r2"), paused: true }],
+      unlockedNavTabs: withTabs(["map", "routes", "finance"]),
+    });
+    // One active route (the paused one is ignored) → Q2-style count, so the
+    // Q4 fallback keeps the CTA on Routes instead of Finances.
+    expect(getFirstYearStep(mixed, context)?.targetScene).toBe("RoutesScene");
+  });
 });
 
 describe("shouldMarkRivalsVisited", () => {

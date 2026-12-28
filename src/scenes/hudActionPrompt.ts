@@ -31,6 +31,49 @@ export function isQuarterReviewScene(sceneKey: string): boolean {
 }
 
 /**
+ * Right-anchored geometry for the action-prompt chip and the Guided First Year
+ * CTA/dismiss controls. Kept pure so resize regressions can be unit tested;
+ * the HUD applies these numbers in both create/relayout and updateActionPrompt.
+ */
+export function guidePromptGeometry(
+  contentLeft: number,
+  maxContentWidth: number,
+  contentTop: number,
+  guideActive: boolean,
+): {
+  promptRight: number;
+  promptY: number;
+  labelX: number;
+  labelWidth: number;
+  ctaX: number;
+  dismissX: number;
+} {
+  const promptRight = contentLeft + maxContentWidth - 8;
+  const promptY = contentTop + 60;
+  if (!guideActive) {
+    return {
+      promptRight,
+      promptY,
+      labelX: promptRight - 10,
+      labelWidth: 340,
+      ctaX: promptRight - 26,
+      dismissX: promptRight - 78,
+    };
+  }
+  const labelRight = promptRight - 10;
+  const ctaX = labelRight - 16;
+  const dismissX = ctaX - 52;
+  return {
+    promptRight,
+    promptY,
+    labelX: dismissX - 14,
+    labelWidth: Math.max(120, dismissX - 14 - (contentLeft + 8)),
+    ctaX,
+    dismissX,
+  };
+}
+
+/**
  * Phaser scene lifecycle status (from `src/scene/const.js`). A scene is safe to
  * touch between PENDING and SHUTDOWN — this includes CREATING, so helpers
  * called from `create()` still work. Once the Scene Manager shuts a scene down,

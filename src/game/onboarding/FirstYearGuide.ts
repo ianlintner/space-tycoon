@@ -61,7 +61,9 @@ export function getFirstYearStep(
   if (state.adviser?.tutorialSkipped) return null;
   if (state.turn > 4) return null;
 
-  const routeCount = state.activeRoutes.length;
+  // Paused routes are inactive (FleetScene, AdviserEngine, TurnSimulator all
+  // skip them), so they do not count toward the first-year route objectives.
+  const routeCount = state.activeRoutes.filter((route) => !route.paused).length;
   const hasContracts = hasAvailableContracts(state);
 
   // Q1 — opening the first route is the tutorial's own hand-off point.

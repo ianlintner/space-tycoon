@@ -1041,15 +1041,11 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
   // Assert against the FINAL on-screen state, not a pre-dismissal snapshot —
   // a checkbox left in the modal would be visible here.
   const finalTexts = (await modalStack()).flatMap((m) => m.texts ?? []);
-  const liveWidgets = await widgets();
+  // Text-only on purpose: the deleted checkbox never had a registerWidget
+  // call, so scanning live widgets would always pass even on the buggy code.
   expect(
-    finalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")) ||
-      liveWidgets.some(
-        (w) =>
-          w.visible &&
-          /auto-?buy|autoBuy/i.test(`${w.testId} ${w.label ?? ""}`),
-      ),
-    "the dead auto-buy checkbox is absent from the open modal",
+    finalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")),
+    "the dead auto-buy checkbox copy is absent from the open modal",
   ).toBe(false);
 
   await page.screenshot({
