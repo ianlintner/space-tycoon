@@ -6,8 +6,13 @@
  * and relayout(), so the two paths cannot drift.
  */
 
-/** A phone-landscape virtual canvas is much shorter than a desktop one. */
-export const SHORT_LAYOUT_MAX_HEIGHT = 520;
+/**
+ * A phone-landscape virtual canvas is much shorter than a desktop one.
+ * calculateGameSize() yields 450 virtual px at 750x342 / 844x390 and 541 at
+ * 568x320 (the MIN_WIDTH clamp pins 960 wide and derives the height), so the
+ * cutoff must sit above 541; desktop is always 720.
+ */
+export const SHORT_LAYOUT_MAX_HEIGHT = 600;
 
 /** Below this virtual width the sidebar is hidden (see Layout.isCompact). */
 export const COMPACT_LAYOUT_MAX_WIDTH = 1100;
@@ -99,6 +104,7 @@ export function getFinderLayoutMetrics(
   contentHeight: number,
   innerWidth: number,
   gameHeight: number,
+  touchMin = 0,
 ): FinderLayoutMetrics {
   const short = gameHeight < SHORT_LAYOUT_MAX_HEIGHT;
   const summaryHeight = short ? 30 : 50;
@@ -119,7 +125,11 @@ export function getFinderLayoutMetrics(
     search: Math.floor(dropdownWidths.search * scale),
   };
   const filterY = summaryHeight - 4;
-  const dropH = 28;
+  // The dropdown art is 28px, but on a phone its tap zone grows to the touch
+  // minimum (58px at 750x342) and is centred on the art, so it extends
+  // (touchMin - 28) / 2 above and below. Reserve that overhang so the
+  // filters' hit zones never intersect the sortable table header.
+  const dropH = Math.max(28, touchMin);
   const finderTableTop =
     filterY + dropH * filterRows + (filterRows === 1 ? 8 : 4 + 8);
   const chrome = 38 + 40 + 52 + 8;

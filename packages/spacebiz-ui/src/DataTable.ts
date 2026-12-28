@@ -2,6 +2,7 @@ import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
 import { playUiSfx } from "./UiSound.ts";
 import { applyClippingMask } from "./MaskUtils.ts";
+import { touchSize } from "./TouchTarget.ts";
 
 export interface ColumnDef {
   key: string;
@@ -64,8 +65,14 @@ export class DataTable extends Phaser.GameObjects.Container {
   private scrollY = 0;
   private maxScroll = 0;
   private tableConfig: DataTableConfig;
-  private rowHeight = 32;
+  // Read the layout at render time (not construction time) so a reflow after
+  // the table is created still produces finger-sized rows.
+  private get rowHeight(): number {
+    return touchSize(32);
+  }
   private headerHeight = 36;
+  /** Row height the body was last rendered at (re-rendered if it changes). */
+  private renderedRowHeight = -1;
   private sortKey: string | null = null;
   private sortAsc = true;
   private selectedRowIndex = -1;
@@ -326,7 +333,9 @@ export class DataTable extends Phaser.GameObjects.Container {
    * left fully visible; the filter mask handles edge clipping. We avoid
    * resizing/cropping their backgrounds because that would interfere with
    * row geometry stored in this.rowEntries and create reentrancy bugs
-   * across repeated scroll frames.
+   * across repeated scroll frames — but their *hit area* is clipped to the
+   * visible slice so a finger tap just below the frame lands on whatever is
+   * underneath instead of a hidden half-row.
    */
   private clipRowsToViewport(): void {
     if (this.contentSized) return;
@@ -346,7 +355,47 @@ export class DataTable extends Phaser.GameObjects.Container {
           child as unknown as { setVisible?: (v: boolean) => void }
         ).setVisible?.(visible);
       }
+      if (this.isRowHitAreaReady(entry)) {
+        this.clipRowHitArea(entry, viewTop, viewBottom);
+      }
     }
+  }
+
+  /**
+   * Restrict a row's interactive rectangle to the part of it that is actually
+   * inside the table viewport. Rows peeking past the frame keep their full
+   * art (the mask clips it), but their hit area shrinks so it can never
+   * intersect controls drawn below/above the table.
+   *
+   * `hitTop`/`hitBottom` are in row-local coordinates (0 at the row's top).
+   */
+  private clipRowHitArea(
+    entry: { bg: Phaser.GameObjects.Rectangle; top: number; height: number },
+    viewTop: number,
+    viewBottom: number,
+  ): void {
+    const hitArea = entry.bg.input?.hitArea as
+      | Phaser.Geom.Rectangle
+      | undefined;
+    if (!hitArea) return;
+    const localTop = Math.max(0, viewTop - entry.top);
+    const localBottom = Math.min(entry.height, viewBottom - entry.top);
+    const visibleH = Math.max(0, localBottom - localTop);
+    if (visibleH <= 0) {
+      entry.bg.disableInteractive();
+      return;
+    }
+    // A row that scrolled off was disabled; bring it back.
+    if (entry.bg.input && !entry.bg.input.enabled) entry.bg.setInteractive();
+    // Keep the hit area a Rectangle matching the visible slice of the row.
+    hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
+  }
+
+  /** True when a row's bg exists and is still interactive. */
+  private isRowHitAreaReady(entry: {
+    bg: Phaser.GameObjects.Rectangle;
+  }): boolean {
+    return !!entry.bg?.input?.hitArea;
   }
 
   private renderHeader(): void {
@@ -482,6 +531,10 @@ export class DataTable extends Phaser.GameObjects.Container {
     } else {
       // ScrollFrame listens for this and recomputes its scroll bounds.
       this.emit("contentResize", { height: this._contentHeight });
+      // Rows are built with their hit area enabled; immediately clip them to
+      // the viewport so rows below the frame can't intercept pointer input
+      // until the next scroll event arrives.
+      this.setViewportScrollY(this.viewportScrollY);
     }
   }
 
@@ -552,6 +605,11 @@ export class DataTable extends Phaser.GameObjects.Container {
 
     let yCursor = 0;
     const effectiveWidths = this.computeEffectiveWidths();
+    // Row art grows on phone layouts for finger-sized targets; keep cell
+    // content vertically centred within that taller row.
+    const rowHeightNow = this.rowHeight;
+    this.renderedRowHeight = rowHeightNow;
+    const cellTop = Math.max(8, (rowHeightNow - theme.fonts.body.size) / 2);
 
     sortedRows.forEach((row, i) => {
       const rowTop = yCursor;
@@ -578,7 +636,11 @@ export class DataTable extends Phaser.GameObjects.Container {
           const iconKey = col.iconFn(raw, row);
           if (iconKey && this.scene.textures.exists(iconKey)) {
             const icon = this.scene.add
-              .image(x + 8 + iconSize / 2, rowTop + 8 + iconSize / 2, iconKey)
+              .image(
+                x + 8 + iconSize / 2,
+                rowTop + cellTop + iconSize / 2,
+                iconKey,
+              )
               .setDisplaySize(iconSize, iconSize)
               .setTint(
                 (col.iconTintFn ? col.iconTintFn(raw, row) : null) ??
@@ -590,7 +652,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           }
         }
 
-        const text = this.scene.add.text(cellTextX, rowTop + 8, display, {
+        const text = this.scene.add.text(cellTextX, rowTop + cellTop, display, {
           fontSize: `${theme.fonts.body.size}px`,
           fontFamily: theme.fonts.body.family,
           color: colorToString(color ?? theme.colors.text),
@@ -622,7 +684,7 @@ export class DataTable extends Phaser.GameObjects.Container {
         x += colWidth;
       }
 
-      const rowHeightPx = Math.max(this.rowHeight, maxTextHeight + 14);
+      const rowHeightPx = Math.max(rowHeightNow, maxTextHeight + 14);
       const rowAlpha = this.tableConfig.rowAlphaFn?.(row) ?? 0.95;
 
       const rowBg = this.scene.add
@@ -633,6 +695,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           new Phaser.Geom.Rectangle(0, 0, this.tableConfig.width, rowHeightPx),
           Phaser.Geom.Rectangle.Contains,
         );
+      rowBg.setData("rowIndex", i);
       rowBg.setData("consumesWheel", true);
       if (rowBg.input) {
         rowBg.input.cursor = "pointer";
@@ -730,28 +793,57 @@ export class DataTable extends Phaser.GameObjects.Container {
    *        and re-renders header + rows so any flex columns absorb the new
    *        surplus. Columns with no `flex` keep their pixel width.
    *
-   * Height: ignored when `contentSized: true` (height is row-driven in that
-   *         mode). In scrollable mode the new height becomes the visible
-   *         viewport; call `setRows` afterwards to recompute scroll bounds.
+   * Height: the visible viewport. With `contentSized: true` the table's own
+   *         height stays row-driven and this is the surrounding frame's
+   *         height, used to clip row hit areas.
    */
   public setSize(width: number, height: number): this {
     super.setSize(width, height);
     const widthChanged = this.tableConfig.width !== width;
     this.tableConfig.width = width;
-    if (!this.contentSized) {
-      this.tableConfig.height = height;
-    }
+    this.tableConfig.height = height;
     this.redrawChrome();
-    // Re-render rows so flex columns pick up the new widths. Header alone
-    // is not enough — column borders shift, right-aligned cells need to
-    // reposition, and the row background spans the table width.
-    if (widthChanged && this.rows.length > 0) {
+    // Re-render rows so flex columns pick up the new widths, and so rows
+    // switch between desktop and finger-sized heights when the layout
+    // changes (a 987x720 -> 750x342 switch can keep the same table width, so
+    // checking width alone is not enough). Header alone is not enough —
+    // column borders shift, right-aligned cells need to reposition, and the
+    // row background spans the table width.
+    const rowHeightChanged =
+      this.rows.length > 0 && this.renderedRowHeight !== this.rowHeight;
+    if ((widthChanged || rowHeightChanged) && this.rows.length > 0) {
       this.renderBody();
       if (this.contentSized) {
         this.emit("contentResize", { height: this._contentHeight });
       }
     }
+    if (this.contentSized && this.rows.length > 0) {
+      // Row heights change with the layout, so the set of rows inside the
+      // viewport changes too. Re-clip their hit areas now.
+      this.setViewportScrollY(this.viewportScrollY);
+    } else if (!this.contentSized) {
+      this.refreshViewport();
+    }
     return this;
+  }
+
+  /** Re-fit the standalone mask, scroll bounds and rows to a new size. */
+  private refreshViewport(): void {
+    const { width, height } = this.tableConfig;
+    const viewportH = height - this.headerHeight;
+    this.maskShape?.clear();
+    this.maskShape?.fillStyle(0xffffff);
+    this.maskShape?.fillRect(0, this.headerHeight, width, viewportH);
+    this.scrollTrack?.setX(width - 4).setSize(4, viewportH);
+    this.scrollThumb?.setX(width - 4);
+    this.maxScroll = Math.max(
+      0,
+      this._contentHeight - this.headerHeight - viewportH,
+    );
+    this.scrollY = Math.min(this.scrollY, this.maxScroll);
+    this.bodyContainer.y = this.headerHeight - this.scrollY;
+    this.updateScrollIndicator();
+    this.clipRowsToViewport();
   }
 
   /** Mutate existing chrome objects in place (no scene.add.* calls). */
@@ -808,8 +900,11 @@ export class DataTable extends Phaser.GameObjects.Container {
    * frame, but the column header counter-scrolls so it remains pinned to the
    * top of the viewport.
    */
+  private viewportScrollY = 0;
+
   setViewportScrollY(scrollY: number): void {
     if (!this.contentSized) return;
+    this.viewportScrollY = scrollY;
     this.headerContainer.setY(scrollY);
 
     // Enable/disable each row's interactive hit area depending on whether it
@@ -817,6 +912,8 @@ export class DataTable extends Phaser.GameObjects.Container {
     // Rows outside the viewport move in world-space (the whole DataTable
     // shifts as ScrollFrame scrolls) and their invisible rectangles would
     // otherwise block pointer events on UI elements above or below the frame.
+    // Partially visible rows get a *clipped* hit area (the slice inside the
+    // frame) so their hit rect can never poke past the frame either.
     const viewportBodyH = this.tableConfig.height - this.headerHeight;
     for (const entry of this.rowEntries) {
       const inViewport =
@@ -831,6 +928,21 @@ export class DataTable extends Phaser.GameObjects.Container {
       } else if (!inViewport && entry.viewportActive) {
         entry.bg.disableInteractive();
         entry.viewportActive = false;
+      }
+      if (entry.viewportActive) {
+        // Clip the hit rect to the visible slice [scrollY, scrollY+viewportBodyH].
+        const localTop = Math.max(0, scrollY - entry.top);
+        const localBottom = Math.min(
+          entry.height,
+          scrollY + viewportBodyH - entry.top,
+        );
+        const visibleH = Math.max(0, localBottom - localTop);
+        const hitArea = entry.bg.input?.hitArea as
+          | Phaser.Geom.Rectangle
+          | undefined;
+        if (hitArea) {
+          hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
+        }
       }
     }
   }
@@ -1009,19 +1121,25 @@ export class DataTable extends Phaser.GameObjects.Container {
     }
   }
 
-  private getRowHeight(rowIndex: number): number {
-    let currentIndex = 0;
+  /**
+   * Height of a rendered row's interactive rectangle, in game pixels.
+   * Returns 0 when that row is not rendered — callers must not mistake the
+   * nominal minimum for a real row (an empty active-routes table has no rows).
+   */
+  getRowHeight(rowIndex: number): number {
     for (const object of this.bodyContainer.list) {
       if (
         object instanceof Phaser.GameObjects.Rectangle &&
-        object.width === this.tableConfig.width
+        object.getData("rowIndex") === rowIndex
       ) {
-        if (currentIndex === rowIndex) {
-          return object.height;
-        }
-        currentIndex += 1;
+        return object.height;
       }
     }
+    return 0;
+  }
+
+  /** Orientation-independent row height used for the next render. */
+  get rowHeightPx(): number {
     return this.rowHeight;
   }
 
@@ -1032,13 +1150,19 @@ export class DataTable extends Phaser.GameObjects.Container {
   /** Screen-space bounds of the first data row (for tutorial highlights). */
   getFirstRowBounds(): { x: number; y: number; w: number; h: number } | null {
     if (this.rows.length === 0) return null;
-    const rowBg = this.bodyContainer.list.find(
-      (
-        object: Phaser.GameObjects.GameObject,
-      ): object is Phaser.GameObjects.Rectangle =>
-        object instanceof Phaser.GameObjects.Rectangle &&
-        object.width === this.tableConfig.width,
-    );
+    const rowBg =
+      (this.bodyContainer.list.find(
+        (object: Phaser.GameObjects.GameObject) =>
+          object instanceof Phaser.GameObjects.Rectangle &&
+          object.getData("rowIndex") === 0,
+      ) as Phaser.GameObjects.Rectangle | undefined) ??
+      (this.bodyContainer.list.find(
+        (
+          object: Phaser.GameObjects.GameObject,
+        ): object is Phaser.GameObjects.Rectangle =>
+          object instanceof Phaser.GameObjects.Rectangle &&
+          object.width === this.tableConfig.width,
+      ) as Phaser.GameObjects.Rectangle | undefined);
     if (!rowBg) return null;
     const b = rowBg.getBounds();
     return { x: b.x, y: b.y, w: b.width, h: b.height };

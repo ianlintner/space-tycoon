@@ -18,6 +18,7 @@ export { BRANCH_COLORS, getBranchColor } from "./theme/branchColors.ts";
 export type { BranchId } from "./theme/branchColors.ts";
 
 export * from "./Layout.ts";
+export * from "./TouchTarget.ts";
 export * from "./DepthLayers.ts";
 export * from "./TextMetrics.ts";
 export * from "./BoundsOwner.ts";
@@ -44,6 +45,7 @@ export type { DropdownConfig, DropdownOption } from "./Dropdown.ts";
 
 export { Label } from "./Label.ts";
 export type { LabelConfig, LabelStyle } from "./Label.ts";
+export { labelFontSize, TOUCH_CAPTION_FONT_SIZE } from "./Label.ts";
 
 export { Modal } from "./Modal.ts";
 export type { ModalConfig } from "./Modal.ts";

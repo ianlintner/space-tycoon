@@ -245,6 +245,8 @@ class CommunicationPanel {
           y: btnY,
           width: btnW,
           label: choice.label,
+          // Side padding would overlap the neighbouring choice.
+          hitPaddingX: 0,
           onClick: () => {
             choice.onClick();
             this.layer.destroy();

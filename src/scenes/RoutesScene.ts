@@ -26,6 +26,7 @@ import {
   SceneUiDirector,
   createStarfield,
   getLayout,
+  touchMinPx,
   getCargoIconKey,
   getCargoColor,
   getCargoLabel,
@@ -126,6 +127,13 @@ export class RoutesScene extends Phaser.Scene {
   private deleteRouteButton!: Button;
   private setCargoButton!: Button;
   private pauseRouteButton!: Button;
+  private addRouteBtn!: Button;
+  private customRouteBtn!: Button;
+  private finderButtons: Button[] = [];
+  private activeButtons: Button[] = [];
+  private finderContent!: Phaser.GameObjects.Container;
+  private contentInnerX = 12;
+  private finderFilters: Phaser.GameObjects.Container[] = [];
   private freightCapacityText!: Phaser.GameObjects.Text;
   private passengerCapacityText!: Phaser.GameObjects.Text;
   private hullMarkText!: Phaser.GameObjects.Text;
@@ -234,6 +242,7 @@ export class RoutesScene extends Phaser.Scene {
     // ── Build tab content containers ──
     const finderContent = this.add.container(0, 0);
     const activeContent = this.add.container(0, 0);
+    this.finderContent = finderContent;
 
     // ── Main Panel with TabGroup ──
     const panelX = L.mainContentLeft;
@@ -263,14 +272,17 @@ export class RoutesScene extends Phaser.Scene {
         { label: "\u2693 Active Routes", content: activeContent },
       ],
       defaultTab: 0,
+      onTabChange: (index) => this.syncTabHitGating(index),
     });
 
     const contentInnerX = 12;
     const contentInnerW = panelW - 24;
+    this.contentInnerX = contentInnerX;
     this.finderLayout = getFinderLayoutMetrics(
       panelH,
       contentInnerW,
       L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+      touchMinPx(),
     );
     this.finderColumns = planFinderColumns(
       contentInnerW,
@@ -318,20 +330,15 @@ export class RoutesScene extends Phaser.Scene {
     // ── Filter dropdowns (cargo / distance / scope / empire) ──
     // Two compact rows of two dropdowns replace the previous four button rows,
     // recovering ~90 px of vertical space for the route table.
-    const filterY = tabContentY + summaryHeight - 4;
     const dropH = 28;
-    const dropGap = 8;
     const dw = this.finderLayout.dropdownWidths;
-    // One row on phone-landscape canvases; two rows on desktop.
-    const row2Y = short ? filterY : filterY + dropH + 4;
-    const distX = contentInnerX + dw.cargo + dropGap;
-    const scopeX = short ? distX + dw.distance + dropGap : contentInnerX;
-    const empireX = short
-      ? scopeX + dw.scope + dropGap
-      : contentInnerX + dw.scope + dropGap;
-    const searchX = short
-      ? empireX + dw.empire + dropGap
-      : empireX + dw.empire + dropGap;
+    const [cargoAt, distAt, scopeAt, empireAt, searchAt] =
+      this.finderFilterSlots();
+    // Phone menus stay inside the content band, clear of the HUD.
+    const menuBounds = () => {
+      const { contentTop, contentHeight } = getLayout();
+      return { top: contentTop, bottom: contentTop + contentHeight };
+    };
 
     // Row 1 — Cargo type
     const allCargoFilters: Array<{
@@ -345,8 +352,8 @@ export class RoutesScene extends Phaser.Scene {
       })),
     ];
     const cargoDropdown = new Dropdown(this, {
-      x: contentInnerX,
-      y: filterY,
+      ...cargoAt,
+      menuBounds,
       width: dw.cargo,
       height: dropH,
       fontSize: 11,
@@ -371,8 +378,8 @@ export class RoutesScene extends Phaser.Scene {
       { label: "Long (>150)", value: "long" },
     ];
     const distDropdown = new Dropdown(this, {
-      x: distX,
-      y: filterY,
+      ...distAt,
+      menuBounds,
       width: dw.distance,
       height: dropH,
       fontSize: 11,
@@ -396,8 +403,8 @@ export class RoutesScene extends Phaser.Scene {
       { label: "Galactic", value: "galactic" },
     ];
     const scopeDropdown = new Dropdown(this, {
-      x: scopeX,
-      y: row2Y,
+      ...scopeAt,
+      menuBounds,
       width: dw.scope,
       height: dropH,
       fontSize: 11,
@@ -428,8 +435,8 @@ export class RoutesScene extends Phaser.Scene {
       ),
     );
     const empireDropdown = new Dropdown(this, {
-      x: empireX,
-      y: row2Y,
+      ...empireAt,
+      menuBounds,
       width: dw.empire,
       height: dropH,
       fontSize: 11,
@@ -448,8 +455,7 @@ export class RoutesScene extends Phaser.Scene {
     // The same suggestion list also offers click-to-jump for fast picking
     // when the player remembers a name but not its empire.
     const systemSearch = new AutocompleteInput(this, {
-      x: searchX,
-      y: row2Y,
+      ...searchAt,
       width: dw.search,
       height: dropH,
       placeholder: "System search…",
@@ -476,6 +482,13 @@ export class RoutesScene extends Phaser.Scene {
       },
     });
     finderContent.add(systemSearch);
+    this.finderFilters = [
+      cargoDropdown,
+      distDropdown,
+      scopeDropdown,
+      empireDropdown,
+      systemSearch,
+    ];
 
     const finderTableTop = this.finderLayout.finderTableTop;
     const finderTableHeight = this.finderLayout.finderTableHeight;
@@ -687,9 +700,8 @@ export class RoutesScene extends Phaser.Scene {
       },
     );
 
-    // Finder action buttons (laid out via flowButtonRow so they wrap if the
-    // panel ever shrinks below the combined button width)
-    const finderButtonY = finderTableTop + finderTableHeight + 8;
+    // Finder action buttons (laid out via layoutFinderActionRow so they wrap
+    // if the panel ever shrinks below the combined button width)
     this.createSelectedBtn = new Button(this, {
       x: 0,
       y: 0,
@@ -705,22 +717,15 @@ export class RoutesScene extends Phaser.Scene {
         }
       },
     });
-    const customRouteBtn = new Button(this, {
+    this.customRouteBtn = new Button(this, {
       x: 0,
       y: 0,
       autoWidth: true,
       label: "Custom Route...",
       onClick: () => this.startCreateRoute(),
     });
-    this.flowButtonRow(
-      finderContent,
-      contentInnerX,
-      finderButtonY,
-      contentInnerX + contentInnerW,
-      [this.createSelectedBtn, customRouteBtn],
-      12,
-      6,
-    );
+    this.finderButtons = [this.createSelectedBtn, this.customRouteBtn];
+    this.layoutFinderActionRow(finderTableTop + finderTableHeight);
     // Primary CTA gets the accent fill/label treatment; Custom Route stays
     // secondary so the hierarchy reads at a glance (and at phone scale).
     this.createSelectedBtn.setActive(true);
@@ -895,14 +900,20 @@ export class RoutesScene extends Phaser.Scene {
     });
     activeContent.add(this.pauseRouteButton);
 
-    const addRouteBtn = new Button(this, {
+    this.addRouteBtn = new Button(this, {
       x: contentInnerX + 420,
       y: activeButtonY,
       width: 140,
       label: "Create Route",
       onClick: () => this.startCreateRoute(),
     });
-    activeContent.add(addRouteBtn);
+    activeContent.add(this.addRouteBtn);
+    this.activeButtons = [
+      this.deleteRouteButton,
+      this.setCargoButton,
+      this.pauseRouteButton,
+      this.addRouteBtn,
+    ];
 
     // Capacity status readout pinned to the right of the Active Routes
     // header. Color reflects utilization band (green/yellow/orange/red).
@@ -945,6 +956,48 @@ export class RoutesScene extends Phaser.Scene {
     attachReflowHandler(this, () => this.relayout());
   }
 
+  /**
+   * Phaser still routes pointer input to objects inside a hidden container.
+   * TabGroup hides only the inactive tab's container, so gate each tab's
+   * buttons' hit zones on the active tab or the hidden tab's "Create Route"
+   * would sit on top of the finder's action row and steal taps.
+   */
+  private syncTabHitGating(activeIndex: number): void {
+    if (!this.finderButtons || !this.activeButtons) return;
+    for (const btn of this.finderButtons) btn.setHitEnabled(activeIndex === 0);
+    for (const btn of this.activeButtons) btn.setHitEnabled(activeIndex === 1);
+  }
+
+  /** Positions of the four filters and the search box, in that order. */
+  private finderFilterSlots(): Array<{ x: number; y: number }> {
+    const { short, summaryHeight, dropdownWidths: dw } = this.finderLayout;
+    const gap = 8;
+    const left = this.contentInnerX;
+    const row1 = summaryHeight - 4;
+    // One row on phone-landscape canvases; two rows on desktop.
+    const row2 = short ? row1 : row1 + 28 + 4;
+    const distX = left + dw.cargo + gap;
+    const scopeX = short ? distX + dw.distance + gap : left;
+    const empireX = scopeX + dw.scope + gap;
+    return [
+      { x: left, y: row1 },
+      { x: distX, y: row1 },
+      { x: scopeX, y: row2 },
+      { x: empireX, y: row2 },
+      { x: empireX + dw.empire + gap, y: row2 },
+    ];
+  }
+
+  private layoutFinderFilters(): void {
+    const dw = this.finderLayout.dropdownWidths;
+    const widths = [dw.cargo, dw.distance, dw.scope, dw.empire, dw.search];
+    this.finderFilterSlots().forEach(({ x, y }, i) => {
+      const filter = this.finderFilters[i];
+      filter.setPosition(x, y);
+      if (filter instanceof Dropdown) filter.setSize(widths[i], 28);
+    });
+  }
+
   private relayout(): void {
     const L = getLayout();
     const portraitHeight =
@@ -982,9 +1035,12 @@ export class RoutesScene extends Phaser.Scene {
       L.contentHeight,
       innerW,
       L.gameWidth >= COMPACT_LAYOUT_MAX_WIDTH ? L.gameHeight : 450,
+      touchMinPx(),
     );
     const { finderTableTop, finderTableHeight } = this.finderLayout;
     const { activeTableTop, activeTableHeight } = this.finderLayout;
+
+    this.layoutFinderFilters();
 
     // Finder ScrollFrame + DataTable.
     this.finderScrollFrame.setPosition(12, finderTableTop);
@@ -1001,6 +1057,50 @@ export class RoutesScene extends Phaser.Scene {
     this.routeScrollFrame.setPosition(12, activeTableTop);
     this.routeScrollFrame.setSize(L.mainContentWidth - 24, activeTableHeight);
     this.routeTable.setSize(L.mainContentWidth - 24, activeTableHeight);
+
+    // Hit zones change size when the FIT scale changes (phone <-> desktop), so
+    // re-run the hit-aware button rows after the layout switch.
+    if (this.finderButtons?.length) {
+      this.layoutFinderActionRow(finderTableTop + finderTableHeight);
+    }
+    this.layoutActiveButtons(activeTableTop + activeTableHeight);
+    this.syncTabHitGating(this.tabGroup.getActiveIndex());
+  }
+
+  /**
+   * Place the finder's action buttons just below the table frame. The row is
+   * offset by the button's hit-zone overhang so the padded tap zone (taller
+   * than the art on a phone) starts *below* the frame's bottom edge instead
+   * of intersecting the last visible row.
+   */
+  private layoutFinderActionRow(tableBottom: number): void {
+    const anyBtn = this.finderButtons[0];
+    if (!anyBtn) return;
+    const overhang = Math.max(0, (anyBtn.hitHeight - anyBtn.height) / 2);
+    const y = tableBottom + 8 + overhang;
+    this.flowButtonRow(
+      this.finderContent,
+      this.contentInnerX,
+      y,
+      this.contentInnerX + getLayout().mainContentWidth - 24,
+      this.finderButtons,
+      12,
+      6,
+    );
+  }
+
+  /** Lay the Active Routes action row out by hit width so zones don't touch. */
+  private layoutActiveButtons(tableBottom: number): void {
+    if (!this.activeButtons?.length) return;
+    const first = this.activeButtons[0];
+    const overhang = Math.max(0, (first.hitHeight - first.height) / 2);
+    const y = tableBottom + 8 + overhang;
+    let x = this.contentInnerX;
+    for (const btn of this.activeButtons) {
+      const padLeft = (btn.hitWidth - btn.width) / 2;
+      btn.setPosition(x + padLeft, y);
+      x += Math.max(btn.hitWidth, btn.width) + 12;
+    }
   }
 
   // ════════════════════════════════════════════════════════════════
@@ -1316,10 +1416,11 @@ export class RoutesScene extends Phaser.Scene {
   }
 
   /**
-   * Lay out a row of buttons left-to-right, wrapping to a new line when the
-   * next button would exceed `maxX`. Adds each button to `container` and
-   * returns the y-coordinate of the bottom of the last placed button — so
-   * callers can stack rows without hardcoding heights.
+   * Lay buttons out in a horizontally-flowing row using their *hit* footprint
+   * (art + padded tap zone) rather than their art width. On a phone the padded
+   * zones are 44 CSS px even for small buttons, so spacing by art width makes
+   * neighbouring actions' tap targets intersect — a tap between "Create Route"
+   * and "Custom Route..." would land on whichever is drawn last.
    */
   private flowButtonRow(
     container: Phaser.GameObjects.Container,
@@ -1334,16 +1435,19 @@ export class RoutesScene extends Phaser.Scene {
     let y = startY;
     let rowHeight = 0;
     for (const btn of buttons) {
-      if (x !== startX && x + btn.width > maxX) {
+      const padLeft = (btn.hitWidth - btn.width) / 2;
+      if (x !== startX && x + btn.hitWidth > maxX) {
         // wrap
         y += rowHeight + rowGap;
         x = startX;
         rowHeight = 0;
       }
-      btn.setPosition(x, y);
+      btn.setPosition(x + padLeft, y);
       container.add(btn);
-      x += btn.width + gap;
-      if (btn.height > rowHeight) rowHeight = btn.height;
+      // Advance by the full padded zone (plus the gap) so the next button's
+      // zone starts clear of this one.
+      x += Math.max(btn.hitWidth, btn.width) + gap;
+      if (btn.hitHeight > rowHeight) rowHeight = btn.hitHeight;
     }
     return y + rowHeight;
   }

@@ -7,12 +7,15 @@ import {
   Label,
   getTheme,
   getLayout,
+  touchSize,
   attachReflowHandler,
 } from "../ui/index.ts";
 import {
   applyClippingMask,
   fitTextWithEllipsis,
   measureText,
+  labelFontSize,
+  isTouchLayout,
 } from "@spacebiz/ui";
 import { planetTypeName } from "../data/planetNames.ts";
 import { gameStore } from "../data/GameStore.ts";
@@ -91,6 +94,8 @@ const COMPACT_MAX_HEIGHT = 600;
 /** 60 virtual px plus the button's 16px padded hit zone stays >=44 CSS px
  * even when the 568x320 virtual-size clamp drops the FIT scale to ~0.59. */
 const COMPACT_LAUNCH_HEIGHT = 60;
+/** Authored width of the ‹ › portrait nav buttons (art; the hit zone grows). */
+const PORTRAIT_NAV_W = 36;
 
 export class GalaxySetupScene extends Phaser.Scene {
   private seed = 0;
@@ -148,8 +153,10 @@ export class GalaxySetupScene extends Phaser.Scene {
   private selectStartingLabel!: Label;
   private launchButton!: Button;
   private tutorialCheckBox!: Phaser.GameObjects.Rectangle;
+  private tutorialCheckHit!: Phaser.GameObjects.Zone;
   private tutorialCheckMark!: Label;
   private tutorialCheckLabel!: Label;
+  private nameHitZone!: Phaser.GameObjects.Zone;
 
   constructor() {
     super({ key: "GalaxySetupScene" });
@@ -180,6 +187,9 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.systemCards = [];
     this.presetButtons = [];
     this.presetDescriptions = [];
+    // Set by relayout(). A leftover from the previous run would lay out the
+    // Shape row against that run's destroyed widgets.
+    this.settingsGeometry = null;
 
     // 1. Starfield background
     createStarfield(this);
@@ -246,7 +256,7 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.prevPortraitButton = new Button(this, {
       x: 0,
       y: 0,
-      width: 36,
+      width: PORTRAIT_NAV_W,
       height: 28,
       label: "◀",
       onClick: () => {
@@ -260,7 +270,7 @@ export class GalaxySetupScene extends Phaser.Scene {
     this.nextPortraitButton = new Button(this, {
       x: 0,
       y: 0,
-      width: 36,
+      width: PORTRAIT_NAV_W,
       height: 28,
       label: "▶",
       onClick: () => {
@@ -285,11 +295,18 @@ export class GalaxySetupScene extends Phaser.Scene {
       style: "value",
       color: theme.colors.accent,
     });
-    this.nameLabel.setInteractive({ useHandCursor: true });
-    this.nameLabel.on("pointerdown", () => {
+    // The label itself stays non-interactive; a Zone overlay carries a
+    // finger-sized tap target that the layout keeps aligned with the text.
+    this.nameHitZone = this.add.zone(0, 0, 1, 1).setOrigin(0, 0);
+    this.nameHitZone.setInteractive({ useHandCursor: true });
+    if (this.nameHitZone.input) {
+      this.nameHitZone.input.cursor = "pointer";
+    }
+    this.nameHitZone.on("pointerdown", () => {
       this.nameIndex = (this.nameIndex + 1) % PRESET_NAMES.length;
       this.nameLabel.setText(PRESET_NAMES[this.nameIndex]);
       this.saveChoice();
+      this.positionNameHitZone();
     });
 
     // Seed
@@ -334,6 +351,7 @@ export class GalaxySetupScene extends Phaser.Scene {
         width: 1,
         height: 32,
         label,
+        hitPaddingX: 0,
         onClick: () => {
           this.gamePreset = preset;
           this.updatePresetHighlight();
@@ -448,11 +466,18 @@ export class GalaxySetupScene extends Phaser.Scene {
     });
 
     // ── Tutorial skip checkbox ──
+    // The visible box stays 16x16; the tap target is a separate Zone overlay
+    // sized by the layout (finger-sized on phone) so the hit area can be
+    // refreshed on layout changes without mutating the Rectangle's own input.
     const tutorialDisabled = !!localStorage.getItem("sft-tutorial-disabled");
     this.tutorialCheckBox = this.add
       .rectangle(0, 0, 16, 16, 0x000000, 0)
-      .setStrokeStyle(1, theme.colors.textDim)
-      .setInteractive({ useHandCursor: true });
+      .setStrokeStyle(1, theme.colors.textDim);
+    this.tutorialCheckHit = this.add.zone(0, 0, 16, 16).setOrigin(0, 0);
+    this.tutorialCheckHit.setInteractive({ useHandCursor: true });
+    if (this.tutorialCheckHit.input) {
+      this.tutorialCheckHit.input.cursor = "pointer";
+    }
     this.tutorialCheckMark = new Label(this, {
       x: 0,
       y: 0,
@@ -469,7 +494,6 @@ export class GalaxySetupScene extends Phaser.Scene {
       color: theme.colors.textDim,
     });
     this.tutorialCheckLabel.setOrigin(0, 0.5);
-    this.tutorialCheckLabel.setInteractive({ useHandCursor: true });
     const toggleTutorial = (): void => {
       const nowDisabled = !localStorage.getItem("sft-tutorial-disabled");
       if (nowDisabled) {
@@ -479,8 +503,7 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       this.tutorialCheckMark.setText(nowDisabled ? "✓" : "");
     };
-    this.tutorialCheckBox.on("pointerup", toggleTutorial);
-    this.tutorialCheckLabel.on("pointerup", toggleTutorial);
+    this.tutorialCheckHit.on("pointerup", toggleTutorial);
 
     this.relayout();
     // Generate the initial galaxy state + starting-system cards. Layout
@@ -549,15 +572,19 @@ export class GalaxySetupScene extends Phaser.Scene {
       );
     }
 
-    // Prev/Next buttons below label
+    // Prev/Next buttons below label. Space them by their *hit* width, not
+    // their 36px art: on a phone the padded zone is 58px and would otherwise
+    // overlap the neighbouring arrow.
     const navY = portraitCenterY + portraitSize / 2 + theme.spacing.sm + 20;
-    const navBtnW = 36;
-    const navGap = 8;
-    this.prevPortraitButton.setPosition(
-      portraitCenterX - navBtnW - navGap / 2,
-      navY,
+    const navHit = Math.max(
+      this.prevPortraitButton.hitWidth,
+      this.nextPortraitButton.hitWidth,
     );
-    this.nextPortraitButton.setPosition(portraitCenterX + navGap / 2, navY);
+    const navGap = 4;
+    const prevCenter = portraitCenterX - (navHit + navGap) / 2;
+    const nextCenter = portraitCenterX + (navHit + navGap) / 2;
+    this.prevPortraitButton.setPosition(prevCenter - PORTRAIT_NAV_W / 2, navY);
+    this.nextPortraitButton.setPosition(nextCenter - PORTRAIT_NAV_W / 2, navY);
 
     // ── Right column geometry ──
     const rightX = panelX + portraitAreaW + pad;
@@ -565,12 +592,19 @@ export class GalaxySetupScene extends Phaser.Scene {
     const labelW = compact ? 68 : 90;
     const fieldX = rightX + labelW;
     const fieldW = Math.min(200, rightW - labelW);
-    const rowH = 44;
+    // Rows must be at least one touch target tall on a phone, or the
+    // enlarged hit zones of adjacent rows intersect.
+    const rowH = Math.max(44, touchSize(1));
     let rowY = contentTop;
 
     // Company row — static field labels reposition only.
     this.companyFieldLabel.setPosition(rightX, rowY + 8);
-    this.nameLabel.setPosition(fieldX, rowY + 8);
+    // "Company:" is wider than the label column on a phone.
+    this.nameLabel.setPosition(
+      Math.max(fieldX, rightX + this.companyFieldLabel.width + 8),
+      rowY + 8,
+    );
+    this.positionNameHitZone();
     rowY += rowH;
 
     // Seed row.
@@ -582,15 +616,24 @@ export class GalaxySetupScene extends Phaser.Scene {
     // Length row.
     this.lengthFieldLabel.setPosition(rightX, rowY + 6);
     const presetBtnH = compact ? 40 : 32;
-    const presetBtnCount = PRESET_OPTIONS.length;
-    const totalPresetW = rightW - labelW;
-    const presetGap = 6;
-    const presetBtnW = Math.floor(
-      (totalPresetW - presetGap * (presetBtnCount - 1)) / presetBtnCount,
-    );
+    const presetCount = PRESET_OPTIONS.length;
+    const touch = isTouchLayout(L.gameHeight);
+    // A phone row too narrow for finger-sized, readable buttons also takes the
+    // "Length:" label's column.
+    const minCell = Math.max(touchSize(1), 76);
+    const inline = !touch || (rightW - labelW) / presetCount >= minCell;
+    this.lengthFieldLabel.setVisible(inline);
+    const spanX = inline ? fieldX : rightX;
+    const spanW = inline ? rightW - labelW : rightW;
+    const presetGap = touch ? 4 : 6;
+    const presetPitch =
+      Math.floor((spanW - presetGap * (presetCount - 1)) / presetCount) +
+      presetGap;
+    const presetBtnW = presetPitch - presetGap;
+    const captionFontSize = labelFontSize("caption");
 
     PRESET_OPTIONS.forEach(({ description, compactDescription }, idx) => {
-      const btnX = fieldX + idx * (presetBtnW + presetGap);
+      const btnX = spanX + idx * presetPitch;
       const btn = this.presetButtons[idx];
       if (btn) {
         btn.setPosition(btnX, rowY + 2);
@@ -598,19 +641,13 @@ export class GalaxySetupScene extends Phaser.Scene {
       }
       const desc = this.presetDescriptions[idx];
       if (desc) {
-        // Measure the real glyphs instead of guessing a fixed width: at
-        // 568x320 the shortened form is the only one that fits without
-        // turning "25 quarters" into "quarte…". Phone tests assert that no
-        // setup text is truncated at all, so prefer an explicitly shorter
-        // caption over an ellipsis when the full one cannot fit.
-        const maxW = Math.max(24, presetBtnW + (compact ? presetGap - 2 : -4));
+        // Measure the real glyphs at the rendered caption size, and prefer an
+        // explicitly shorter caption over an ellipsis so neighbouring captions
+        // never overlap.
+        const maxW = Math.max(24, presetPitch - 4);
         const fits = (text: string): boolean =>
-          measureText(
-            this,
-            text,
-            theme.fonts.caption.family,
-            theme.fonts.caption.size,
-          ).width <= maxW;
+          measureText(this, text, theme.fonts.caption.family, captionFontSize)
+            .width <= maxW;
         const short = description.replace(" quarters", " qtrs");
         const caption = fits(description)
           ? description
@@ -623,7 +660,7 @@ export class GalaxySetupScene extends Phaser.Scene {
                   description,
                   maxW,
                   theme.fonts.caption.family,
-                  theme.fonts.caption.size,
+                  captionFontSize,
                 );
         desc.setText(caption);
         desc.setPosition(btnX + presetBtnW / 2, rowY + presetBtnH + 6);
@@ -673,16 +710,21 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     // ── Launch button ──
     const launchW = 220;
+    const checkHit = touchSize(16);
     if (compact) {
       const launchY =
         panelY + panelH - theme.spacing.sm - COMPACT_LAUNCH_HEIGHT;
       this.launchButton.setPosition(panelX + pad, launchY);
       this.launchButton.setSize(launchW, COMPACT_LAUNCH_HEIGHT);
-      const boxX = panelX + pad + launchW + pad + 8;
+      // Place the checkbox's finger-sized tap zone clear of Launch's padded
+      // hit zone so the two actions never intersect.
+      const launchHitRight = this.launchButton.x + this.launchButton.hitWidth;
+      const boxX = Math.max(
+        panelX + pad + launchW + pad + 8,
+        launchHitRight + checkHit / 2 + 4,
+      );
       const boxY = launchY + COMPACT_LAUNCH_HEIGHT / 2;
-      this.tutorialCheckBox.setPosition(boxX, boxY);
-      this.tutorialCheckMark.setPosition(boxX, boxY);
-      this.tutorialCheckLabel.setPosition(boxX + 14, boxY);
+      this.placeTutorialCheckbox(boxX, boxY, checkHit);
       return;
     }
     this.launchButton.setPosition(
@@ -694,9 +736,41 @@ export class GalaxySetupScene extends Phaser.Scene {
     // ── Tutorial skip checkbox (below launch button with 10px gap) ──
     const checkY = panelY + panelH - 82 + 44 + 10 + 8; // button top + button h + gap + half row h
     const checkX = panelX + (panelW - launchW) / 2;
-    this.tutorialCheckBox.setPosition(checkX + 8, checkY);
-    this.tutorialCheckMark.setPosition(checkX + 8, checkY);
-    this.tutorialCheckLabel.setPosition(checkX + 22, checkY);
+    this.placeTutorialCheckbox(checkX + 8, checkY, checkHit);
+  }
+
+  /** Position the checkbox art, check mark, label, and its tap zone. */
+  private placeTutorialCheckbox(
+    boxX: number,
+    boxY: number,
+    checkHit: number,
+  ): void {
+    this.tutorialCheckBox.setPosition(boxX, boxY);
+    this.tutorialCheckMark.setPosition(boxX, boxY);
+    this.tutorialCheckLabel.setPosition(boxX + 14, boxY);
+    // Zone is top-left origin (so it can be positioned as a rect) and
+    // centred on the 16x16 box.
+    this.tutorialCheckHit
+      .setPosition(boxX - checkHit / 2, boxY - checkHit / 2)
+      .setSize(checkHit, checkHit, true);
+  }
+
+  /**
+   * Align the company-name tap zone with the rendered text. The zone is at
+   * least one finger-sized square on a phone, so a 18px-tall label still has
+   * a 44 CSS px target; the text itself stays non-interactive.
+   */
+  private positionNameHitZone(): void {
+    if (!this.nameHitZone || !this.nameLabel) return;
+    const min = touchSize(1);
+    const w = Math.max(this.nameLabel.displayWidth + 8, min);
+    const h = Math.max(this.nameLabel.displayHeight, min);
+    this.nameHitZone
+      .setPosition(
+        this.nameLabel.x - (w - this.nameLabel.displayWidth) / 2,
+        this.nameLabel.y - (h - this.nameLabel.displayHeight) / 2,
+      )
+      .setSize(w, h, true);
   }
 
   /** Set the goal line's text and wrap it within the settings column. */
@@ -724,7 +798,13 @@ export class GalaxySetupScene extends Phaser.Scene {
     const g = this.settingsGeometry;
     if (!g) return;
     const goalBottom = this.goalLabel.y + this.goalLabel.height;
-    const shapeY = Math.max(g.rowTop + 112, goalBottom + getTheme().spacing.sm);
+    // On a phone the dropdown's tap zone grows past its 32px art (58px tall),
+    // so leave that overhang as extra clearance below the goal text.
+    const overhang = Math.max(0, (touchSize(32) - 32) / 2);
+    const shapeY = Math.max(
+      g.rowTop + 112,
+      goalBottom + getTheme().spacing.sm + overhang,
+    );
     this.shapeFieldLabel.setPosition(g.rightX, shapeY + 6);
     this.shapeDropdown.setPosition(g.fieldX, shapeY + 2);
     this.shapeDropdown.setSize(g.fieldW, 32);

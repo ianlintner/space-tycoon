@@ -88,14 +88,19 @@ const sceneHitZone = (page: Page): Promise<Box | null> =>
     const kx = canvas.width / game.scale.gameSize.width;
     const ky = canvas.height / game.scale.gameSize.height;
     const scene = game.scene.getScene("GalaxySetupScene");
-    // Button is a Container: `hitZone` lives on the object, while `label` is
-    // a child Text. Identify the Launch hit zone by its 240x76 padded size.
-    const zone = scene.children.list.find(
-      (o: { type?: string; width?: number; height?: number }) =>
-        o.type === "Zone" &&
-        Math.abs((o.width ?? 0) - 240) < 1 &&
-        Math.abs((o.height ?? 0) - 76) < 1,
-    ) as
+    // Button is a Container: `hitZone` lives on the object. Find the zone
+    // centred on the registered Launch widget; its padded height changes with
+    // the viewport, so matching fixed dimensions is brittle.
+    const launch = window.__sft!.list().find((w) => w.testId === "btn-launch")!;
+    const launchCx = launch.bounds!.x + launch.bounds!.width / 2;
+    const launchCy = launch.bounds!.y + launch.bounds!.height / 2;
+    const zone = scene.children.list
+      .filter((o: { type?: string }) => o.type === "Zone")
+      .sort(
+        (a: { x: number; y: number }, b: { x: number; y: number }) =>
+          Math.hypot(a.x - launchCx, a.y - launchCy) -
+          Math.hypot(b.x - launchCx, b.y - launchCy),
+      )[0] as
       | { x: number; y: number; displayWidth: number; displayHeight: number }
       | undefined;
     if (!zone) return null;
@@ -179,6 +184,7 @@ const setupTexts = (page: Page): Promise<TextRect[]> =>
   });
 
 for (const viewport of [
+  { width: 750, height: 342 },
   { width: 844, height: 390 },
   { width: 568, height: 320 },
 ]) {
@@ -196,7 +202,7 @@ for (const viewport of [
       { timeout: 90_000 },
     );
 
-    for (const preset of ["QUICK", "STANDARD", "EPIC"]) {
+    for (const preset of ["SPRINT", "QUICK", "STANDARD", "EPIC"]) {
       await page.evaluate((label) => {
         const scene = window.__SFT_GAME!.scene.getScene("GalaxySetupScene");
         const btn = scene.children.list.find(
@@ -217,6 +223,16 @@ for (const viewport of [
         texts.filter((t) => t.text.includes("…")).map((t) => t.text),
         `${preset}: no truncated setup text`,
       ).toEqual([]);
+      const captions = texts
+        .filter((t) => /^(\d+( quarters| qtrs|q)|10q · ~10m)$/.test(t.text))
+        .sort((a, b) => a.x - b.x);
+      expect(captions.length, "one caption per length preset").toBe(4);
+      for (let i = 1; i < captions.length; i++) {
+        expect(
+          captions[i - 1].x + captions[i - 1].width,
+          `${preset}: "${captions[i - 1].text}" overlaps "${captions[i].text}"`,
+        ).toBeLessThanOrEqual(captions[i].x);
+      }
     }
   });
 }
