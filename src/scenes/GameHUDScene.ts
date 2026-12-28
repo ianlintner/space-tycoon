@@ -2477,6 +2477,9 @@ export class GameHUDScene extends Phaser.Scene {
         this.guideCtaLabel.setVisible(true);
         this.guideDismissLabel.setVisible(true);
       }
+      // Long objective text can wrap on phone layouts; grow the chip so the
+      // wrapped line is never clipped (keeps the 28px floor otherwise).
+      this.syncActionPromptChip();
       return;
     }
     hideGuideControls();
