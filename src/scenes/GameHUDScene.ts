@@ -327,9 +327,10 @@ export class GameHUDScene extends Phaser.Scene {
   init(data?: { restoreScene?: string; restoreData?: object }): void {
     this.activeContentScene = data?.restoreScene ?? "GalaxyMapScene";
     this.activeContentData = data?.restoreData;
-    // Phaser reuses this scene instance across games; the Guided First Year
-    // flags are session-only UI state (never saved), so every fresh start
-    // gets a clean, un-dismissed guide rather than inheriting the last run's.
+    // Phaser reuses this scene instance across games, so the Guided First
+    // Year's in-memory flags (never saved) must start clean on every fresh
+    // start — otherwise a dismissed/settled guide from the last run would
+    // silence this game's objectives. Scoped to the guide flags only.
     this.guideVisitedRivals = false;
     this.guideDismissed = false;
     this.firstYearStep = null;

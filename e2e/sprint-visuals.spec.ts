@@ -974,6 +974,11 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
       { timeout: 60_000 },
     )
     .toBe(true);
+  // Park the pointer away from the dialog so neither button is in a genuine
+  // pointer-hover state; the highlight we check below is the Button's own
+  // selected state (`setActive(true)`), not a hover artifact.
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(100);
   // Accept carries the primary emphasis through the Button's selected state
   // (`setActive(true)`), so it reads as the default choice against a plain
   // Cancel. `_btnState` is the live draw state behind that highlight.
@@ -1006,6 +1011,7 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
     "Accept shows the primary (active) Button state",
   ).toBe("hover");
   expect(buttonStates.Cancel, "Cancel stays a plain Button").toBe("normal");
+  expect(buttonStates.Accept).not.toBe(buttonStates.Cancel);
   await expect
     .poll(
       async () =>
