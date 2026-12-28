@@ -6,12 +6,18 @@ import type { GameState } from "../data/types.ts";
  * only meaningful while the galaxy map is the active content scene during
  * planning. Any other scene owns that screen region and must not be covered
  * by a stale cross-scene prompt.
+ *
+ * Quarter-review scenes and non-planning phases are excluded explicitly so a
+ * guide or stale prompt can never interrupt playback or the turn report.
  */
 export function shouldShowActionPrompt(
   activeContentScene: string,
   phase: GameState["phase"],
 ): boolean {
-  return activeContentScene === "GalaxyMapScene" && phase === "planning";
+  if (phase !== "planning") return false;
+  if (isQuarterReviewScene(activeContentScene)) return false;
+  if (activeContentScene === "GameOverScene") return false;
+  return activeContentScene === "GalaxyMapScene";
 }
 
 /**

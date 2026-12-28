@@ -19,6 +19,10 @@ import {
   makeChamferedMaskShape,
 } from "@spacebiz/ui";
 import { TutorialRunner } from "../game/adviser/TutorialRunner.ts";
+import {
+  getFirstYearStep,
+  type FirstYearStep,
+} from "../game/onboarding/FirstYearGuide.ts";
 import { RdAdviser } from "../game/adviser/RdAdviser.ts";
 import { getRdChief } from "../game/adviser/RdChiefs.ts";
 import type { RdChief } from "../game/adviser/RdChiefs.ts";
@@ -176,6 +180,12 @@ export class GameHUDScene extends Phaser.Scene {
   private adviserPanel!: AdviserPanel;
   private actionPromptLabel!: Label;
   private actionPromptBg!: Phaser.GameObjects.Rectangle;
+  /** Session-only guide state; deliberately not persisted in the save. */
+  private guideVisitedRivals = false;
+  private guideDismissed = false;
+  private firstYearStep: FirstYearStep | null = null;
+  private guideCtaLabel?: Phaser.GameObjects.Text;
+  private guideDismissLabel?: Phaser.GameObjects.Text;
   private routeSlotLabel!: Label;
   private researchLabel!: Label;
   private statusChipBg!: Phaser.GameObjects.Rectangle;
@@ -804,6 +814,60 @@ export class GameHUDScene extends Phaser.Scene {
     });
     this.actionPromptLabel.setOrigin(1, 0.5);
     this.actionPromptLabel.setDepth(24);
+
+    // Guided First Year strip: lives in the same non-blocking chip as the
+    // action prompt. The CTA jumps to the unlocked target scene; × dismisses
+    // the guide for the rest of the session. No modal is ever opened here.
+    const guideTheme = getTheme();
+    const makeGuideText = (
+      text: string,
+      color: number,
+      onTap: () => void,
+    ): Phaser.GameObjects.Text => {
+      const label = this.add
+        .text(0, promptY, text, {
+          fontSize: `${guideTheme.fonts.caption.size}px`,
+          fontFamily: guideTheme.fonts.caption.family,
+          color: colorToString(color),
+        })
+        .setOrigin(0.5)
+        .setDepth(25)
+        .setInteractive({ useHandCursor: true })
+        .setVisible(false);
+      label.on("pointerup", onTap);
+      return label;
+    };
+    this.guideCtaLabel = makeGuideText("Go →", guideTheme.colors.accent, () => {
+      if (this.firstYearStep && this.isHudUiLive()) {
+        this.switchContentScene(this.firstYearStep.targetScene);
+      }
+    });
+    this.guideDismissLabel = makeGuideText(
+      "×",
+      guideTheme.colors.textDim,
+      () => {
+        this.guideDismissed = true;
+        this.updateActionPrompt();
+      },
+    );
+    registerWidget({
+      testId: "hud-guide-cta",
+      kind: "button",
+      label: "Go to objective",
+      scene: this,
+      invoke: () => this.guideCtaLabel?.emit("pointerup"),
+      isEnabled: () => Boolean(this.firstYearStep) && this.isHudUiLive(),
+      isVisible: () => Boolean(this.guideCtaLabel?.visible),
+    });
+    registerWidget({
+      testId: "hud-guide-dismiss",
+      kind: "button",
+      label: "Dismiss guided first year",
+      scene: this,
+      invoke: () => this.guideDismissLabel?.emit("pointerup"),
+      isEnabled: () => Boolean(this.guideDismissLabel?.visible),
+      isVisible: () => Boolean(this.guideDismissLabel?.visible),
+    });
 
     // Route slot indicator (bottom bar, to the left of the end turn area).
     // Shows all three pools inline so a saturated tier is immediately visible.
@@ -1760,6 +1824,10 @@ export class GameHUDScene extends Phaser.Scene {
     const audio = getAudioDirector();
     const theme = getTheme();
 
+    if (sceneName === "CompetitionScene") {
+      this.guideVisitedRivals = true;
+    }
+
     if (this.settingsPanel?.isVisible()) {
       this.settingsPanel.close();
     }
@@ -2280,7 +2348,13 @@ export class GameHUDScene extends Phaser.Scene {
   private updateActionPrompt(): void {
     if (!this.isHudUiLive()) return;
     const theme = getTheme();
+    const L = getLayout();
     const state = gameStore.getState();
+
+    const hideGuideControls = (): void => {
+      this.guideCtaLabel?.setVisible(false);
+      this.guideDismissLabel?.setVisible(false);
+    };
 
     // The prompt lives in the persistent HUD overlay. Only the galaxy map in
     // planning phase may show it: elsewhere it collides with scene-owned
@@ -2288,8 +2362,43 @@ export class GameHUDScene extends Phaser.Scene {
     if (!shouldShowActionPrompt(this.activeContentScene, state.phase)) {
       this.actionPromptBg.setVisible(false);
       this.actionPromptLabel.setVisible(false);
+      hideGuideControls();
       return;
     }
+
+    // Guided First Year takes priority over the generic planning hints. It
+    // replaces the chip text with one objective, a click-to-jump CTA and a
+    // dismiss control — never a modal, never a second stacked layer.
+    const step = getFirstYearStep(state, {
+      visitedRivals: this.guideVisitedRivals,
+      dismissed: this.guideDismissed,
+    });
+    this.firstYearStep =
+      step && step.targetScene !== this.activeContentScene ? step : null;
+    if (this.firstYearStep) {
+      this.actionPromptBg.setVisible(true);
+      this.actionPromptLabel.setVisible(true);
+      this.actionPromptLabel.setText(this.firstYearStep.label);
+      this.actionPromptLabel.setLabelColor(theme.colors.accent);
+      if (this.guideCtaLabel && this.guideDismissLabel) {
+        const labelRight = L.contentLeft + L.maxContentWidth - 18;
+        const promptY = this.actionPromptLabel.y;
+        // The label is right-aligned; move it left to reserve CTA + × space.
+        const guideCtaX = labelRight - 16;
+        const guideDismissX = guideCtaX - 52;
+        this.guideCtaLabel.setPosition(guideCtaX, promptY).setVisible(true);
+        this.guideDismissLabel
+          .setPosition(guideDismissX, promptY)
+          .setVisible(true);
+        this.actionPromptLabel.setPosition(guideDismissX - 14, promptY);
+      }
+      return;
+    }
+    hideGuideControls();
+    this.actionPromptLabel.setPosition(
+      L.contentLeft + L.maxContentWidth - 18,
+      this.actionPromptLabel.y,
+    );
 
     // Planning phase — context-sensitive prompt
     if (state.activeRoutes.length === 0) {

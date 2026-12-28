@@ -755,3 +755,223 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
 
   expect(await active()).toContain("GalaxyMapScene");
 });
+
+/**
+ * Ticket 3 (ST-SPRINT) — the non-blocking Guided First Year strip and the
+ * honest Accept Contract? dialog. Both screenshots are inspected by hand
+ * before hand-off; the assertions below also prove the DOM/QA-visible state
+ * (no dead auto-buy checkbox, pool line present, modal stack depth <= 1).
+ */
+test("Ticket 3: Q2 guide strip and honest contract modal", async ({ page }) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
+
+  const waitScene = (key: string) =>
+    page.waitForFunction(
+      (k) =>
+        (window as unknown as QAWindow).__sft
+          ?.currentScene()
+          .active.includes(k) ?? false,
+      key,
+      { timeout: 120_000, polling: 200 },
+    );
+  const widgets = () =>
+    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
+  const modalStack = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as QAWindow).__sft?.modalStack().map((m) => m.key) ??
+        [],
+    );
+
+  await waitScene("MainMenuScene");
+  await page.evaluate(async () => {
+    await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
+  });
+  await waitScene("GalaxySetupScene");
+  await page.evaluate(() => {
+    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxySetupScene",
+    ) as { seed: number; nameIndex: number };
+    setup.seed = 4242;
+    setup.nameIndex = 0;
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
+  );
+  await waitScene("GalaxyMapScene");
+
+  // Skip the intro dialogue so no modal covers the guide strip.
+  for (let pass = 0; pass < 30; pass++) {
+    const progressed = await page.evaluate(() => {
+      const qa = (window as unknown as QAWindow).__sft!;
+      const list = qa.list();
+      const skip = list.find(
+        (w) => w.testId === "dialogue-skip" && w.visible && w.enabled,
+      );
+      if (skip) qa.clickIfPresent("dialogue-skip");
+      const choice = list.find(
+        (w) =>
+          ["btn-skip-intro", "btn-continue", "modal-dialogue-ok"].includes(
+            w.testId,
+          ) &&
+          w.visible &&
+          w.enabled,
+      );
+      if (choice) {
+        qa.clickIfPresent(choice.testId);
+        return true;
+      }
+      return Boolean(skip);
+    });
+    await page.waitForTimeout(200);
+    if (!progressed && (await modalStack()).length === 0) break;
+  }
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.actions.closeModal(),
+  );
+
+  // Seed Q2 state deterministically: one route, an available contract, and
+  // turn 1 so the resolver picks Q2 with the ContractsScene CTA.
+  const seeded = await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const planets = st.galaxy.planets;
+    const origin = planets[0];
+    const dest =
+      planets.find(
+        (p) => p.id !== origin?.id && p.systemId !== origin?.systemId,
+      ) ?? planets[1];
+    if (!origin || !dest || planets.length < 2) return false;
+    const types = await import("/src/data/types.ts");
+    const contract = {
+      id: "e2e-t3-contract",
+      type: types.ContractType.TradeAlliance,
+      targetEmpireId: null,
+      originPlanetId: origin.id,
+      destinationPlanetId: dest.id,
+      cargoType: types.CargoType.Food,
+      durationTurns: 4,
+      turnsRemaining: 4,
+      rewardCash: 12000,
+      rewardReputation: 5,
+      rewardResearchPoints: 2,
+      rewardTariffReduction: null,
+      depositPaid: 1000,
+      status: types.ContractStatus.Available,
+      linkedRouteId: null,
+      turnsInactive: 0,
+    };
+    mod.gameStore.setState({
+      ...st,
+      turn: 1,
+      activeRoutes: [
+        {
+          id: "e2e-t3-route",
+          originPlanetId: origin.id,
+          destinationPlanetId: dest.id,
+          distance: 1,
+          cargoType: "food",
+        },
+      ],
+      contracts: [contract],
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { updateActionPrompt(): void };
+    hud.updateActionPrompt();
+    return true;
+  });
+  expect(seeded, "the seeded galaxy has two planets").toBe(true);
+
+  await expect
+    .poll(
+      async () =>
+        (await widgets()).some(
+          (w) => w.testId === "hud-guide-cta" && w.visible,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  const guideVisible = (await widgets()).some(
+    (w) => w.testId === "hud-guide-cta" && w.visible,
+  );
+  expect(guideVisible, "Q2 objective strip is visible on the galaxy map").toBe(
+    true,
+  );
+  expect((await modalStack()).length).toBeLessThanOrEqual(1);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t3-guide-q2.png"),
+  });
+
+  // Jump into Contracts and open the Accept Contract? dialog through the
+  // HUD's own scene switcher so the persistent overlay stays alive.
+  await page.evaluate(() => {
+    const qa = window as unknown as QAWindow;
+    const hud = qa.__SFT_GAME!.scene.getScene("GameHUDScene") as {
+      switchContentScene(key: string): void;
+    };
+    hud.switchContentScene("ContractsScene");
+  });
+  await waitScene("ContractsScene");
+  await expect
+    .poll(
+      async () =>
+        (await widgets()).find(
+          (w) => w.testId === "btn-accept-contract-enter" && w.enabled,
+        )?.visible ?? false,
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.click("btn-accept-contract-enter"),
+  );
+
+  await expect
+    .poll(
+      async () =>
+        (await widgets()).some(
+          (w) => w.testId === "btn-accept" && w.visible && w.enabled,
+        ),
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  const modalLabels = (await widgets())
+    .filter((w) => w.visible)
+    .map((w) => w.label);
+  expect(
+    modalLabels.some((label) => /capacity:\s*\d+\/\d+\s*→/.test(label)),
+    "the modal shows a pool-specific capacity line",
+  ).toBe(true);
+  expect(
+    modalLabels.some((label) => label.includes("route auto-linked")),
+    "the capacity line states the route is auto-linked",
+  ).toBe(true);
+  expect(
+    modalLabels.some((label) =>
+      /Reputation|Research Pts|Galactic Slot/.test(label),
+    ),
+    "reward abbreviations are expanded",
+  ).toBe(true);
+  expect(await modalStack()).toHaveLength(1);
+
+  const bodyText = await page.evaluate(() => document.body.innerText);
+  expect(bodyText).not.toContain("Auto-buy cheapest ship if none idle");
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t3-contract-modal.png"),
+  });
+
+  for (const name of [
+    "st-sprint-t3-guide-q2.png",
+    "st-sprint-t3-contract-modal.png",
+  ]) {
+    fs.copyFileSync(
+      path.join(screenshotDir, name),
+      path.join(retainedDir, name),
+    );
+  }
+});

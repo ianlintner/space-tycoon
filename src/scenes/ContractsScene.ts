@@ -5,6 +5,7 @@ import type {
   Contract,
   ContractType as ContractTypeValue,
 } from "../data/types.ts";
+import { formatContractCapacitySummary } from "../game/contracts/contractModalSummary.ts";
 import {
   getTheme,
   colorToString,
@@ -77,8 +78,9 @@ function contractStatusLabel(c: Contract): string {
 function rewardSummary(c: Contract): string {
   const parts: string[] = [];
   if (c.rewardCash > 0) parts.push(formatCompact(c.rewardCash));
-  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} rep`);
-  if (c.rewardResearchPoints > 0) parts.push(`+${c.rewardResearchPoints} RP`);
+  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} Reputation`);
+  if (c.rewardResearchPoints > 0)
+    parts.push(`+${c.rewardResearchPoints} Research Pts`);
   if (c.type === ContractType.EmpireUnlock) parts.push("Empire Access");
   if (c.rewardTariffReduction)
     parts.push(
@@ -87,10 +89,10 @@ function rewardSummary(c: Contract): string {
   if (c.rewardSlotBonus && c.rewardSlotBonus.amount > 0) {
     const scopeLabel =
       c.rewardSlotBonus.scope === "system"
-        ? "Sys"
+        ? "System"
         : c.rewardSlotBonus.scope === "empire"
-          ? "Emp"
-          : "Gal";
+          ? "Empire"
+          : "Galactic";
     parts.push(`+${c.rewardSlotBonus.amount} ${scopeLabel} slot`);
   }
   return parts.join(" \u2022 ") || "\u2014";
@@ -564,7 +566,7 @@ export class ContractsScene extends Phaser.Scene {
     const theme = getTheme();
     const L = getLayout();
 
-    let autoBuyChecked = true;
+    const capacityLine = formatContractCapacitySummary(c, state);
 
     const layer = this.ui.openLayer({ key: "accept-contract" });
     layer.createOverlay({
@@ -602,75 +604,25 @@ export class ContractsScene extends Phaser.Scene {
             `Duration: ${c.durationTurns} turns`,
             `Deposit: ${formatCash(c.depositPaid)}`,
             `Reward: ${rewardSummary(c)}`,
+            capacityLine,
           ].join("\n"),
           {
             fontSize: `${theme.fonts.body.size}px`,
             fontFamily: theme.fonts.body.family,
             color: colorToString(theme.color.text.primary),
             lineSpacing: 4,
-            wordWrap: { width: panelW - 32 },
+            // The pool line and expanded reward labels are longer than the
+            // old abbreviations; wrap within the panel instead of clipping.
+            wordWrap: { width: panelW - 48 },
           },
         ),
       )
       .setDepth(DEPTH_MODAL);
 
-    // Checkbox \u2014 "Auto-buy cheapest ship if none idle".
-    const cbY = panelY + panelH - 88;
-    const cbSize = 16;
+    // Buttons. The dead "Auto-buy cheapest ship" checkbox is gone: ships no
+    // longer exist in the capacity-pool model.
 
-    const checkBg = layer
-      .track(
-        this.add
-          .rectangle(panelX + 16 + cbSize / 2, cbY + cbSize / 2, cbSize, cbSize)
-          .setStrokeStyle(1, theme.color.accent.primary)
-          .setFillStyle(theme.color.surface.default)
-          .setInteractive({ useHandCursor: true }),
-      )
-      .setDepth(DEPTH_MODAL);
-
-    const checkMark = layer
-      .track(
-        this.add
-          .text(panelX + 16 + cbSize / 2, cbY + cbSize / 2, "\u2713", {
-            fontSize: "13px",
-            fontFamily: theme.fonts.body.family,
-            color: colorToString(theme.color.accent.primary),
-          })
-          .setOrigin(0.5),
-      )
-      .setDepth(DEPTH_MODAL)
-      .setVisible(autoBuyChecked);
-
-    const cbLabel = layer
-      .track(
-        this.add
-          .text(
-            panelX + 16 + cbSize + 8,
-            cbY,
-            "Auto-buy cheapest ship if none idle",
-            {
-              fontSize: `${theme.fonts.body.size}px`,
-              fontFamily: theme.fonts.body.family,
-              color: colorToString(theme.color.text.primary),
-            },
-          )
-          .setInteractive({ useHandCursor: true }),
-      )
-      .setDepth(DEPTH_MODAL);
-
-    const toggleCheckbox = () => {
-      autoBuyChecked = !autoBuyChecked;
-      checkMark.setVisible(autoBuyChecked);
-      checkBg.setStrokeStyle(
-        1,
-        autoBuyChecked ? theme.color.accent.primary : theme.color.text.muted,
-      );
-    };
-    checkBg.on("pointerup", toggleCheckbox);
-    cbLabel.on("pointerup", toggleCheckbox);
-
-    // Buttons.
-    const buttonY = panelY + panelH - 52;
+    const buttonY = panelY + panelH - 48;
 
     layer
       .track(
@@ -686,11 +638,6 @@ export class ContractsScene extends Phaser.Scene {
             if (!patch) return;
 
             let nextState = { ...freshState, ...patch };
-
-            // Auto-buy/auto-assign UI removed: ships no longer exist in the
-            // capacity-pool model. Contracts auto-link to their route at
-            // accept time; capacity is drawn from the global pool.
-            void autoBuyChecked;
 
             gameStore.setState(nextState);
             this.selectedAvailableId = null;
@@ -714,7 +661,7 @@ export class ContractsScene extends Phaser.Scene {
               accentColor: empire?.color,
             });
           },
-        }),
+        }).setActive(true),
       )
       .setDepth(DEPTH_MODAL);
 
