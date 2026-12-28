@@ -163,7 +163,7 @@ export class TutorialRunner {
 
     this.callbacks.showActiveRoutes();
     this.showFinalModal(
-      `Route opened: ${opp.originName} → ${opp.destinationName} (${opp.bestCargoType}). Capacity is drawn from your global fleet pools. Hit the End Turn button to run the simulation!`,
+      `Route opened: ${opp.originName} → ${opp.destinationName} (${opp.bestCargoType}). Capacity is drawn from your global fleet pools. Your Guided First Year strip now shows the next unlocked objective in the HUD — follow it when you're ready. Hit End Turn to run the simulation!`,
     );
   }
 

@@ -2255,8 +2255,16 @@ export class GameHUDScene extends Phaser.Scene {
     const state = gameStore.getState();
     if (!state.adviser) return;
     gameStore.update({
-      adviser: { ...state.adviser, tutorialSkipped: true },
+      adviser: {
+        ...state.adviser,
+        tutorialSkipped: true,
+        tutorialComplete: true,
+      },
     });
+    // Close the Rex dialogue that hosts the "Skip intro" choice. Without
+    // this, choosing skip leaves a blocking modal on screen forever.
+    this.sceneUi.closeAll();
+    this.hideTutorialHighlight();
   }
 
   showNamedHighlight(
