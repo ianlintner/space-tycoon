@@ -407,10 +407,11 @@ test("finger-sized controls across setup, first route and two quarters", async (
       timeout: 60_000,
     })
     .toBe(1);
-  await dismiss(page, { text: "OK" }, "route created OK");
-  // Rex congratulates the player on the first route they made themselves.
+  // Rex congratulates the player on the first route they made themselves; his
+  // message sits on top of the "Route Created!" dialog, so it goes first.
   await dismiss(page, { text: "Continue  ▶" }, "dialogue Continue");
   seen.add("dialogue Continue");
+  await dismiss(page, { text: "OK" }, "route created OK");
 
   await tap(page, { startsWith: "⚓ Active Routes" });
   const routeRow = await rowAim("routeTable");
