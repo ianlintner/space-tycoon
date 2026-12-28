@@ -298,36 +298,33 @@ test("finger-sized controls across setup, first route and two quarters", async (
   await expect
     .poll(async () => await activeScenes(page), { timeout: 90_000 })
     .toContain("GameHUDScene");
+  // The next-step prompt only shows over the galaxy map, so measure it before
+  // the tutorial moves on to Routes.
+  const promptPx = () =>
+    page.evaluate(() => {
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const game = window.__SFT_GAME as any;
+      const k =
+        game.canvas.getBoundingClientRect().width / game.scale.gameSize.width;
+      const label = game.scene.getScene("GameHUDScene").actionPromptLabel;
+      return label?.visible
+        ? Math.round(parseFloat(label.style.fontSize) * label.scaleY * k)
+        : 0;
+    });
+  await expect
+    .poll(promptPx, { message: "next-step prompt CSS px", timeout: 30_000 })
+    .toBeGreaterThanOrEqual(12);
+  await measure(page, { testId: "btn-end-turn" }, "End Turn, quarter 1");
+
   // The tutorial opens a beat after the HUD; answer its two choice dialogs
-  // explicitly so End Turn being visible underneath can't end the loop early.
-  // "I'll pick one" leaves the first route to the player.
+  // explicitly. "I'll pick one" leaves the first route to the player.
   for (const choice of ["Let's go!", "I'll pick one"]) {
     await measure(page, { text: choice }, `tutorial "${choice}"`);
     await dismiss(page, { text: choice }, `tutorial "${choice}"`);
   }
-  await clearDialogs(
-    page,
-    () => present(page, { testId: "btn-end-turn" }),
-    seen,
-  );
-  await measure(page, { testId: "btn-end-turn" }, "End Turn, quarter 1");
-
-  const promptPx = await page.evaluate(() => {
-    /* eslint-disable @typescript-eslint/no-explicit-any */
-    const game = window.__SFT_GAME as any;
-    const k =
-      game.canvas.getBoundingClientRect().width / game.scale.gameSize.width;
-    const label = game.scene.getScene("GameHUDScene").actionPromptLabel;
-    return label.visible
-      ? parseFloat(label.style.fontSize) * label.scaleY * k
-      : 0;
-  });
-  expect
-    .soft(Math.round(promptPx), "next-step prompt CSS px")
-    .toBeGreaterThanOrEqual(12);
 
   // ── First route ──
-  await page.evaluate(() => window.__sft!.goToScene("RoutesScene"));
+  // The tutorial opened Routes itself; restarting scenes here would drop it.
   await expect
     .poll(async () => await activeScenes(page), { timeout: 90_000 })
     .toContain("RoutesScene");
