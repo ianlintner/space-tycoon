@@ -512,12 +512,51 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
   type AdviserSample = Awaited<ReturnType<typeof adviser>>;
   /**
+   * Tap Rex's panel body: the same pointerdown a player uses to finish the
+   * typewriter immediately. The per-character TimerEvent fires at most once
+   * per frame, so on software-GL CI a 246-char taunt needs ~246 rendered
+   * frames and can outrun any wall-clock poll; the tap makes completion
+   * deterministic without depending on frame rate.
+   */
+  const skipRexTypewriter = async () => {
+    const point = await page.evaluate(() => {
+      const game = (window as unknown as QAWindow).__SFT_GAME!;
+      const hud = game.scene.getScene("GameHUDScene") as unknown as {
+        adviserPanel: {
+          hitZone?: {
+            getBounds(): { centerX: number; centerY: number };
+            active: boolean;
+          } | null;
+        };
+      };
+      const zone = hud.adviserPanel.hitZone;
+      if (!zone || !zone.active) return null;
+      const b = zone.getBounds();
+      const canvas = (
+        game as unknown as { canvas: HTMLCanvasElement }
+      ).canvas.getBoundingClientRect();
+      const scale = (
+        game as unknown as { scale: { gameSize: { width: number } } }
+      ).scale.gameSize;
+      const k = canvas.width / scale.width;
+      return {
+        x: canvas.left + b.centerX * k,
+        y: canvas.top + b.centerY * k,
+      };
+    });
+    if (!point) return false;
+    await page.mouse.click(point.x, point.y);
+    return true;
+  };
+  /**
    * Wait until Rex's visible message has finished typing, then check from the
    * same sample that the whole wrapped text fits inside his panel.
    *
    * The first call (right after showSingle) waits for the exact taunt: the
    * typewriter goes through partial strings ("Ri...") that are NOT finished,
-   * so accepting them raced the later text check on software-GL CI.
+   * so accepting them raced the later text check on software-GL CI. A body
+   * tap finishes a still-typing message deterministically (the same pointer
+   * path a player uses), so the poll never depends on frame-paced ticks.
    *
    * The second call runs after Continue → map → clearDialogues(), where the
    * drawer may be showing a different rival message, an empty cleared label,
@@ -540,6 +579,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       .poll(
         async () => {
           last = await adviser();
+          if (finished(last)) return true;
+          // Finish a mid-typewriter message the same way a player would
+          // instead of waiting on frame-paced TimerEvent ticks.
+          if (mode === "taunt" && last.drawerOpen) await skipRexTypewriter();
           return finished(last);
         },
         {
@@ -807,15 +850,37 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
 
   // The Rex intro modal opens asynchronously after the first menu click, so
   // wait for it before dismissing; an early poll sees an empty widget list.
-  await expect
-    .poll(
-      async () =>
-        (await widgets()).some(
-          (w) => w.testId === "btn-skip-intro" && w.visible && w.enabled,
-        ),
-      { timeout: 60_000 },
-    )
-    .toBe(true);
+  // Its choice buttons ("Let's go!" / "Skip intro") stay hidden until the
+  // typewriter finishes — on software-GL CI that can outrun a 60s poll — so
+  // press the `dialogue-skip` hook (the same hit zone a player taps to finish
+  // the text) to reveal them, then click the now-visible Skip intro button.
+  const dismissIntro = async () => {
+    await expect
+      .poll(
+        async () => {
+          const list = await widgets();
+          const hook = list.find(
+            (w) => w.testId === "dialogue-skip" && w.visible && w.enabled,
+          );
+          if (hook) {
+            await page.evaluate(() =>
+              (window as unknown as QAWindow).__sft!.clickIfPresent(
+                "dialogue-skip",
+              ),
+            );
+          }
+          return list.some(
+            (w) => w.testId === "btn-skip-intro" && w.visible && w.enabled,
+          );
+        },
+        { timeout: 90_000, intervals: [250] },
+      )
+      .toBe(true);
+    await page.evaluate(() =>
+      (window as unknown as QAWindow).__sft!.clickIfPresent("btn-skip-intro"),
+    );
+  };
+  await dismissIntro();
   for (let pass = 0; pass < 20; pass++) {
     const done = await page.evaluate(() => {
       const qa = (window as unknown as QAWindow).__sft!;
