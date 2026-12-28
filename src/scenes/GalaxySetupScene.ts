@@ -599,7 +599,11 @@ export class GalaxySetupScene extends Phaser.Scene {
 
     // Company row — static field labels reposition only.
     this.companyFieldLabel.setPosition(rightX, rowY + 8);
-    this.nameLabel.setPosition(fieldX, rowY + 8);
+    // "Company:" is wider than the label column on a phone.
+    this.nameLabel.setPosition(
+      Math.max(fieldX, rightX + this.companyFieldLabel.width + 8),
+      rowY + 8,
+    );
     this.positionNameHitZone();
     rowY += rowH;
 
