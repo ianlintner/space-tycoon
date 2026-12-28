@@ -298,9 +298,13 @@ test("finger-sized controls across setup, first route and two quarters", async (
   await expect
     .poll(async () => await activeScenes(page), { timeout: 90_000 })
     .toContain("GameHUDScene");
-  // The tutorial opens a beat after the HUD; wait for it so End Turn being
-  // visible underneath can't end the dialog loop early.
-  await settle(page, { text: "Continue  ▶" });
+  // The tutorial opens a beat after the HUD; answer its two choice dialogs
+  // explicitly so End Turn being visible underneath can't end the loop early.
+  // "I'll pick one" leaves the first route to the player.
+  for (const choice of ["Let's go!", "I'll pick one"]) {
+    await measure(page, { text: choice }, `tutorial "${choice}"`);
+    await dismiss(page, { text: choice }, `tutorial "${choice}"`);
+  }
   await clearDialogs(
     page,
     () => present(page, { testId: "btn-end-turn" }),
@@ -407,6 +411,9 @@ test("finger-sized controls across setup, first route and two quarters", async (
     })
     .toBe(1);
   await dismiss(page, { text: "OK" }, "route created OK");
+  // Rex congratulates the player on the first route they made themselves.
+  await dismiss(page, { text: "Continue  ▶" }, "dialogue Continue");
+  seen.add("dialogue Continue");
 
   await tap(page, { startsWith: "⚓ Active Routes" });
   const routeRow = await rowAim("routeTable");
