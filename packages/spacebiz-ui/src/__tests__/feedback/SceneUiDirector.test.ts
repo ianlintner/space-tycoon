@@ -193,6 +193,30 @@ describe("SceneUiDirector", () => {
     dir.destroy();
   });
 
+  it("closeLayer(key) keeps a same-key replacement opened from onDestroy tracked", () => {
+    const dir = new SceneUiDirector(scene as never);
+    const first = dir.openLayer({ key: "communication" });
+    let replacement: ReturnType<SceneUiDirector["openLayer"]> | undefined;
+    first.onDestroy(() => {
+      replacement = dir.openLayer({ key: "communication" });
+    });
+    expect(dir.closeLayer("communication")).toBe(true);
+    expect(replacement).toBeDefined();
+    expect(
+      (replacement as unknown as { isDestroyed: boolean }).isDestroyed,
+    ).toBe(false);
+    // The replacement must stay visible to QA and to other callers, and a
+    // second closeLayer must target it rather than a stale deleted slot.
+    expect(
+      listOpenUiLayers().some((entry) => entry.key === "communication"),
+    ).toBe(true);
+    expect(dir.closeLayer("communication")).toBe(true);
+    expect(
+      (replacement as unknown as { isDestroyed: boolean }).isDestroyed,
+    ).toBe(true);
+    dir.destroy();
+  });
+
   it("describes a tutorial layer's target scene for QA context checks", () => {
     const dir = new SceneUiDirector(scene as never);
     dir.openLayer({ key: "communication", targetScene: "RoutesScene" });

@@ -75,6 +75,11 @@ function contractStatusLabel(c: Contract): string {
   return c.status;
 }
 
+/**
+ * Full reward string for the multi-line Accept Contract? modal and the
+ * adviser-style details panels. Abbreviations from the old modal are spelled
+ * out ("Reputation", "Research Pts", "Galactic Slot").
+ */
 function rewardSummary(c: Contract): string {
   const parts: string[] = [];
   if (c.rewardCash > 0) parts.push(formatCompact(c.rewardCash));
@@ -93,6 +98,35 @@ function rewardSummary(c: Contract): string {
         : c.rewardSlotBonus.scope === "empire"
           ? "Empire"
           : "Galactic";
+    parts.push(`+${c.rewardSlotBonus.amount} ${scopeLabel} slot`);
+  }
+  return parts.join(" \u2022 ") || "\u2014";
+}
+
+/**
+ * Single-line reward string for the Reward columns of both tables. DataTable
+ * cells render with `maxLines: 1`, so the expanded modal formatter would clip
+ * the tail ("Galactic slot", tariff reduction). This compact form keeps every
+ * component on one line; the full spelling is shown when a row is selected
+ * (portrait details panel) and in the Accept Contract? modal.
+ */
+function rewardTableSummary(c: Contract): string {
+  const parts: string[] = [];
+  if (c.rewardCash > 0) parts.push(formatCompact(c.rewardCash));
+  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} Rep`);
+  if (c.rewardResearchPoints > 0) parts.push(`+${c.rewardResearchPoints} RP`);
+  if (c.type === ContractType.EmpireUnlock) parts.push("Empire");
+  if (c.rewardTariffReduction)
+    parts.push(
+      `-${(c.rewardTariffReduction.reduction * 100).toFixed(0)}% tariff`,
+    );
+  if (c.rewardSlotBonus && c.rewardSlotBonus.amount > 0) {
+    const scopeLabel =
+      c.rewardSlotBonus.scope === "system"
+        ? "Sys"
+        : c.rewardSlotBonus.scope === "empire"
+          ? "Emp"
+          : "Gal";
     parts.push(`+${c.rewardSlotBonus.amount} ${scopeLabel} slot`);
   }
   return parts.join(" \u2022 ") || "\u2014";
@@ -457,7 +491,7 @@ export class ContractsScene extends Phaser.Scene {
         cargo: c.cargoType,
         duration: c.durationTurns,
         deposit: c.depositPaid,
-        reward: rewardSummary(c),
+        reward: rewardTableSummary(c),
       };
     });
     this.availableTable.setRows(rows);
@@ -709,7 +743,7 @@ export class ContractsScene extends Phaser.Scene {
         cargo: c.cargoType,
         turnsLeft: c.turnsRemaining,
         status: contractStatusLabel(c),
-        reward: rewardSummary(c),
+        reward: rewardTableSummary(c),
       };
     });
     this.activeTable.setRows(rows);

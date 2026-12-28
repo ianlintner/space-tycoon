@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  ACTION_PROMPT_CHIP_WIDTH,
   guidePromptGeometry,
   isLiveHudLabel,
   shouldShowActionPrompt,
@@ -79,6 +80,38 @@ describe("guidePromptGeometry", () => {
     expect(g.labelX - g.labelWidth).toBeGreaterThanOrEqual(20 + 8);
   });
 
+  it("wraps the label inside the fixed-width chip, never past its left edge", () => {
+    // Regression: the label used to be given the full content width (~1008px)
+    // as its wrap width while the chip is only 360px wide, so a long objective
+    // spilled left of the chip. The wrap width must fit between the chip's
+    // left edge and the dismiss control slot.
+    const contentLeft = 20;
+    const g = guidePromptGeometry(contentLeft, 900, 100, true);
+    const chipLeft = g.promptRight - ACTION_PROMPT_CHIP_WIDTH;
+    expect(g.labelX - g.labelWidth).toBeGreaterThanOrEqual(chipLeft + 8);
+    expect(g.labelX + 6).toBeLessThanOrEqual(g.dismissX - g.buttonSize / 2);
+    // ...and the wrap width is meaningfully narrower than the whole chip.
+    expect(g.labelWidth).toBeLessThan(ACTION_PROMPT_CHIP_WIDTH - 40);
+  });
+
+  it("gives the CTA and dismiss controls finger-sized slots on phones", () => {
+    // 44 CSS px at the 750×342 reference phone is ~58 virtual px.
+    const phoneButton = 58;
+    const g = guidePromptGeometry(20, 900, 100, true, phoneButton);
+    expect(g.buttonSize).toBe(phoneButton);
+    // Each control's centre sits inside its own slot, both fully inside the
+    // chip's right edge, and the two slots do not overlap.
+    expect(g.ctaX + phoneButton / 2).toBeLessThanOrEqual(g.promptRight);
+    expect(g.dismissX + phoneButton / 2).toBeLessThanOrEqual(
+      g.ctaX - phoneButton / 2,
+    );
+    expect(g.labelX).toBeLessThanOrEqual(g.dismissX - phoneButton / 2);
+    // A phone-sized control slot must not push the label out of the chip.
+    expect(g.labelX - g.labelWidth).toBeGreaterThanOrEqual(
+      g.promptRight - ACTION_PROMPT_CHIP_WIDTH + 8,
+    );
+  });
+
   it("follows a viewport resize instead of retaining the old right edge", () => {
     const before = guidePromptGeometry(20, 900, 100, true);
     const after = guidePromptGeometry(10, 600, 80, true);
@@ -92,6 +125,6 @@ describe("guidePromptGeometry", () => {
   it("falls back to the plain chip geometry when the guide is hidden", () => {
     const g = guidePromptGeometry(20, 900, 100, false);
     expect(g.labelX).toBe(g.promptRight - 10);
-    expect(g.labelWidth).toBe(340);
+    expect(g.labelWidth).toBe(ACTION_PROMPT_CHIP_WIDTH - 20);
   });
 });

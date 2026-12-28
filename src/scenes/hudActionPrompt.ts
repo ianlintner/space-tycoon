@@ -31,15 +31,37 @@ export function isQuarterReviewScene(sceneKey: string): boolean {
 }
 
 /**
+ * Width of the action-prompt chip in virtual pixels. It is a fixed-size
+ * right-edge chip: the guide label wraps inside the space the CTA/dismiss
+ * controls leave, never against the full content width.
+ */
+export const ACTION_PROMPT_CHIP_WIDTH = 360;
+
+/**
+ * Horizontal room reserved on the right of the chip for the guide controls
+ * (`Go →` and `×`). Both are centred on a finger-sized hit zone (at least
+ * 44 CSS px on phones), so the reserved gap is derived from the touch target
+ * instead of a hard-coded 13px text width.
+ */
+function guideControlSlot(buttonSize: number): number {
+  return Math.max(buttonSize, 44);
+}
+
+/**
  * Right-anchored geometry for the action-prompt chip and the Guided First Year
  * CTA/dismiss controls. Kept pure so resize regressions can be unit tested;
  * the HUD applies these numbers in both create/relayout and updateActionPrompt.
+ *
+ * `buttonSize` is the finger-sized hit zone for the CTA/dismiss controls
+ * (`touchSize(...)` in TouchTarget.ts: 44 CSS px on phones, the raw glyph box
+ * on desktop).
  */
 export function guidePromptGeometry(
   contentLeft: number,
   maxContentWidth: number,
   contentTop: number,
   guideActive: boolean,
+  buttonSize = 16,
 ): {
   promptRight: number;
   promptY: number;
@@ -47,6 +69,7 @@ export function guidePromptGeometry(
   labelWidth: number;
   ctaX: number;
   dismissX: number;
+  buttonSize: number;
 } {
   const promptRight = contentLeft + maxContentWidth - 8;
   const promptY = contentTop + 60;
@@ -55,21 +78,33 @@ export function guidePromptGeometry(
       promptRight,
       promptY,
       labelX: promptRight - 10,
-      labelWidth: 340,
+      labelWidth: ACTION_PROMPT_CHIP_WIDTH - 20,
       ctaX: promptRight - 26,
       dismissX: promptRight - 78,
+      buttonSize,
     };
   }
-  const labelRight = promptRight - 10;
-  const ctaX = labelRight - 16;
-  const dismissX = ctaX - 52;
+  const padding = 8;
+  const chipLeft = promptRight - ACTION_PROMPT_CHIP_WIDTH;
+  const slot = guideControlSlot(buttonSize);
+  // Controls are centred inside fixed-width slots at the chip's right edge in
+  // left-to-right order label | × | CTA: the primary CTA hugs the right
+  // padding and the dismiss sits one slot to its left.
+  const ctaX = promptRight - padding - slot / 2;
+  const dismissX = ctaX - slot;
+  // The label is right-origin and ends before the dismiss slot; its wrap
+  // width is exactly what is left of the chip to the left of the controls.
+  const labelRight = dismissX - slot / 2 - 6;
+  const labelX = labelRight;
+  const labelWidth = Math.max(120, labelRight - (chipLeft + padding));
   return {
     promptRight,
     promptY,
-    labelX: dismissX - 14,
-    labelWidth: Math.max(120, dismissX - 14 - (contentLeft + 8)),
+    labelX,
+    labelWidth,
     ctaX,
     dismissX,
+    buttonSize,
   };
 }
 

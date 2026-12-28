@@ -5,6 +5,7 @@ import {
   Modal,
   getTheme,
   getLayout,
+  touchSize,
   Tooltip,
   FloatingText,
   AdviserPanel,
@@ -58,6 +59,7 @@ import type { SfxKey } from "../audio/AudioDirector.ts";
 import type { DialogueRequest } from "../data/types.ts";
 import type { RoutesScene } from "./RoutesScene.ts";
 import {
+  ACTION_PROMPT_CHIP_WIDTH,
   isLiveHudLabel,
   isLiveHudSceneStatus,
   isQuarterReviewScene,
@@ -188,6 +190,9 @@ export class GameHUDScene extends Phaser.Scene {
   private firstYearStep: FirstYearStep | null = null;
   private guideCtaLabel?: Phaser.GameObjects.Text;
   private guideDismissLabel?: Phaser.GameObjects.Text;
+  private guideCtaZone?: Phaser.GameObjects.Zone;
+  private guideDismissZone?: Phaser.GameObjects.Zone;
+  private guideButtonSize = 28;
   private routeSlotLabel!: Label;
   private researchLabel!: Label;
   private statusChipBg!: Phaser.GameObjects.Rectangle;
@@ -827,12 +832,16 @@ export class GameHUDScene extends Phaser.Scene {
     // Guided First Year strip: lives in the same non-blocking chip as the
     // action prompt. The CTA jumps to the unlocked target scene; × dismisses
     // the guide for the rest of the session. No modal is ever opened here.
+    // Each control is a text glyph centred on an invisible finger-sized hit
+    // zone (44 CSS px on phones via touchSize) instead of a raw 13px text
+    // hit area, so both are comfortably tappable on a phone.
     const guideTheme = getTheme();
-    const makeGuideText = (
+    const guideButtonSize = touchSize(28);
+    const makeGuideControl = (
       text: string,
       color: number,
       onTap: () => void,
-    ): Phaser.GameObjects.Text => {
+    ): { zone: Phaser.GameObjects.Zone; label: Phaser.GameObjects.Text } => {
       const label = this.add
         .text(0, promptY, text, {
           fontSize: `${guideTheme.fonts.caption.size}px`,
@@ -840,42 +849,68 @@ export class GameHUDScene extends Phaser.Scene {
           color: colorToString(color),
         })
         .setOrigin(0.5)
+        .setDepth(26)
+        .setVisible(false);
+      const zone = this.add
+        .zone(0, promptY, guideButtonSize, guideButtonSize)
+        .setOrigin(0.5)
         .setDepth(25)
         .setInteractive({ useHandCursor: true })
         .setVisible(false);
-      label.on("pointerup", onTap);
-      return label;
+      zone.on("pointerup", onTap);
+      return { zone, label };
     };
-    this.guideCtaLabel = makeGuideText("Go →", guideTheme.colors.accent, () => {
+    const cta = makeGuideControl("Go →", guideTheme.colors.accent, () => {
       if (this.firstYearStep && this.isHudUiLive()) {
         this.switchContentScene(this.firstYearStep.targetScene);
       }
     });
-    this.guideDismissLabel = makeGuideText(
-      "×",
-      guideTheme.colors.textDim,
-      () => {
-        this.guideDismissed = true;
-        this.updateActionPrompt();
-      },
-    );
+    this.guideCtaLabel = cta.label;
+    this.guideCtaZone = cta.zone;
+    const dismiss = makeGuideControl("×", guideTheme.colors.textDim, () => {
+      this.guideDismissed = true;
+      this.updateActionPrompt();
+    });
+    this.guideDismissLabel = dismiss.label;
+    this.guideDismissZone = dismiss.zone;
+    this.guideButtonSize = guideButtonSize;
     registerWidget({
       testId: "hud-guide-cta",
       kind: "button",
       label: "Go to objective",
       scene: this,
-      invoke: () => this.guideCtaLabel?.emit("pointerup"),
+      invoke: () => this.guideCtaZone?.emit("pointerup"),
       isEnabled: () => Boolean(this.firstYearStep) && this.isHudUiLive(),
-      isVisible: () => Boolean(this.guideCtaLabel?.visible),
+      isVisible: () => Boolean(this.guideCtaZone?.visible),
+      getBounds: () => {
+        const zone = this.guideCtaZone;
+        const size = this.guideButtonSize;
+        return {
+          x: (zone?.x ?? 0) - size / 2,
+          y: (zone?.y ?? 0) - size / 2,
+          width: size,
+          height: size,
+        };
+      },
     });
     registerWidget({
       testId: "hud-guide-dismiss",
       kind: "button",
       label: "Dismiss guided first year",
       scene: this,
-      invoke: () => this.guideDismissLabel?.emit("pointerup"),
-      isEnabled: () => Boolean(this.guideDismissLabel?.visible),
-      isVisible: () => Boolean(this.guideDismissLabel?.visible),
+      invoke: () => this.guideDismissZone?.emit("pointerup"),
+      isEnabled: () => Boolean(this.guideDismissZone?.visible),
+      isVisible: () => Boolean(this.guideDismissZone?.visible),
+      getBounds: () => {
+        const zone = this.guideDismissZone;
+        const size = this.guideButtonSize;
+        return {
+          x: (zone?.x ?? 0) - size / 2,
+          y: (zone?.y ?? 0) - size / 2,
+          width: size,
+          height: size,
+        };
+      },
     });
 
     // Route slot indicator (bottom bar, to the left of the end turn area).
@@ -2405,13 +2440,20 @@ export class GameHUDScene extends Phaser.Scene {
       L.maxContentWidth,
       L.contentTop,
       guideActive,
+      this.guideButtonSize,
     );
-    this.actionPromptBg.setPosition(g.promptRight, g.promptY).setSize(360, 28);
+    this.actionPromptBg
+      .setPosition(g.promptRight, g.promptY)
+      .setSize(ACTION_PROMPT_CHIP_WIDTH, 28);
     this.guideCtaLabel?.setPosition(g.ctaX, g.promptY);
     this.guideDismissLabel?.setPosition(g.dismissX, g.promptY);
+    this.guideCtaZone?.setPosition(g.ctaX, g.promptY);
+    this.guideDismissZone?.setPosition(g.dismissX, g.promptY);
     if (!guideActive) {
       this.guideCtaLabel?.setVisible(false);
       this.guideDismissLabel?.setVisible(false);
+      this.guideCtaZone?.setVisible(false);
+      this.guideDismissZone?.setVisible(false);
     }
     this.actionPromptLabel
       .setPosition(g.labelX, g.promptY)
@@ -2426,7 +2468,7 @@ export class GameHUDScene extends Phaser.Scene {
   private syncActionPromptChip(): void {
     if (!this.isHudUiLive()) return;
     const h = Math.max(28, Math.ceil(this.actionPromptLabel.height) + 8);
-    this.actionPromptBg.setSize(360, h);
+    this.actionPromptBg.setSize(ACTION_PROMPT_CHIP_WIDTH, h);
     this.actionPromptLabel.setSize(
       Math.max(120, this.actionPromptLabel.width),
       h - 8,
@@ -2441,6 +2483,8 @@ export class GameHUDScene extends Phaser.Scene {
     const hideGuideControls = (): void => {
       this.guideCtaLabel?.setVisible(false);
       this.guideDismissLabel?.setVisible(false);
+      this.guideCtaZone?.setVisible(false);
+      this.guideDismissZone?.setVisible(false);
     };
 
     // The prompt lives in the persistent HUD overlay. Only the galaxy map in
@@ -2476,9 +2520,13 @@ export class GameHUDScene extends Phaser.Scene {
         this.layoutPromptChip(/* guideActive */ true);
         this.guideCtaLabel.setVisible(true);
         this.guideDismissLabel.setVisible(true);
+        this.guideCtaZone?.setVisible(true);
+        this.guideDismissZone?.setVisible(true);
       }
-      // Long objective text can wrap on phone layouts; grow the chip so the
-      // wrapped line is never clipped (keeps the 28px floor otherwise).
+      // `setText()` re-lays out the label against its last wrap width, so the
+      // chip height must be re-synced after the new objective text. Keep the
+      // wrap width fixed by the guide geometry so the objective can never
+      // spill to the left of the chip.
       this.syncActionPromptChip();
       return;
     }

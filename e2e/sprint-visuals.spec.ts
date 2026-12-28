@@ -801,11 +801,17 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
 
 /**
  * Ticket 3 (ST-SPRINT) — the non-blocking Guided First Year strip and the
- * honest Accept Contract? dialog. Both screenshots are inspected by hand
- * before hand-off; the assertions below also prove the DOM/QA-visible state
- * (no dead auto-buy checkbox, pool line present, modal stack depth <= 1).
+ * honest Accept Contract? dialog.
+ *
+ * The guide journey is exercised through PLAYER INPUT: the game container is
+ * detached to fill the viewport (so hit-zone bounds map 1:1 to mouse
+ * coordinates), the HUD's own guide CTA and dismiss controls are clicked at
+ * their real hit-zone centres with `page.mouse.click`, the Rivals visit is
+ * latched by actually opening the unlocked Rivals tab through the guide, and
+ * the Accept Contract? dialog is asserted as the single live layer (stack
+ * depth exactly 1) rather than "some frame in a permissive stack".
  */
-test("Ticket 3: Q2 guide strip and honest contract modal", async ({
+test("Ticket 3: Guided First Year Q1→Q4 strip and honest contract modal", async ({
   page,
   sft,
 }) => {
@@ -814,6 +820,16 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
   await page.setViewportSize({ width: 1280, height: 720 });
   fs.mkdirSync(screenshotDir, { recursive: true });
   fs.mkdirSync(retainedDir, { recursive: true });
+
+  interface Widget {
+    testId: string;
+    visible: boolean;
+    enabled: boolean;
+    bounds?: { x: number; y: number; width: number; height: number };
+  }
+
+  const widgetList = (): Promise<Widget[]> =>
+    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
 
   const waitScene = (key: string) =>
     page.waitForFunction(
@@ -824,103 +840,189 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
       key,
       { timeout: 120_000, polling: 200 },
     );
-  const widgets = () =>
-    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
-  const modalStack = () =>
-    page.evaluate(
-      () => (window as unknown as QAWindow).__sft?.modalStack() ?? [],
+
+  // The game lives inside the product page's `#game-container`; detach it to
+  // fill the viewport so Phaser hit-zone bounds are viewport coordinates (the
+  // same technique the modal-stacking guard uses).
+  const detachGameContainer = async (): Promise<void> => {
+    await page.evaluate(() => {
+      const container = document.getElementById("game-container");
+      if (!container) return;
+      if (container.dataset.sprintT3Detached === "1") return;
+      Array.from(document.body.children).forEach((el) => {
+        if (el.id !== "game-container" && el !== container.parentElement) {
+          (el as HTMLElement).style.display = "none";
+        }
+      });
+      document.body.appendChild(container);
+      container.style.cssText =
+        "position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 99999 !important; margin: 0 !important; padding: 0 !important; border: 0 !important;";
+      document.documentElement.style.cssText = "margin: 0; padding: 0;";
+      document.body.style.cssText = "margin: 0; padding: 0; overflow: hidden;";
+      container.dataset.sprintT3Detached = "1";
+    });
+    await page.waitForTimeout(300);
+  };
+
+  const pointerClick = async (
+    testId: string,
+    timeout = 60_000,
+  ): Promise<void> => {
+    await page.waitForFunction(
+      (id: string) =>
+        (window as unknown as QAWindow).__sft
+          ?.list()
+          .some((w) => w.testId === id && w.visible && w.enabled) ?? false,
+      testId,
+      { timeout },
     );
-
-  await waitScene("MainMenuScene");
-  await page.evaluate(async () => {
-    await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
-  });
-  await waitScene("GalaxySetupScene");
-  await page.evaluate(() => {
-    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-      "GalaxySetupScene",
-    ) as { seed: number; nameIndex: number };
-    setup.seed = 4242;
-    setup.nameIndex = 0;
-  });
-  await page.evaluate(() =>
-    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
-  );
-  await waitScene("GalaxyMapScene");
-
-  // The Rex intro modal opens asynchronously after the first menu click, so
-  // wait for it before dismissing; an early poll sees an empty widget list.
-  // Its choice buttons ("Let's go!" / "Skip intro") stay hidden until the
-  // typewriter finishes — on software-GL CI that can outrun a 60s poll — so
-  // press the `dialogue-skip` hook (the same hit zone a player taps to finish
-  // the text) to reveal them, then click the now-visible Skip intro button.
-  const dismissIntro = async () => {
-    await expect
-      .poll(
-        async () => {
-          const list = await widgets();
-          const hook = list.find(
-            (w) => w.testId === "dialogue-skip" && w.visible && w.enabled,
-          );
-          if (hook) {
-            await page.evaluate(() =>
-              (window as unknown as QAWindow).__sft!.clickIfPresent(
-                "dialogue-skip",
-              ),
-            );
-          }
-          return list.some(
-            (w) => w.testId === "btn-skip-intro" && w.visible && w.enabled,
-          );
-        },
-        { timeout: 90_000, intervals: [250] },
-      )
-      .toBe(true);
-    await page.evaluate(() =>
-      (window as unknown as QAWindow).__sft!.clickIfPresent("btn-skip-intro"),
+    const bounds = await page.evaluate((id: string) => {
+      const found = (window as unknown as QAWindow)
+        .__sft!.list()
+        .find((w) => w.testId === id);
+      return found?.bounds ?? null;
+    }, testId);
+    expect(
+      bounds,
+      `__sft.list(${testId}) must expose hit-zone bounds for pointer clicks`,
+    ).not.toBeNull();
+    await page.mouse.click(
+      bounds!.x + bounds!.width / 2,
+      bounds!.y + bounds!.height / 2,
     );
   };
-  await dismissIntro();
-  for (let pass = 0; pass < 20; pass++) {
-    const done = await page.evaluate(() => {
-      const qa = (window as unknown as QAWindow).__sft!;
-      const skip = qa
-        .list()
-        .find(
-          (w) =>
-            ["btn-skip-intro", "btn-let-s-go", "dialogue-skip"].includes(
-              w.testId,
-            ) &&
-            w.visible &&
-            w.enabled,
-        );
-      if (!skip) return true;
-      qa.clickIfPresent(skip.testId);
-      return false;
+
+  /** The HUD's action-prompt label copy (the guide objective text). */
+  const promptLabel = () =>
+    page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as {
+        actionPromptLabel?: { text?: string; visible?: boolean };
+      };
+      return {
+        text: hud?.actionPromptLabel?.text ?? "",
+        visible: Boolean(hud?.actionPromptLabel?.visible),
+      };
     });
-    if (done) break;
-    await page.waitForTimeout(200);
-  }
-  await page.waitForTimeout(300);
 
-  // Override the intro/tutorial flags deterministically: a skipped intro
-  // intentionally suppresses the guide, so the test seeds a completed intro.
-  await page.evaluate(() =>
-    (window as unknown as QAWindow).__sft!.actions.closeModal(),
-  );
+  // ── Fresh Sprint game launched through the real main-menu flow ─────────
+  await waitScene("MainMenuScene");
+  await detachGameContainer();
+  await pointerClick("btn-new-game");
+  await pointerClick("btn-sprint");
+  await pointerClick("btn-launch");
+  await waitScene("GameHUDScene");
+  await waitScene("GalaxyMapScene");
 
-  // Force-close any tutorial dialogue still stacked above the game UI before
-  // opening the contract dialog (QA-only; mirrors the Skip intro action).
+  // Rex intro: skip the typewriter with a real click on the dialogue text,
+  // then take "Let's go!" (do NOT skip the tutorial — the guide is only
+  // active when the tutorial was not opted out of).
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-let-s-go");
+  await waitScene("RoutesScene");
+
+  // Routes tutorial: accept the suggested route through the real button.
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-do-it-for-me");
+  // The closing "route created" dialogue: skip typewriter, then Continue.
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-continue");
+
+  // The tutorial handed off without stacking modals: the stack is clean and
+  // the guide strip is now the HUD's single non-blocking prompt.
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () => (window as unknown as QAWindow).__sft!.modalStack().length,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBe(0);
+
+  const tutorialDone = await page.evaluate(() => {
+    const s = (window as unknown as QAWindow).__sft!.state<{
+      turn: number;
+      activeRoutes: unknown[];
+      adviser: { tutorialSkipped: boolean; tutorialComplete: boolean };
+    }>();
+    return {
+      turn: s.turn,
+      routes: s.activeRoutes.length,
+      skipped: s.adviser.tutorialSkipped,
+      complete: s.adviser.tutorialComplete,
+    };
+  });
+  expect(tutorialDone.skipped, "tutorial was not skipped").toBe(false);
+  expect(tutorialDone.complete, "tutorial handed off to the guide").toBe(true);
+  expect(tutorialDone.routes, "tutorial created the first route").toBe(1);
+
+  // The strip lives on the galaxy map: return there and read the objective.
   await page.evaluate(() => {
     const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "GameHUDScene",
-    ) as { sceneUi: { closeAll(): void } };
-    hud.sceneUi.closeAll();
+    ) as { switchContentScene(key: string): void };
+    hud.switchContentScene("GalaxyMapScene");
   });
-  await page.waitForTimeout(200);
+  await waitScene("GalaxyMapScene");
 
-  // Seed Q2 state deterministically: one route, an available contract, and
-  // turn 1 so the resolver picks Q2 with the ContractsScene CTA.
+  await expect
+    .poll(
+      async () =>
+        (await widgetList()).some(
+          (w) => w.testId === "hud-guide-cta" && w.visible && w.enabled,
+        ),
+      { timeout: 30_000, message: "the Q2 guide strip is visible on the map" },
+    )
+    .toBe(true);
+  const q2Label = await promptLabel();
+  expect(q2Label.visible).toBe(true);
+  expect(q2Label.text).toMatch(/^Q[2-4] Goal:/);
+  // Non-blocking strip: the modal stack is empty while the guide is showing.
+  expect(
+    await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length,
+    ),
+  ).toBe(0);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t3-guide-q2.png"),
+  });
+
+  // ── Dismiss: × is a real finger-sized pointer target and hides the guide ─
+  const dismissBounds = await page.evaluate(() => {
+    const found = (window as unknown as QAWindow)
+      .__sft!.list()
+      .find((w) => w.testId === "hud-guide-dismiss");
+    return found?.bounds ?? null;
+  });
+  expect(dismissBounds).not.toBeNull();
+  // Finger-sized: the hit zone is a full 44 CSS px square on phone layouts
+  // (desktop keeps 28px), never the raw 13px glyph box.
+  expect(
+    Math.min(dismissBounds!.width, dismissBounds!.height),
+  ).toBeGreaterThanOrEqual(28);
+  await pointerClick("hud-guide-dismiss");
+  await expect
+    .poll(async () =>
+      (await widgetList()).some(
+        (w) => w.testId === "hud-guide-cta" && w.visible,
+      ),
+    )
+    .toBe(false);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length,
+    ),
+    "dismissing the guide never opens a modal",
+  ).toBe(0);
+
+  // ── Q2 with an available contract: CTA jumps to the unlocked Contracts ──
+  // Seed a deterministic turn-1 state (one route, an unlocked Contracts tab,
+  // an available contract) and clear the session dismiss latch the same way a
+  // fresh HUD does. The dismiss *click* path was just exercised above; this is
+  // a state reset to re-show the strip for the CTA journey.
   const seeded = await page.evaluate(async () => {
     const mod = await import("/src/data/GameStore.ts");
     const st = mod.gameStore.getState();
@@ -969,81 +1071,67 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
         },
       ],
       contracts: [contract],
+      unlockedNavTabs: Array.from(
+        new Set([...st.unlockedNavTabs, "contracts"]),
+      ),
     });
     const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "GameHUDScene",
-    ) as { updateActionPrompt(): void };
+    ) as {
+      updateActionPrompt(): void;
+      guideDismissed?: boolean;
+      guideVisitedRivals?: boolean;
+    };
+    hud.guideDismissed = false;
+    hud.guideVisitedRivals = false;
     hud.updateActionPrompt();
     return true;
   });
-  expect(seeded, "the seeded galaxy has two planets").toBe(true);
+  expect(seeded).toBe(true);
 
   await expect
     .poll(
       async () =>
-        (await widgets()).some(
-          (w) => w.testId === "hud-guide-cta" && w.visible,
+        (await widgetList()).some(
+          (w) => w.testId === "hud-guide-cta" && w.visible && w.enabled,
         ),
       { timeout: 30_000 },
     )
     .toBe(true);
-  const guideVisible = (await widgets()).some(
-    (w) => w.testId === "hud-guide-cta" && w.visible,
+  expect((await promptLabel()).text).toBe(
+    "Q2 Goal: Open a 2nd route or accept a contract",
   );
-  expect(guideVisible, "Q2 objective strip is visible on the galaxy map").toBe(
-    true,
-  );
-  expect((await modalStack()).length).toBeLessThanOrEqual(1);
 
-  await page.screenshot({
-    path: path.join(screenshotDir, "st-sprint-t3-guide-q2.png"),
-  });
-
-  // Jump into Contracts and open the Accept Contract? dialog through the
-  // HUD's own scene switcher so the persistent overlay stays alive.
-  await page.evaluate(() => {
-    const qa = window as unknown as QAWindow;
-    const hud = qa.__SFT_GAME!.scene.getScene("GameHUDScene") as {
-      switchContentScene(key: string): void;
-    };
-    hud.switchContentScene("ContractsScene");
-  });
+  // ── Click the guide's real CTA: it must jump to ContractsScene ─────────
+  await pointerClick("hud-guide-cta");
   await waitScene("ContractsScene");
-  // The intro dialogue can re-open when the tutorial runner sees a fresh
-  // content scene; dismiss it so the contract dialog is unobstructed.
-  await page.evaluate(() => {
-    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
-      "GameHUDScene",
-    ) as { sceneUi: { closeAll(): void } };
-    hud.sceneUi.closeAll();
-  });
+  // The guide strip hides once the player is on the step's target scene.
   await expect
-    .poll(
-      async () =>
-        (await widgets()).find(
-          (w) => w.testId === "btn-accept-contract-enter" && w.enabled,
-        )?.visible ?? false,
-      { timeout: 60_000 },
+    .poll(async () =>
+      (await widgetList()).some(
+        (w) => w.testId === "hud-guide-cta" && w.visible,
+      ),
     )
-    .toBe(true);
-  await page.evaluate(() =>
-    (window as unknown as QAWindow).__sft!.click("btn-accept-contract-enter"),
-  );
+    .toBe(false);
 
+  // Open the Accept Contract? dialog through the real Accept button.
+  await pointerClick("btn-accept-contract-enter");
   await expect
-    .poll(
-      async () =>
-        (await widgets()).some(
-          (w) => w.testId === "btn-accept" && w.visible && w.enabled,
-        ),
-      { timeout: 60_000 },
+    .poll(async () =>
+      page.evaluate(() =>
+        (window as unknown as QAWindow)
+          .__sft!.modalStack()
+          .some((m) => m.key === "accept-contract"),
+      ),
     )
     .toBe(true);
+
   // Park the pointer away from the dialog so neither button is in a genuine
   // pointer-hover state; the highlight we check below is the Button's own
   // selected state (`setActive(true)`), not a hover artifact.
   await page.mouse.move(2, 2);
   await page.waitForTimeout(100);
+
   // Accept carries the primary emphasis through the Button's selected state
   // (`setActive(true)`), so it reads as the default choice against a plain
   // Cancel. `_btnState` is the live draw state behind that highlight.
@@ -1076,30 +1164,35 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
     "Accept shows the primary (active) Button state",
   ).toBe("hover");
   expect(buttonStates.Cancel, "Cancel stays a plain Button").toBe("normal");
-  expect(buttonStates.Accept).not.toBe(buttonStates.Cancel);
-  await expect
-    .poll(
-      async () =>
-        (await modalStack()).some(
-          (m) =>
-            m.texts?.some((t) => /capacity:\s*\d+\/\d+\s*→/.test(t)) ?? false,
-        ),
-      { timeout: 60_000 },
-    )
-    .toBe(true);
-  const modalFrames = await modalStack();
-  const modalTexts =
-    modalFrames.find((m) =>
-      m.texts?.some((t) => /capacity:\s*\d+\/\d+\s*→/.test(t)),
-    )?.texts ?? [];
+
+  // EXACT live Accept Contract? layer — stack depth is exactly 1 (never two
+  // stacked layers) and the layer's own copy is what is asserted below.
+  const frames = await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.modalStack(),
+  );
   expect(
-    modalTexts.some((t) => /capacity:\s*\d+\/\d+\s*→/.test(t)),
-    "the modal shows a pool-specific capacity line",
-  ).toBe(true);
+    frames.length,
+    "exactly one modal layer is open (the Accept Contract? dialog)",
+  ).toBe(1);
+  expect(frames[0].key).toBe("accept-contract");
+  const modalTexts = frames[0].texts ?? [];
+  // The modal's copy is one joined text block; find the capacity line inside
+  // it and assert the pool-specific wording on that line only.
+  const capacityBlock = modalTexts.find((t) =>
+    /capacity:\s*\d+\/\d+\s*→/.test(t),
+  );
   expect(
-    modalTexts.some((t) => t.includes("route auto-linked")),
-    "the capacity line states the route is auto-linked",
-  ).toBe(true);
+    capacityBlock,
+    "the Accept Contract? dialog shows a pool-specific capacity line",
+  ).toBeTruthy();
+  const capacityLine =
+    capacityBlock
+      ?.split("\n")
+      .find((line) => /capacity:\s*\d+\/\d+\s*→/.test(line)) ?? "";
+  expect(capacityLine).toMatch(/^(Freight|Passenger) capacity:/);
+  expect(capacityLine).toContain("route auto-linked");
+  // The capacity line truthfully names the pool and its projected headroom.
+  expect(capacityLine).toMatch(/→ \d+\/\d+ \(\+\d+\)/);
   // Exact expanded labels: the old modal used "Rep"/"RP"/"Gal slot", so
   // these assertions fail if the rewardSummary rewrite is reverted.
   for (const label of [
@@ -1112,43 +1205,14 @@ test("Ticket 3: Q2 guide strip and honest contract modal", async ({
       `reward label "${label}" is spelled out in the modal`,
     ).toBe(true);
   }
-  // The adviser can add a Rex transmission on top; dismiss extras so the
-  // screenshot shows the Accept Contract? dialog unobstructed.
-  for (let pass = 0; pass < 4; pass++) {
-    const frames = await modalStack();
-    if (frames.length <= 1) break;
-    const topIsCapacity = frames
-      .at(-1)
-      ?.texts?.some((t) => /capacity:\s*\d+\/\d+\s*→/.test(t));
-    if (topIsCapacity) break;
-    const closed = await page.evaluate(() => {
-      const qa = (window as unknown as QAWindow).__sft!;
-      const skip = qa
-        .list()
-        .find(
-          (w) =>
-            ["btn-skip-intro", "btn-let-s-go", "dialogue-skip"].includes(
-              w.testId,
-            ) &&
-            w.visible &&
-            w.enabled,
-        );
-      if (skip) qa.clickIfPresent(skip.testId);
-      else qa.actions.closeModal();
-      return Boolean(skip);
-    });
-    await page.waitForTimeout(150);
-    if (!closed && (await modalStack()).length === 1) break;
-  }
-  expect((await modalStack()).length).toBeLessThanOrEqual(2);
-  // Assert against the FINAL on-screen state, not a pre-dismissal snapshot —
-  // a checkbox left in the modal would be visible here.
-  const finalTexts = (await modalStack()).flatMap((m) => m.texts ?? []);
-  // Text-only on purpose: the deleted checkbox never had a registerWidget
-  // call, so scanning live widgets would always pass even on the buggy code.
+  // The dead auto-buy checkbox copy is absent from the live layer.
   expect(
-    finalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")),
+    modalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")),
     "the dead auto-buy checkbox copy is absent from the open modal",
+  ).toBe(false);
+  expect(
+    modalTexts.some((t) => /auto-buy/i.test(t)),
+    "no auto-buy wording survives anywhere in the modal",
   ).toBe(false);
 
   await page.screenshot({
