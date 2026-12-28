@@ -5,6 +5,7 @@ import {
   Modal,
   getTheme,
   getLayout,
+  touchSize,
   Tooltip,
   FloatingText,
   AdviserPanel,
@@ -19,6 +20,11 @@ import {
   makeChamferedMaskShape,
 } from "@spacebiz/ui";
 import { TutorialRunner } from "../game/adviser/TutorialRunner.ts";
+import {
+  getFirstYearStep,
+  shouldMarkRivalsVisited,
+  type FirstYearStep,
+} from "../game/onboarding/FirstYearGuide.ts";
 import { RdAdviser } from "../game/adviser/RdAdviser.ts";
 import { getRdChief } from "../game/adviser/RdChiefs.ts";
 import type { RdChief } from "../game/adviser/RdChiefs.ts";
@@ -53,9 +59,11 @@ import type { SfxKey } from "../audio/AudioDirector.ts";
 import type { DialogueRequest } from "../data/types.ts";
 import type { RoutesScene } from "./RoutesScene.ts";
 import {
+  ACTION_PROMPT_CHIP_WIDTH,
   isLiveHudLabel,
   isLiveHudSceneStatus,
   isQuarterReviewScene,
+  guidePromptGeometry,
   shouldShowActionPrompt,
 } from "./hudActionPrompt.ts";
 
@@ -176,6 +184,15 @@ export class GameHUDScene extends Phaser.Scene {
   private adviserPanel!: AdviserPanel;
   private actionPromptLabel!: Label;
   private actionPromptBg!: Phaser.GameObjects.Rectangle;
+  /** Session-only guide state; deliberately not persisted in the save. */
+  private guideVisitedRivals = false;
+  private guideDismissed = false;
+  private firstYearStep: FirstYearStep | null = null;
+  private guideCtaLabel?: Phaser.GameObjects.Text;
+  private guideDismissLabel?: Phaser.GameObjects.Text;
+  private guideCtaZone?: Phaser.GameObjects.Zone;
+  private guideDismissZone?: Phaser.GameObjects.Zone;
+  private guideButtonSize = 28;
   private routeSlotLabel!: Label;
   private researchLabel!: Label;
   private statusChipBg!: Phaser.GameObjects.Rectangle;
@@ -315,6 +332,13 @@ export class GameHUDScene extends Phaser.Scene {
   init(data?: { restoreScene?: string; restoreData?: object }): void {
     this.activeContentScene = data?.restoreScene ?? "GalaxyMapScene";
     this.activeContentData = data?.restoreData;
+    // Phaser reuses this scene instance across games, so the Guided First
+    // Year's in-memory flags (never saved) must start clean on every fresh
+    // start — otherwise a dismissed/settled guide from the last run would
+    // silence this game's objectives. Scoped to the guide flags only.
+    this.guideVisitedRivals = false;
+    this.guideDismissed = false;
+    this.firstYearStep = null;
   }
 
   create(): void {
@@ -805,6 +829,90 @@ export class GameHUDScene extends Phaser.Scene {
     this.actionPromptLabel.setOrigin(1, 0.5);
     this.actionPromptLabel.setDepth(24);
 
+    // Guided First Year strip: lives in the same non-blocking chip as the
+    // action prompt. The CTA jumps to the unlocked target scene; × dismisses
+    // the guide for the rest of the session. No modal is ever opened here.
+    // Each control is a text glyph centred on an invisible finger-sized hit
+    // zone (44 CSS px on phones via touchSize) instead of a raw 13px text
+    // hit area, so both are comfortably tappable on a phone.
+    const guideTheme = getTheme();
+    const guideButtonSize = touchSize(28);
+    const makeGuideControl = (
+      text: string,
+      color: number,
+      onTap: () => void,
+    ): { zone: Phaser.GameObjects.Zone; label: Phaser.GameObjects.Text } => {
+      const label = this.add
+        .text(0, promptY, text, {
+          fontSize: `${guideTheme.fonts.caption.size}px`,
+          fontFamily: guideTheme.fonts.caption.family,
+          color: colorToString(color),
+        })
+        .setOrigin(0.5)
+        .setDepth(26)
+        .setVisible(false);
+      const zone = this.add
+        .zone(0, promptY, guideButtonSize, guideButtonSize)
+        .setOrigin(0.5)
+        .setDepth(25)
+        .setInteractive({ useHandCursor: true })
+        .setVisible(false);
+      zone.on("pointerup", onTap);
+      return { zone, label };
+    };
+    const cta = makeGuideControl("Go →", guideTheme.colors.accent, () => {
+      if (this.firstYearStep && this.isHudUiLive()) {
+        this.switchContentScene(this.firstYearStep.targetScene);
+      }
+    });
+    this.guideCtaLabel = cta.label;
+    this.guideCtaZone = cta.zone;
+    const dismiss = makeGuideControl("×", guideTheme.colors.textDim, () => {
+      this.guideDismissed = true;
+      this.updateActionPrompt();
+    });
+    this.guideDismissLabel = dismiss.label;
+    this.guideDismissZone = dismiss.zone;
+    this.guideButtonSize = guideButtonSize;
+    registerWidget({
+      testId: "hud-guide-cta",
+      kind: "button",
+      label: "Go to objective",
+      scene: this,
+      invoke: () => this.guideCtaZone?.emit("pointerup"),
+      isEnabled: () => Boolean(this.firstYearStep) && this.isHudUiLive(),
+      isVisible: () => Boolean(this.guideCtaZone?.visible),
+      getBounds: () => {
+        const zone = this.guideCtaZone;
+        const size = this.guideButtonSize;
+        return {
+          x: (zone?.x ?? 0) - size / 2,
+          y: (zone?.y ?? 0) - size / 2,
+          width: size,
+          height: size,
+        };
+      },
+    });
+    registerWidget({
+      testId: "hud-guide-dismiss",
+      kind: "button",
+      label: "Dismiss guided first year",
+      scene: this,
+      invoke: () => this.guideDismissZone?.emit("pointerup"),
+      isEnabled: () => Boolean(this.guideDismissZone?.visible),
+      isVisible: () => Boolean(this.guideDismissZone?.visible),
+      getBounds: () => {
+        const zone = this.guideDismissZone;
+        const size = this.guideButtonSize;
+        return {
+          x: (zone?.x ?? 0) - size / 2,
+          y: (zone?.y ?? 0) - size / 2,
+          width: size,
+          height: size,
+        };
+      },
+    });
+
     // Route slot indicator (bottom bar, to the left of the end turn area).
     // Shows all three pools inline so a saturated tier is immediately visible.
     const slotSummary = formatSlotSummary(state);
@@ -1207,19 +1315,12 @@ export class GameHUDScene extends Phaser.Scene {
     this.bottomBarBg.setSize(L.gameWidth, 1);
 
     // Keep the prompt below the galaxy map's two-line hint block on resize.
+    // The guide labels are repositioned by layoutPromptChip from the new
+    // geometry (not from the stale pre-resize right edge).
     const promptY = L.contentTop + 60;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
-    this.actionPromptBg.setPosition(
-      L.contentLeft + L.maxContentWidth - 8,
-      promptY,
-    );
-    this.actionPromptBg.setSize(360, 28);
-    this.actionPromptLabel.setPosition(
-      L.contentLeft + L.maxContentWidth - 18,
-      promptY,
-    );
-    this.actionPromptLabel.setSize(340, 16);
+    this.layoutPromptChip(Boolean(this.guideCtaLabel?.visible));
     this.updateActionPrompt();
 
     // End Turn cluster (button + small turn-info label) — right edge.
@@ -1760,6 +1861,12 @@ export class GameHUDScene extends Phaser.Scene {
     const audio = getAudioDirector();
     const theme = getTheme();
 
+    // The Q4 "visited rivals" latch is session-only UI state, so it must be
+    // flipped only when the tab is genuinely available AND the scene really
+    // launches. Setting it at method entry would burn the objective on
+    // bail-outs and on presets where rivals is still locked.
+    const rivalsTabs = gameStore.getState().unlockedNavTabs;
+
     if (this.settingsPanel?.isVisible()) {
       this.settingsPanel.close();
     }
@@ -1833,6 +1940,15 @@ export class GameHUDScene extends Phaser.Scene {
       sceneName === this.activeContentScene &&
       this.scene.isActive(sceneName)
     ) {
+      if (
+        shouldMarkRivalsVisited(
+          sceneName,
+          rivalsTabs,
+          this.scene.isActive(sceneName),
+        )
+      ) {
+        this.guideVisitedRivals = true;
+      }
       if (this.isHudUiLive()) {
         this.updateActionPrompt();
         this.updateNavVisualState(sceneName, theme);
@@ -1868,6 +1984,27 @@ export class GameHUDScene extends Phaser.Scene {
       !this.scene.isPaused("GalaxyMapScene")
     ) {
       this.scene.launch("GalaxyMapScene");
+    }
+
+    // Flip the Q4 rivals latch only when the scene's create() actually runs,
+    // not when the navigation is merely requested. The guard at fire time
+    // also prevents a stale queued listener from an aborted navigation from
+    // consuming the objective.
+    if (sceneName === "CompetitionScene" && rivalsTabs.includes("rivals")) {
+      const target = this.scene.get(sceneName);
+      target?.events.once("create", () => {
+        if (
+          shouldMarkRivalsVisited(
+            sceneName,
+            gameStore.getState().unlockedNavTabs,
+            /* sceneActive */ true,
+          ) &&
+          this.activeContentScene === sceneName
+        ) {
+          this.guideVisitedRivals = true;
+          this.updateActionPrompt();
+        }
+      });
     }
 
     // Launch new content scene
@@ -2186,9 +2323,22 @@ export class GameHUDScene extends Phaser.Scene {
   skipTutorial(): void {
     const state = gameStore.getState();
     if (!state.adviser) return;
+    // Keep both tutorial flags consistent for existing callers: the final
+    // modal's onDismiss sets tutorialComplete, while the guide checks
+    // tutorialSkipped. Preserving the historical "skip also completes"
+    // contract avoids a half-skipped state for save/QA consumers.
     gameStore.update({
-      adviser: { ...state.adviser, tutorialSkipped: true },
+      adviser: {
+        ...state.adviser,
+        tutorialSkipped: true,
+        tutorialComplete: true,
+      },
     });
+    // Close only the Rex communication layer that hosts the "Skip intro"
+    // choice. closeAll() would also destroy a pending R&D intro or a queued
+    // dialogue layer on the same director, silently dropping them.
+    this.sceneUi.closeLayer("communication");
+    this.hideTutorialHighlight();
   }
 
   showNamedHighlight(
@@ -2278,6 +2428,39 @@ export class GameHUDScene extends Phaser.Scene {
   }
 
   /**
+   * Single source of truth for the action-prompt chip geometry. Both
+   * create()/relayout() and updateActionPrompt() call this so the guide CTA
+   * and dismiss labels follow the resized background/label instead of using
+   * a stale hard-coded right edge after a viewport change.
+   */
+  private layoutPromptChip(guideActive: boolean): void {
+    const L = getLayout();
+    const g = guidePromptGeometry(
+      L.contentLeft,
+      L.maxContentWidth,
+      L.contentTop,
+      guideActive,
+      this.guideButtonSize,
+    );
+    this.actionPromptBg
+      .setPosition(g.promptRight, g.promptY)
+      .setSize(ACTION_PROMPT_CHIP_WIDTH, 28);
+    this.guideCtaLabel?.setPosition(g.ctaX, g.promptY);
+    this.guideDismissLabel?.setPosition(g.dismissX, g.promptY);
+    this.guideCtaZone?.setPosition(g.ctaX, g.promptY);
+    this.guideDismissZone?.setPosition(g.dismissX, g.promptY);
+    if (!guideActive) {
+      this.guideCtaLabel?.setVisible(false);
+      this.guideDismissLabel?.setVisible(false);
+      this.guideCtaZone?.setVisible(false);
+      this.guideDismissZone?.setVisible(false);
+    }
+    this.actionPromptLabel
+      .setPosition(g.labelX, g.promptY)
+      .setSize(g.labelWidth, 16);
+  }
+
+  /**
    * Grow the prompt chip's height to fit its text. The caption renders at
    * 16 virtual px on phone layouts so the next-step prompt stays >= 12 CSS px;
    * the chip must follow so the text isn't clipped.
@@ -2285,8 +2468,11 @@ export class GameHUDScene extends Phaser.Scene {
   private syncActionPromptChip(): void {
     if (!this.isHudUiLive()) return;
     const h = Math.max(28, Math.ceil(this.actionPromptLabel.height) + 8);
-    this.actionPromptBg.setSize(360, h);
-    this.actionPromptLabel.setSize(340, h - 8);
+    this.actionPromptBg.setSize(ACTION_PROMPT_CHIP_WIDTH, h);
+    this.actionPromptLabel.setSize(
+      Math.max(120, this.actionPromptLabel.width),
+      h - 8,
+    );
   }
 
   private updateActionPrompt(): void {
@@ -2294,14 +2480,58 @@ export class GameHUDScene extends Phaser.Scene {
     const theme = getTheme();
     const state = gameStore.getState();
 
+    const hideGuideControls = (): void => {
+      this.guideCtaLabel?.setVisible(false);
+      this.guideDismissLabel?.setVisible(false);
+      this.guideCtaZone?.setVisible(false);
+      this.guideDismissZone?.setVisible(false);
+    };
+
     // The prompt lives in the persistent HUD overlay. Only the galaxy map in
     // planning phase may show it: elsewhere it collides with scene-owned
     // headers, tab strips, summaries and grade badges.
     if (!shouldShowActionPrompt(this.activeContentScene, state.phase)) {
       this.actionPromptBg.setVisible(false);
       this.actionPromptLabel.setVisible(false);
+      hideGuideControls();
+      this.layoutPromptChip(/* guideActive */ false);
       return;
     }
+
+    // Guided First Year takes priority over the generic planning hints. It
+    // replaces the chip text with one objective, a click-to-jump CTA and a
+    // dismiss control — never a modal, never a second stacked layer.
+    const step = getFirstYearStep(state, {
+      visitedRivals: this.guideVisitedRivals,
+      dismissed: this.guideDismissed,
+    });
+    // The strip is a navigation hint, so it is intentionally hidden once the
+    // player is already on the objective's target scene (there is nowhere to
+    // jump); the generic prompt takes over there. This does not consume the
+    // objective — leaving the scene brings the guide back with the next step.
+    this.firstYearStep =
+      step && step.targetScene !== this.activeContentScene ? step : null;
+    if (this.firstYearStep) {
+      this.actionPromptBg.setVisible(true);
+      this.actionPromptLabel.setVisible(true);
+      this.actionPromptLabel.setText(this.firstYearStep.label);
+      this.actionPromptLabel.setLabelColor(theme.colors.accent);
+      if (this.guideCtaLabel && this.guideDismissLabel) {
+        this.layoutPromptChip(/* guideActive */ true);
+        this.guideCtaLabel.setVisible(true);
+        this.guideDismissLabel.setVisible(true);
+        this.guideCtaZone?.setVisible(true);
+        this.guideDismissZone?.setVisible(true);
+      }
+      // `setText()` re-lays out the label against its last wrap width, so the
+      // chip height must be re-synced after the new objective text. Keep the
+      // wrap width fixed by the guide geometry so the objective can never
+      // spill to the left of the chip.
+      this.syncActionPromptChip();
+      return;
+    }
+    hideGuideControls();
+    this.layoutPromptChip(/* guideActive */ false);
 
     // Planning phase — context-sensitive prompt
     if (state.activeRoutes.length === 0) {

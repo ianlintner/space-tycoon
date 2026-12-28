@@ -21,6 +21,14 @@ import * as path from "node:path";
 const VIEWPORT = { width: 1280, height: 720 };
 const SEED = 20261130;
 
+/**
+ * Copy the HUD action-prompt slot (`GameHUDScene.actionPromptLabel`) can show
+ * on the turn-1 galaxy map: the legacy generic hint, or the Guided First Year
+ * Q1 objective that replaces it once the strip is live. The object itself is
+ * identity-checked in `hudTexts`; this list only validates its wording.
+ */
+const PROMPT_COPY = ["Open Routes", "Q1 Goal:"] as const;
+
 interface LayoutSceneCase {
   name: string;
   scene: string;
@@ -102,6 +110,8 @@ async function hudTexts(page: Page): Promise<{
   texts: TextRect[];
   playerEmpireName: string;
   gameHeight: number;
+  /** The real HUD action-prompt label (identity-checked), if it is visible. */
+  actionPrompt: TextRect | null;
 }> {
   return page.evaluate(() => {
     const game = (window as unknown as { __SFT_GAME: Phaser.Game }).__SFT_GAME;
@@ -134,10 +144,36 @@ async function hudTexts(page: Page): Promise<{
     for (const s of game.scene.getScenes(true)) {
       for (const o of s.children.list) visit(o, s.scene.key);
     }
+    // Identity-anchor the action-prompt slot: read the HUD's own label object
+    // rather than accepting any scene text that happens to start with the
+    // prompt copy (that would let a misplaced/leaked duplicate pass).
+    const hud = game.scene.getScene("GameHUDScene") as unknown as {
+      actionPromptLabel?: Phaser.GameObjects.Text;
+    };
+    const label = hud?.actionPromptLabel;
+    let actionPrompt: TextRect | null = null;
+    if (
+      label &&
+      label.type === "Text" &&
+      label.text &&
+      label.visible &&
+      label.active !== false
+    ) {
+      const b = label.getBounds();
+      actionPrompt = {
+        scene: "GameHUDScene",
+        text: label.text,
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+      };
+    }
     return {
       texts,
       playerEmpireName,
       gameHeight: game.scale.gameSize.height,
+      actionPrompt,
     };
   });
 }
@@ -252,13 +288,20 @@ test.describe("Layout bounds", () => {
       ).toEqual([]);
 
       if (sceneCase.hud) {
-        const { texts, playerEmpireName, gameHeight } = await hudTexts(page);
+        const { texts, playerEmpireName, gameHeight, actionPrompt } =
+          await hudTexts(page);
         const mapHint = texts.find((t) => t.text.startsWith("Scroll zoom"));
-        const actionPrompt = texts.find((t) =>
-          t.text.startsWith("Open Routes"),
-        );
+        // Turn 1 hosts the Guided First Year strip (Q1 objective) in the
+        // action-prompt slot; older saves/builds without it show the generic
+        // "Open Routes …" hint instead. The label is identity-anchored to the
+        // HUD's own `actionPromptLabel` (not just any scene text with that
+        // copy), so a misplaced or duplicated prompt cannot satisfy this.
         expect(mapHint, "turn-1 map hint").toBeDefined();
-        expect(actionPrompt, "turn-1 action prompt").toBeDefined();
+        expect(actionPrompt, "turn-1 action prompt").not.toBeNull();
+        expect(
+          PROMPT_COPY.some((prefix) => actionPrompt!.text.startsWith(prefix)),
+          `action prompt copy ${JSON.stringify(actionPrompt!.text)} should be the Q1 goal or the legacy hint`,
+        ).toBe(true);
         expect(
           intersects(mapHint!, actionPrompt!),
           `top-right hints overlap: ${JSON.stringify({ mapHint, actionPrompt })}`,
@@ -436,6 +479,13 @@ const STALE_PROMPT_COPY = [
   "contracts available",
   "No active research",
   "In debt",
+  // Guided First Year objectives live in the same prompt slot and must obey
+  // the same map-only scope — never leak onto a content scene.
+  "Q1 Goal:",
+  "Q2 Goal:",
+  "Q3 Goal:",
+  "Q4 Goal:",
+  "Go →",
 ];
 
 /**

@@ -512,12 +512,51 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
     });
   type AdviserSample = Awaited<ReturnType<typeof adviser>>;
   /**
+   * Tap Rex's panel body: the same pointerdown a player uses to finish the
+   * typewriter immediately. The per-character TimerEvent fires at most once
+   * per frame, so on software-GL CI a 246-char taunt needs ~246 rendered
+   * frames and can outrun any wall-clock poll; the tap makes completion
+   * deterministic without depending on frame rate.
+   */
+  const skipRexTypewriter = async () => {
+    const point = await page.evaluate(() => {
+      const game = (window as unknown as QAWindow).__SFT_GAME!;
+      const hud = game.scene.getScene("GameHUDScene") as unknown as {
+        adviserPanel: {
+          hitZone?: {
+            getBounds(): { centerX: number; centerY: number };
+            active: boolean;
+          } | null;
+        };
+      };
+      const zone = hud.adviserPanel.hitZone;
+      if (!zone || !zone.active) return null;
+      const b = zone.getBounds();
+      const canvas = (
+        game as unknown as { canvas: HTMLCanvasElement }
+      ).canvas.getBoundingClientRect();
+      const scale = (
+        game as unknown as { scale: { gameSize: { width: number } } }
+      ).scale.gameSize;
+      const k = canvas.width / scale.width;
+      return {
+        x: canvas.left + b.centerX * k,
+        y: canvas.top + b.centerY * k,
+      };
+    });
+    if (!point) return false;
+    await page.mouse.click(point.x, point.y);
+    return true;
+  };
+  /**
    * Wait until Rex's visible message has finished typing, then check from the
    * same sample that the whole wrapped text fits inside his panel.
    *
    * The first call (right after showSingle) waits for the exact taunt: the
    * typewriter goes through partial strings ("Ri...") that are NOT finished,
-   * so accepting them raced the later text check on software-GL CI.
+   * so accepting them raced the later text check on software-GL CI. A body
+   * tap finishes a still-typing message deterministically (the same pointer
+   * path a player uses), so the poll never depends on frame-paced ticks.
    *
    * The second call runs after Continue → map → clearDialogues(), where the
    * drawer may be showing a different rival message, an empty cleared label,
@@ -540,6 +579,10 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
       .poll(
         async () => {
           last = await adviser();
+          if (finished(last)) return true;
+          // Finish a mid-typewriter message the same way a player would
+          // instead of waiting on frame-paced TimerEvent ticks.
+          if (mode === "taunt" && last.drawerOpen) await skipRexTypewriter();
           return finished(last);
         },
         {
@@ -754,4 +797,527 @@ test("Ticket 1: visible rivals + readable race report at turn 5", async ({
   }
 
   expect(await active()).toContain("GalaxyMapScene");
+});
+
+/**
+ * Ticket 3 (ST-SPRINT) — the non-blocking Guided First Year strip and the
+ * honest Accept Contract? dialog.
+ *
+ * The guide journey is exercised through PLAYER INPUT: the game container is
+ * detached to fill the viewport (so hit-zone bounds map 1:1 to mouse
+ * coordinates), the HUD's own guide CTA and dismiss controls are clicked at
+ * their real hit-zone centres with `page.mouse.click`, the Rivals visit is
+ * latched by actually opening the unlocked Rivals tab through the guide, and
+ * the Accept Contract? dialog is asserted as the single live layer (stack
+ * depth exactly 1) rather than "some frame in a permissive stack".
+ */
+test("Ticket 3: Guided First Year Q1→Q4 strip and honest contract modal", async ({
+  page,
+  sft,
+}) => {
+  void sft; // fixture navigates to /?debug=1 and waits for QA readiness
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
+
+  interface Widget {
+    testId: string;
+    visible: boolean;
+    enabled: boolean;
+    bounds?: { x: number; y: number; width: number; height: number };
+  }
+
+  const widgetList = (): Promise<Widget[]> =>
+    page.evaluate(() => (window as unknown as QAWindow).__sft?.list() ?? []);
+
+  const waitScene = (key: string) =>
+    page.waitForFunction(
+      (k) =>
+        (window as unknown as QAWindow).__sft
+          ?.currentScene()
+          .active.includes(k) ?? false,
+      key,
+      { timeout: 120_000, polling: 200 },
+    );
+
+  // The game lives inside the product page's `#game-container`; detach it to
+  // fill the viewport so Phaser hit-zone bounds are viewport coordinates (the
+  // same technique the modal-stacking guard uses).
+  const detachGameContainer = async (): Promise<void> => {
+    await page.evaluate(() => {
+      const container = document.getElementById("game-container");
+      if (!container) return;
+      if (container.dataset.sprintT3Detached === "1") return;
+      Array.from(document.body.children).forEach((el) => {
+        if (el.id !== "game-container" && el !== container.parentElement) {
+          (el as HTMLElement).style.display = "none";
+        }
+      });
+      document.body.appendChild(container);
+      container.style.cssText =
+        "position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 99999 !important; margin: 0 !important; padding: 0 !important; border: 0 !important;";
+      document.documentElement.style.cssText = "margin: 0; padding: 0;";
+      document.body.style.cssText = "margin: 0; padding: 0; overflow: hidden;";
+      container.dataset.sprintT3Detached = "1";
+    });
+    await page.waitForTimeout(300);
+  };
+
+  const pointerClick = async (
+    testId: string,
+    timeout = 60_000,
+  ): Promise<void> => {
+    await page.waitForFunction(
+      (id: string) =>
+        (window as unknown as QAWindow).__sft
+          ?.list()
+          .some((w) => w.testId === id && w.visible && w.enabled) ?? false,
+      testId,
+      { timeout },
+    );
+    const bounds = await page.evaluate((id: string) => {
+      const found = (window as unknown as QAWindow)
+        .__sft!.list()
+        .find((w) => w.testId === id);
+      return found?.bounds ?? null;
+    }, testId);
+    expect(
+      bounds,
+      `__sft.list(${testId}) must expose hit-zone bounds for pointer clicks`,
+    ).not.toBeNull();
+    await page.mouse.click(
+      bounds!.x + bounds!.width / 2,
+      bounds!.y + bounds!.height / 2,
+    );
+  };
+
+  /** The HUD's action-prompt label copy (the guide objective text). */
+  const promptLabel = () =>
+    page.evaluate(() => {
+      const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GameHUDScene",
+      ) as {
+        actionPromptLabel?: { text?: string; visible?: boolean };
+      };
+      return {
+        text: hud?.actionPromptLabel?.text ?? "",
+        visible: Boolean(hud?.actionPromptLabel?.visible),
+      };
+    });
+
+  // ── Fresh Sprint game launched through the real main-menu flow ─────────
+  await waitScene("MainMenuScene");
+  await detachGameContainer();
+  await pointerClick("btn-new-game");
+  await pointerClick("btn-sprint");
+  await pointerClick("btn-launch");
+  await waitScene("GameHUDScene");
+  await waitScene("GalaxyMapScene");
+
+  // Rex intro: skip the typewriter with a real click on the dialogue text,
+  // then take "Let's go!" (do NOT skip the tutorial — the guide is only
+  // active when the tutorial was not opted out of).
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-let-s-go");
+  await waitScene("RoutesScene");
+
+  // Routes tutorial: accept the suggested route through the real button.
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-do-it-for-me");
+  // The closing "route created" dialogue: skip typewriter, then Continue.
+  await pointerClick("dialogue-skip");
+  await pointerClick("btn-continue");
+
+  // The tutorial handed off without stacking modals: the stack is clean and
+  // the guide strip is now the HUD's single non-blocking prompt.
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () => (window as unknown as QAWindow).__sft!.modalStack().length,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBe(0);
+
+  const tutorialDone = await page.evaluate(() => {
+    const s = (window as unknown as QAWindow).__sft!.state<{
+      turn: number;
+      activeRoutes: unknown[];
+      adviser: { tutorialSkipped: boolean; tutorialComplete: boolean };
+    }>();
+    return {
+      turn: s.turn,
+      routes: s.activeRoutes.length,
+      skipped: s.adviser.tutorialSkipped,
+      complete: s.adviser.tutorialComplete,
+    };
+  });
+  expect(tutorialDone.skipped, "tutorial was not skipped").toBe(false);
+  expect(tutorialDone.complete, "tutorial handed off to the guide").toBe(true);
+  expect(tutorialDone.routes, "tutorial created the first route").toBe(1);
+
+  // The strip lives on the galaxy map: return there and read the objective.
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene(key: string): void };
+    hud.switchContentScene("GalaxyMapScene");
+  });
+  await waitScene("GalaxyMapScene");
+
+  await expect
+    .poll(
+      async () =>
+        (await widgetList()).some(
+          (w) => w.testId === "hud-guide-cta" && w.visible && w.enabled,
+        ),
+      { timeout: 30_000, message: "the Q2 guide strip is visible on the map" },
+    )
+    .toBe(true);
+  const q2Label = await promptLabel();
+  expect(q2Label.visible).toBe(true);
+  expect(q2Label.text).toMatch(/^Q[2-4] Goal:/);
+  // Non-blocking strip: the modal stack is empty while the guide is showing.
+  expect(
+    await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length,
+    ),
+  ).toBe(0);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t3-guide-q2.png"),
+  });
+
+  // ── Dismiss: × is a real finger-sized pointer target and hides the guide ─
+  const dismissBounds = await page.evaluate(() => {
+    const found = (window as unknown as QAWindow)
+      .__sft!.list()
+      .find((w) => w.testId === "hud-guide-dismiss");
+    return found?.bounds ?? null;
+  });
+  expect(dismissBounds).not.toBeNull();
+  // Finger-sized: the hit zone is a full 44 CSS px square on phone layouts
+  // (desktop keeps 28px), never the raw 13px glyph box.
+  expect(
+    Math.min(dismissBounds!.width, dismissBounds!.height),
+  ).toBeGreaterThanOrEqual(28);
+  await pointerClick("hud-guide-dismiss");
+  await expect
+    .poll(async () =>
+      (await widgetList()).some(
+        (w) => w.testId === "hud-guide-cta" && w.visible,
+      ),
+    )
+    .toBe(false);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length,
+    ),
+    "dismissing the guide never opens a modal",
+  ).toBe(0);
+
+  // ── Q2 with an available contract: CTA jumps to the unlocked Contracts ──
+  // Seed a deterministic turn-1 state (one route, an unlocked Contracts tab,
+  // an available contract) and clear the session dismiss latch the same way a
+  // fresh HUD does. The dismiss *click* path was just exercised above; this is
+  // a state reset to re-show the strip for the CTA journey.
+  const seeded = await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const planets = st.galaxy.planets;
+    const origin = planets[0];
+    const dest =
+      planets.find(
+        (p) => p.id !== origin?.id && p.systemId !== origin?.systemId,
+      ) ?? planets[1];
+    if (!origin || !dest || planets.length < 2) return false;
+    const types = await import("/src/data/types.ts");
+    const contract = {
+      id: "e2e-t3-contract",
+      type: types.ContractType.TradeAlliance,
+      targetEmpireId: null,
+      originPlanetId: origin.id,
+      destinationPlanetId: dest.id,
+      cargoType: types.CargoType.Food,
+      durationTurns: 4,
+      turnsRemaining: 4,
+      rewardCash: 12000,
+      rewardReputation: 5,
+      rewardResearchPoints: 2,
+      rewardTariffReduction: null,
+      rewardSlotBonus: { scope: "Galactic", amount: 1 },
+      depositPaid: 1000,
+      status: types.ContractStatus.Available,
+      linkedRouteId: null,
+      turnsInactive: 0,
+    };
+    mod.gameStore.setState({
+      ...st,
+      turn: 1,
+      adviser: {
+        ...st.adviser,
+        tutorialComplete: true,
+        tutorialSkipped: false,
+      },
+      activeRoutes: [
+        {
+          id: "e2e-t3-route",
+          originPlanetId: origin.id,
+          destinationPlanetId: dest.id,
+          distance: 1,
+          cargoType: "food",
+        },
+      ],
+      contracts: [contract],
+      unlockedNavTabs: Array.from(
+        new Set([...st.unlockedNavTabs, "contracts"]),
+      ),
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as {
+      updateActionPrompt(): void;
+      guideDismissed?: boolean;
+      guideVisitedRivals?: boolean;
+    };
+    hud.guideDismissed = false;
+    hud.guideVisitedRivals = false;
+    hud.updateActionPrompt();
+    return true;
+  });
+  expect(seeded).toBe(true);
+
+  await expect
+    .poll(
+      async () =>
+        (await widgetList()).some(
+          (w) => w.testId === "hud-guide-cta" && w.visible && w.enabled,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  expect((await promptLabel()).text).toBe(
+    "Q2 Goal: Open a 2nd route or accept a contract",
+  );
+
+  // ── Click the guide's real CTA: it must jump to ContractsScene ─────────
+  await pointerClick("hud-guide-cta");
+  await waitScene("ContractsScene");
+  // The guide strip hides once the player is on the step's target scene.
+  await expect
+    .poll(async () =>
+      (await widgetList()).some(
+        (w) => w.testId === "hud-guide-cta" && w.visible,
+      ),
+    )
+    .toBe(false);
+
+  // Open the Accept Contract? dialog through the real Accept button.
+  await pointerClick("btn-accept-contract-enter");
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        (window as unknown as QAWindow)
+          .__sft!.modalStack()
+          .some((m) => m.key === "accept-contract"),
+      ),
+    )
+    .toBe(true);
+
+  // Park the pointer away from the dialog so neither button is in a genuine
+  // pointer-hover state; the highlight we check below is the Button's own
+  // selected state (`setActive(true)`), not a hover artifact.
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(100);
+
+  // Accept carries the primary emphasis through the Button's selected state
+  // (`setActive(true)`), so it reads as the default choice against a plain
+  // Cancel. `_btnState` is the live draw state behind that highlight.
+  const buttonStates = await page.evaluate(() => {
+    const game = (window as unknown as QAWindow).__SFT_GAME!;
+    const scene = game.scene.getScene("ContractsScene");
+    const out: Record<string, string> = {};
+    const visit = (obj: unknown) => {
+      if (!obj || typeof obj !== "object") return;
+      const node = obj as {
+        _btnState?: string;
+        list?: unknown[];
+        text?: string;
+        type?: string;
+      };
+      if (typeof node._btnState === "string") {
+        const label = (node.list ?? []).find(
+          (c) => (c as { type?: string }).type === "Text",
+        ) as { text?: string } | undefined;
+        const key = String(label?.text ?? "");
+        if (key) out[key] = node._btnState;
+      }
+      for (const child of node.list ?? []) visit(child);
+    };
+    for (const child of scene.children.list) visit(child);
+    return out;
+  });
+  expect(
+    buttonStates.Accept,
+    "Accept shows the primary (active) Button state",
+  ).toBe("hover");
+  expect(buttonStates.Cancel, "Cancel stays a plain Button").toBe("normal");
+
+  // EXACT live Accept Contract? layer — stack depth is exactly 1 (never two
+  // stacked layers) and the layer's own copy is what is asserted below.
+  const frames = await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.modalStack(),
+  );
+  expect(
+    frames.length,
+    "exactly one modal layer is open (the Accept Contract? dialog)",
+  ).toBe(1);
+  expect(frames[0].key).toBe("accept-contract");
+  const modalTexts = frames[0].texts ?? [];
+  // The modal's copy is one joined text block; find the capacity line inside
+  // it and assert the pool-specific wording on that line only.
+  const capacityBlock = modalTexts.find((t) =>
+    /capacity:\s*\d+\/\d+\s*→/.test(t),
+  );
+  expect(
+    capacityBlock,
+    "the Accept Contract? dialog shows a pool-specific capacity line",
+  ).toBeTruthy();
+  const capacityLine =
+    capacityBlock
+      ?.split("\n")
+      .find((line) => /capacity:\s*\d+\/\d+\s*→/.test(line)) ?? "";
+  expect(capacityLine).toMatch(/^(Freight|Passenger) capacity:/);
+  expect(capacityLine).toContain("route auto-linked");
+  // The capacity line truthfully names the pool and its projected headroom.
+  expect(capacityLine).toMatch(/→ \d+\/\d+ \(\+\d+\)/);
+  // Exact expanded labels: the old modal used "Rep"/"RP"/"Gal slot", so
+  // these assertions fail if the rewardSummary rewrite is reverted.
+  for (const label of [
+    "+5 Reputation",
+    "+2 Research Pts",
+    "+1 Galactic slot",
+  ]) {
+    expect(
+      modalTexts.some((t) => t.includes(label)),
+      `reward label "${label}" is spelled out in the modal`,
+    ).toBe(true);
+  }
+  // The dead auto-buy checkbox copy is absent from the live layer.
+  expect(
+    modalTexts.some((t) => t.includes("Auto-buy cheapest ship if none idle")),
+    "the dead auto-buy checkbox copy is absent from the open modal",
+  ).toBe(false);
+  expect(
+    modalTexts.some((t) => /auto-buy/i.test(t)),
+    "no auto-buy wording survives anywhere in the modal",
+  ).toBe(false);
+
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t3-contract-modal.png"),
+  });
+
+  // Close the Accept Contract? dialog (Cancel — the modal's own Cancel
+  // button), then prove the real Q4 Rivals visit latch: seed a turn-3 Sprint
+  // state with the Rivals tab unlocked and two routes, have the guide point at
+  // CompetitionScene, click its CTA, and confirm the latch only flips once
+  // CompetitionScene actually opens (the guide then advances to the fallback).
+  await pointerClick("btn-cancel");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => (window as unknown as QAWindow).__sft!.modalStack().length,
+      ),
+    )
+    .toBe(0);
+
+  const q4Seeded = await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    const planets = st.galaxy.planets;
+    const origin = planets[0];
+    const dests = planets.filter(
+      (p) => p.id !== origin?.id && p.systemId !== origin?.systemId,
+    );
+    if (!origin || dests.length < 2) return false;
+    const routes = dests.slice(0, 2).map((d, i) => ({
+      id: `e2e-t3-q4-route-${i}`,
+      originPlanetId: origin.id,
+      destinationPlanetId: d.id,
+      distance: 1,
+      cargoType: "food",
+    }));
+    mod.gameStore.setState({
+      ...st,
+      turn: 3,
+      activeRoutes: routes,
+      tech: { ...st.tech, currentResearchId: "e2e-tech" },
+      unlockedNavTabs: Array.from(
+        new Set([...st.unlockedNavTabs, "rivals", "research"]),
+      ),
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as {
+      updateActionPrompt(): void;
+      switchContentScene(key: string): void;
+      guideDismissed?: boolean;
+      guideVisitedRivals?: boolean;
+    };
+    hud.guideDismissed = false;
+    hud.guideVisitedRivals = false;
+    hud.switchContentScene("GalaxyMapScene");
+    hud.updateActionPrompt();
+    return true;
+  });
+  expect(q4Seeded).toBe(true);
+  await waitScene("GalaxyMapScene");
+  await expect
+    .poll(async () => (await promptLabel()).text, { timeout: 30_000 })
+    .toBe("Q4 Goal: Scout Rivals & plan your climb");
+
+  // Click the guide's real CTA: it jumps to the unlocked CompetitionScene...
+  await pointerClick("hud-guide-cta");
+  await waitScene("CompetitionScene");
+  // ...and only then does the Q4 rivals latch flip (the guide advances off
+  // the Rivals objective instead of re-offering it).
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const hud = (
+            window as unknown as QAWindow
+          ).__SFT_GAME!.scene.getScene("GameHUDScene") as {
+            guideVisitedRivals?: boolean;
+          };
+          return Boolean(hud.guideVisitedRivals);
+        }),
+      {
+        timeout: 30_000,
+        message: "the Q4 rivals latch flips on CompetitionScene open",
+      },
+    )
+    .toBe(true);
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene(key: string): void };
+    hud.switchContentScene("GalaxyMapScene");
+  });
+  await waitScene("GalaxyMapScene");
+  await expect
+    .poll(async () => (await promptLabel()).text, { timeout: 30_000 })
+    .not.toBe("Q4 Goal: Scout Rivals & plan your climb");
+
+  for (const name of [
+    "st-sprint-t3-guide-q2.png",
+    "st-sprint-t3-contract-modal.png",
+  ]) {
+    fs.copyFileSync(
+      path.join(screenshotDir, name),
+      path.join(retainedDir, name),
+    );
+  }
 });

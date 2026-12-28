@@ -5,6 +5,7 @@ import type {
   Contract,
   ContractType as ContractTypeValue,
 } from "../data/types.ts";
+import { formatContractCapacitySummary } from "../game/contracts/contractModalSummary.ts";
 import {
   getTheme,
   colorToString,
@@ -74,12 +75,47 @@ function contractStatusLabel(c: Contract): string {
   return c.status;
 }
 
+/**
+ * Full reward string for the multi-line Accept Contract? modal and the
+ * adviser-style details panels. Abbreviations from the old modal are spelled
+ * out ("Reputation", "Research Pts", "Galactic Slot").
+ */
 function rewardSummary(c: Contract): string {
   const parts: string[] = [];
   if (c.rewardCash > 0) parts.push(formatCompact(c.rewardCash));
-  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} rep`);
-  if (c.rewardResearchPoints > 0) parts.push(`+${c.rewardResearchPoints} RP`);
+  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} Reputation`);
+  if (c.rewardResearchPoints > 0)
+    parts.push(`+${c.rewardResearchPoints} Research Pts`);
   if (c.type === ContractType.EmpireUnlock) parts.push("Empire Access");
+  if (c.rewardTariffReduction)
+    parts.push(
+      `-${(c.rewardTariffReduction.reduction * 100).toFixed(0)}% tariff`,
+    );
+  if (c.rewardSlotBonus && c.rewardSlotBonus.amount > 0) {
+    const scopeLabel =
+      c.rewardSlotBonus.scope === "system"
+        ? "System"
+        : c.rewardSlotBonus.scope === "empire"
+          ? "Empire"
+          : "Galactic";
+    parts.push(`+${c.rewardSlotBonus.amount} ${scopeLabel} slot`);
+  }
+  return parts.join(" \u2022 ") || "\u2014";
+}
+
+/**
+ * Single-line reward string for the Reward columns of both tables. DataTable
+ * cells render with `maxLines: 1`, so the expanded modal formatter would clip
+ * the tail ("Galactic slot", tariff reduction). This compact form keeps every
+ * component on one line; the full spelling is shown when a row is selected
+ * (portrait details panel) and in the Accept Contract? modal.
+ */
+function rewardTableSummary(c: Contract): string {
+  const parts: string[] = [];
+  if (c.rewardCash > 0) parts.push(formatCompact(c.rewardCash));
+  if (c.rewardReputation > 0) parts.push(`+${c.rewardReputation} Rep`);
+  if (c.rewardResearchPoints > 0) parts.push(`+${c.rewardResearchPoints} RP`);
+  if (c.type === ContractType.EmpireUnlock) parts.push("Empire");
   if (c.rewardTariffReduction)
     parts.push(
       `-${(c.rewardTariffReduction.reduction * 100).toFixed(0)}% tariff`,
@@ -455,7 +491,7 @@ export class ContractsScene extends Phaser.Scene {
         cargo: c.cargoType,
         duration: c.durationTurns,
         deposit: c.depositPaid,
-        reward: rewardSummary(c),
+        reward: rewardTableSummary(c),
       };
     });
     this.availableTable.setRows(rows);
@@ -495,7 +531,9 @@ export class ContractsScene extends Phaser.Scene {
       { label: "Cargo", value: getCargoLabel(c.cargoType) },
       { label: "Duration", value: `${c.durationTurns} turns` },
       { label: "Deposit", value: formatCash(c.depositPaid) },
-      { label: "Reward", value: rewardSummary(c) },
+      // Portrait stat rows are single-line and truncate to ~20 chars, so the
+      // compact form keeps every reward component visible here.
+      { label: "Reward", value: rewardTableSummary(c) },
     ];
 
     this.portrait.updatePortrait(
@@ -564,7 +602,7 @@ export class ContractsScene extends Phaser.Scene {
     const theme = getTheme();
     const L = getLayout();
 
-    let autoBuyChecked = true;
+    const capacityLine = formatContractCapacitySummary(c, state);
 
     const layer = this.ui.openLayer({ key: "accept-contract" });
     layer.createOverlay({
@@ -602,75 +640,25 @@ export class ContractsScene extends Phaser.Scene {
             `Duration: ${c.durationTurns} turns`,
             `Deposit: ${formatCash(c.depositPaid)}`,
             `Reward: ${rewardSummary(c)}`,
+            capacityLine,
           ].join("\n"),
           {
             fontSize: `${theme.fonts.body.size}px`,
             fontFamily: theme.fonts.body.family,
             color: colorToString(theme.color.text.primary),
             lineSpacing: 4,
-            wordWrap: { width: panelW - 32 },
+            // The pool line and expanded reward labels are longer than the
+            // old abbreviations; wrap within the panel instead of clipping.
+            wordWrap: { width: panelW - 48 },
           },
         ),
       )
       .setDepth(DEPTH_MODAL);
 
-    // Checkbox \u2014 "Auto-buy cheapest ship if none idle".
-    const cbY = panelY + panelH - 88;
-    const cbSize = 16;
+    // Buttons. The dead "Auto-buy cheapest ship" checkbox is gone: ships no
+    // longer exist in the capacity-pool model.
 
-    const checkBg = layer
-      .track(
-        this.add
-          .rectangle(panelX + 16 + cbSize / 2, cbY + cbSize / 2, cbSize, cbSize)
-          .setStrokeStyle(1, theme.color.accent.primary)
-          .setFillStyle(theme.color.surface.default)
-          .setInteractive({ useHandCursor: true }),
-      )
-      .setDepth(DEPTH_MODAL);
-
-    const checkMark = layer
-      .track(
-        this.add
-          .text(panelX + 16 + cbSize / 2, cbY + cbSize / 2, "\u2713", {
-            fontSize: "13px",
-            fontFamily: theme.fonts.body.family,
-            color: colorToString(theme.color.accent.primary),
-          })
-          .setOrigin(0.5),
-      )
-      .setDepth(DEPTH_MODAL)
-      .setVisible(autoBuyChecked);
-
-    const cbLabel = layer
-      .track(
-        this.add
-          .text(
-            panelX + 16 + cbSize + 8,
-            cbY,
-            "Auto-buy cheapest ship if none idle",
-            {
-              fontSize: `${theme.fonts.body.size}px`,
-              fontFamily: theme.fonts.body.family,
-              color: colorToString(theme.color.text.primary),
-            },
-          )
-          .setInteractive({ useHandCursor: true }),
-      )
-      .setDepth(DEPTH_MODAL);
-
-    const toggleCheckbox = () => {
-      autoBuyChecked = !autoBuyChecked;
-      checkMark.setVisible(autoBuyChecked);
-      checkBg.setStrokeStyle(
-        1,
-        autoBuyChecked ? theme.color.accent.primary : theme.color.text.muted,
-      );
-    };
-    checkBg.on("pointerup", toggleCheckbox);
-    cbLabel.on("pointerup", toggleCheckbox);
-
-    // Buttons.
-    const buttonY = panelY + panelH - 52;
+    const buttonY = panelY + panelH - 48;
 
     layer
       .track(
@@ -686,11 +674,6 @@ export class ContractsScene extends Phaser.Scene {
             if (!patch) return;
 
             let nextState = { ...freshState, ...patch };
-
-            // Auto-buy/auto-assign UI removed: ships no longer exist in the
-            // capacity-pool model. Contracts auto-link to their route at
-            // accept time; capacity is drawn from the global pool.
-            void autoBuyChecked;
 
             gameStore.setState(nextState);
             this.selectedAvailableId = null;
@@ -714,7 +697,11 @@ export class ContractsScene extends Phaser.Scene {
               accentColor: empire?.color,
             });
           },
-        }),
+        })
+          // Primary action: light up the Button's selected/hover state so the
+          // Accept CTA reads as the default choice against a plain Cancel.
+          .setActive(true)
+          .setDepth(DEPTH_MODAL),
       )
       .setDepth(DEPTH_MODAL);
 
@@ -758,7 +745,7 @@ export class ContractsScene extends Phaser.Scene {
         cargo: c.cargoType,
         turnsLeft: c.turnsRemaining,
         status: contractStatusLabel(c),
-        reward: rewardSummary(c),
+        reward: rewardTableSummary(c),
       };
     });
     this.activeTable.setRows(rows);
@@ -798,7 +785,8 @@ export class ContractsScene extends Phaser.Scene {
         label: "Status",
         value: hasShip ? "\u2713 On Track" : "\u26A0 No ship assigned!",
       },
-      { label: "Reward", value: rewardSummary(c) },
+      // Single-line portrait row — use the compact reward form.
+      { label: "Reward", value: rewardTableSummary(c) },
     ];
 
     this.portrait.updatePortrait(
