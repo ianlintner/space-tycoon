@@ -36,6 +36,8 @@ export function labelFontSize(style: LabelStyle): number {
 export class Label extends Phaser.GameObjects.Text {
   private readonly labelStyle: LabelStyle;
   private layoutUnsub: (() => void) | null = null;
+  /** Size this class last chose; anything else was set by the caller. */
+  private layoutFontSize: number;
 
   constructor(scene: Phaser.Scene, config: LabelConfig) {
     const theme = getTheme();
@@ -50,6 +52,7 @@ export class Label extends Phaser.GameObjects.Text {
       wordWrap: config.maxWidth ? { width: config.maxWidth } : undefined,
     });
     this.labelStyle = style;
+    this.layoutFontSize = labelFontSize(style);
 
     this.setShadow(0, 1, "#000000", 4, true, true);
 
@@ -65,10 +68,15 @@ export class Label extends Phaser.GameObjects.Text {
     scene.add.existing(this);
   }
 
-  /** Recompute the rendered font size for the current layout. */
+  /**
+   * Recompute the rendered font size for the current layout. A size the caller
+   * authored with setFontSize() is left alone.
+   */
   refreshFontSize(): void {
     const size = labelFontSize(this.labelStyle);
-    if (this.style.fontSize === `${size}px`) return;
+    if (size === this.layoutFontSize) return;
+    if (this.style.fontSize !== `${this.layoutFontSize}px`) return;
+    this.layoutFontSize = size;
     this.setFontSize(size);
   }
 

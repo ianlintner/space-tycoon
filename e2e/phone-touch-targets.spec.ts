@@ -61,7 +61,10 @@ const locate = (page: Page, aim: Aim) =>
             typeof o.text === "string" &&
             o.text.startsWith(aim.startsWith)) ||
           ("icon" in aim && o.texture?.key === aim.icon);
-        if (matches) point = centreOf(o);
+        if (matches) {
+          point = centreOf(o);
+          (window as any).__aimed = o;
+        }
         const area = o.input?.enabled ? o.input.hitArea : null;
         if (area && typeof area.width === "number") {
           const m = o.getWorldTransformMatrix();
@@ -148,6 +151,27 @@ function expectFingerSized(name: string, zone: Zone): void {
     .toBeGreaterThanOrEqual(44);
 }
 
+/** True once the object last aimed at by text has left the screen. */
+const aimedIsGone = (page: Page) =>
+  page.evaluate(() => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    let o = (window as any).__aimed;
+    if (!o.scene || !o.scene.sys.isActive()) return true;
+    for (; o; o = o.parentContainer) if (!o.visible) return true;
+    return false;
+  });
+
+/** Tap a dialog button and require that the tap actually dismissed it. */
+async function dismiss(page: Page, aim: Aim, name: string): Promise<void> {
+  await tap(page, aim, name);
+  await expect
+    .poll(() => aimedIsGone(page), {
+      message: `${name} dismisses its dialog`,
+      timeout: 60_000,
+    })
+    .toBe(true);
+}
+
 async function measure(page: Page, aim: Aim, name: string): Promise<void> {
   expectFingerSized(name, (await settle(page, aim)).zone!);
 }
@@ -187,7 +211,7 @@ async function clearDialogs(
     let tapped = false;
     for (const [aim, name] of DISMISSERS) {
       if (!(await present(page, aim))) continue;
-      await tap(page, aim, name);
+      await dismiss(page, aim, name);
       seen.add(name);
       tapped = true;
       break;
@@ -274,6 +298,9 @@ test("finger-sized controls across setup, first route and two quarters", async (
   await expect
     .poll(async () => await activeScenes(page), { timeout: 90_000 })
     .toContain("GameHUDScene");
+  // The tutorial opens a beat after the HUD; wait for it so End Turn being
+  // visible underneath can't end the dialog loop early.
+  await settle(page, { text: "Continue  ▶" });
   await clearDialogs(
     page,
     () => present(page, { testId: "btn-end-turn" }),
@@ -300,6 +327,7 @@ test("finger-sized controls across setup, first route and two quarters", async (
   await expect
     .poll(async () => await activeScenes(page), { timeout: 90_000 })
     .toContain("RoutesScene");
+  // The row's live input rectangle (enabled, clipped to its frame), not art.
   const rowAim = async (table: "finderTable" | "routeTable") => {
     const read = () =>
       page.evaluate((table) => {
@@ -307,16 +335,21 @@ test("finger-sized controls across setup, first route and two quarters", async (
         const game = window.__SFT_GAME as any;
         const canvas = game.canvas.getBoundingClientRect();
         const k = canvas.width / game.scale.gameSize.width;
-        const b = game.scene.getScene("RoutesScene")[table]?.getFirstRowBounds();
-        return b
-          ? {
-              scene: "RoutesScene",
-              x: canvas.x + b.x * k,
-              y: canvas.y + b.y * k,
-              width: b.w * k,
-              height: b.h * k,
-            }
-          : null;
+        const row = game.scene
+          .getScene("RoutesScene")
+          [table]?.bodyContainer.list.find(
+            (o: any) => o.getData?.("rowIndex") === 0,
+          );
+        if (!row?.visible || !row.input?.enabled) return null;
+        const area = row.input.hitArea;
+        const m = row.getWorldTransformMatrix();
+        return {
+          scene: "RoutesScene",
+          x: canvas.x + (m.tx + area.x - row.displayOriginX) * k,
+          y: canvas.y + (m.ty + area.y - row.displayOriginY) * k,
+          width: area.width * k,
+          height: area.height * k,
+        };
       }, table);
     await expect.poll(read, { timeout: 60_000 }).not.toBeNull();
     return (await read())!;
@@ -373,7 +406,7 @@ test("finger-sized controls across setup, first route and two quarters", async (
       timeout: 60_000,
     })
     .toBe(1);
-  await tap(page, { text: "OK" }, "route created OK");
+  await dismiss(page, { text: "OK" }, "route created OK");
 
   await tap(page, { startsWith: "⚓ Active Routes" });
   const routeRow = await rowAim("routeTable");
@@ -408,10 +441,15 @@ test("finger-sized controls across setup, first route and two quarters", async (
         .toBe(true);
     }).toPass({ timeout: 180_000 });
     await tap(page, { text: "Skip" }, `playback Skip, quarter ${quarter}`);
-    const continueAim: Aim = { startsWith: "Continue to " };
-    await measure(page, continueAim, `report Continue, quarter ${quarter}`);
-    await tap(page, continueAim);
+    await dismiss(
+      page,
+      { startsWith: "Continue to " },
+      `report Continue, quarter ${quarter}`,
+    );
     seen.add("report Continue");
+    await expect
+      .poll(async () => await activeScenes(page), { timeout: 60_000 })
+      .not.toContain("TurnReportScene");
     await expect
       .poll(async () => (await state(page)).turn, { timeout: 120_000 })
       .toBe(quarter + 1);
@@ -420,4 +458,105 @@ test("finger-sized controls across setup, first route and two quarters", async (
   expect([...seen], "both kinds of Continue were tapped").toEqual(
     expect.arrayContaining(["dialogue Continue", "report Continue"]),
   );
+});
+
+/** Every hit zone and option of a game that was resized from desktop. */
+test("dropdowns, tables and actions follow a desktop to phone resize", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const phone = { width: 750, height: 342 };
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/?play=1&debug=1");
+  await page.waitForFunction(
+    () =>
+      window.__sft?.currentScene().active.includes("GalaxySetupScene") ?? false,
+    undefined,
+    { timeout: 90_000 },
+  );
+  await settle(page, { text: "Spiral" });
+  await page.setViewportSize(phone);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () => (window.__SFT_GAME as any).scale.gameSize.height as number,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBeLessThan(600);
+
+  // The trigger created at desktop size is finger-sized now.
+  await tap(page, { text: "Spiral" }, "Shape dropdown");
+  for (const option of ["Spiral", "Elliptical", "Ring", "Irregular"]) {
+    const { point, zone } = await settle(page, { text: option });
+    expectFingerSized(`Shape ${option}`, zone!);
+    expect(point.y, `${option} is on screen`).toBeLessThan(phone.height);
+  }
+  await tap(page, { text: "Irregular" }, "last Shape option");
+  await settle(page, { text: "Irregular" });
+
+  await tap(page, { testId: "btn-launch" }, "Launch");
+  await expect
+    .poll(async () => await activeScenes(page), { timeout: 90_000 })
+    .toContain("GameHUDScene");
+
+  // Routes: open at desktop size, then turn into the phone.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => window.__sft!.goToScene("RoutesScene"));
+  await expect
+    .poll(async () => await activeScenes(page), { timeout: 90_000 })
+    .toContain("RoutesScene");
+  await page.setViewportSize(phone);
+
+  const routes = () =>
+    page.evaluate(() => {
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const game = window.__SFT_GAME as any;
+      const scene = game.scene.getScene("RoutesScene");
+      const k =
+        game.canvas.getBoundingClientRect().width / game.scale.gameSize.width;
+      const screen = game.scale.gameSize;
+      const dropdowns = scene.finderFilters.filter((f: any) => f.options);
+      // Open each menu in turn and collect its option rectangles.
+      const menus = dropdowns.map((d: any) => {
+        d.openDropdown();
+        const rows = [...d.optionBgsMap.values()].map((o: any) => ({
+          h: o.input.hitArea.height * k,
+          onScreen:
+            o.x >= 0 &&
+            o.y >= 0 &&
+            o.x + o.width <= screen.width &&
+            o.y + o.height <= screen.height,
+        }));
+        const result = {
+          trigger: d.bg.input.hitArea.height * k,
+          options: d.options.length,
+          rows,
+        };
+        d.closeDropdown();
+        return result;
+      });
+      const actions = scene.activeButtons.map(
+        (b: any) => b.y + b.height <= screen.height,
+      );
+      return { short: screen.height < 600, menus, actions };
+    });
+  await expect.poll(async () => (await routes()).short).toBe(true);
+  const { menus, actions } = await routes();
+  expect(menus).toHaveLength(4);
+  for (const menu of menus) {
+    expect(Math.round(menu.trigger)).toBeGreaterThanOrEqual(44);
+    expect(menu.rows).toHaveLength(menu.options);
+    for (const row of menu.rows) {
+      expect(Math.round(row.h)).toBeGreaterThanOrEqual(44);
+      expect(row.onScreen).toBe(true);
+    }
+  }
+  expect(actions, "Active Routes actions on screen").toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
 });

@@ -375,8 +375,7 @@ export class DataTable extends Phaser.GameObjects.Container {
     viewBottom: number,
   ): void {
     const hitArea = entry.bg.input?.hitArea as
-      | Phaser.Geom.Rectangle
-      | undefined;
+      Phaser.Geom.Rectangle | undefined;
     if (!hitArea) return;
     const localTop = Math.max(0, viewTop - entry.top);
     const localBottom = Math.min(entry.height, viewBottom - entry.top);
@@ -385,6 +384,8 @@ export class DataTable extends Phaser.GameObjects.Container {
       entry.bg.disableInteractive();
       return;
     }
+    // A row that scrolled off was disabled; bring it back.
+    if (entry.bg.input && !entry.bg.input.enabled) entry.bg.setInteractive();
     // Keep the hit area a Rectangle matching the visible slice of the row.
     hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
   }
@@ -532,7 +533,7 @@ export class DataTable extends Phaser.GameObjects.Container {
       // Rows are built with their hit area enabled; immediately clip them to
       // the viewport so rows below the frame can't intercept pointer input
       // until the next scroll event arrives.
-      this.setViewportScrollY(this.scrollY);
+      this.setViewportScrollY(this.viewportScrollY);
     }
   }
 
@@ -791,17 +792,15 @@ export class DataTable extends Phaser.GameObjects.Container {
    *        and re-renders header + rows so any flex columns absorb the new
    *        surplus. Columns with no `flex` keep their pixel width.
    *
-   * Height: ignored when `contentSized: true` (height is row-driven in that
-   *         mode). In scrollable mode the new height becomes the visible
-   *         viewport; call `setRows` afterwards to recompute scroll bounds.
+   * Height: the visible viewport. With `contentSized: true` the table's own
+   *         height stays row-driven and this is the surrounding frame's
+   *         height, used to clip row hit areas.
    */
   public setSize(width: number, height: number): this {
     super.setSize(width, height);
     const widthChanged = this.tableConfig.width !== width;
     this.tableConfig.width = width;
-    if (!this.contentSized) {
-      this.tableConfig.height = height;
-    }
+    this.tableConfig.height = height;
     this.redrawChrome();
     // Re-render rows so flex columns pick up the new widths, and so rows
     // switch between desktop and finger-sized heights when the layout
@@ -821,8 +820,29 @@ export class DataTable extends Phaser.GameObjects.Container {
       // Row heights change with the layout, so the set of rows inside the
       // viewport changes too. Re-clip their hit areas now.
       this.setViewportScrollY(this.viewportScrollY);
+    } else if (!this.contentSized) {
+      this.refreshViewport();
     }
     return this;
+  }
+
+  /** Re-fit the standalone mask, scroll bounds and rows to a new size. */
+  private refreshViewport(): void {
+    const { width, height } = this.tableConfig;
+    const viewportH = height - this.headerHeight;
+    this.maskShape?.clear();
+    this.maskShape?.fillStyle(0xffffff);
+    this.maskShape?.fillRect(0, this.headerHeight, width, viewportH);
+    this.scrollTrack?.setX(width - 4).setSize(4, viewportH);
+    this.scrollThumb?.setX(width - 4);
+    this.maxScroll = Math.max(
+      0,
+      this._contentHeight - this.headerHeight - viewportH,
+    );
+    this.scrollY = Math.min(this.scrollY, this.maxScroll);
+    this.bodyContainer.y = this.headerHeight - this.scrollY;
+    this.updateScrollIndicator();
+    this.clipRowsToViewport();
   }
 
   /** Mutate existing chrome objects in place (no scene.add.* calls). */
@@ -917,8 +937,7 @@ export class DataTable extends Phaser.GameObjects.Container {
         );
         const visibleH = Math.max(0, localBottom - localTop);
         const hitArea = entry.bg.input?.hitArea as
-          | Phaser.Geom.Rectangle
-          | undefined;
+          Phaser.Geom.Rectangle | undefined;
         if (hitArea) {
           hitArea.setTo(0, localTop, this.tableConfig.width, visibleH);
         }

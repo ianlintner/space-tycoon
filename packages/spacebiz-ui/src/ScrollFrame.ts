@@ -232,10 +232,10 @@ export class ScrollFrame extends Phaser.GameObjects.Container {
     // Resize the transparent wheel hit-area.
     this.wheelHitArea.width = this.viewportWidth;
     this.wheelHitArea.height = this.viewportHeight;
-    this.wheelHitArea.setInteractive(
-      new Phaser.Geom.Rectangle(0, 0, this.viewportWidth, this.viewportHeight),
-      Phaser.Geom.Rectangle.Contains,
-    );
+    // setInteractive() would keep the old rectangle; resize it in place.
+    (
+      this.wheelHitArea.input?.hitArea as Phaser.Geom.Rectangle | undefined
+    )?.setTo(0, 0, this.viewportWidth, this.viewportHeight);
 
     // Redraw the mask shape in place (clear + re-fill; same object, same mask).
     this.maskShape.clear();

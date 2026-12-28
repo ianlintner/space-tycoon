@@ -6,7 +6,7 @@ import {
   createFocusRing,
   type Focusable,
 } from "./foundation/FocusManager.ts";
-import { touchSize } from "./TouchTarget.ts";
+import { isTouchLayout, touchSize } from "./TouchTarget.ts";
 import { onLayoutChange } from "./layout/layoutChange.ts";
 
 export interface DropdownOption {
@@ -26,6 +26,11 @@ export interface DropdownConfig {
   fontSize?: number;
   /** Max rows visible before scrolling (default: 8) */
   maxVisible?: number;
+  /**
+   * Vertical band (game px) the open menu must stay inside on phone layouts,
+   * e.g. the area not covered by a HUD. Defaults to the whole canvas.
+   */
+  menuBounds?: () => { top: number; bottom: number };
 }
 
 export class Dropdown
@@ -57,6 +62,9 @@ export class Dropdown
   private canvasClickHandler: ((e: MouseEvent) => void) | null = null;
   private wheelHandler: ((e: WheelEvent) => void) | null = null;
   private layoutUnsub: (() => void) | null = null;
+  private menuBounds?: () => { top: number; bottom: number };
+  /** Where the open menu was last drawn, for the click-away test. */
+  private menuRect = { x: 0, y: 0, width: 0, height: 0 };
 
   constructor(scene: Phaser.Scene, config: DropdownConfig) {
     super(scene, config.x, config.y);
@@ -69,6 +77,7 @@ export class Dropdown
     this.heightPx = config.height ?? 36;
     this.fontSize = config.fontSize ?? theme.fonts.body.size;
     this.maxVisible = config.maxVisible ?? 8;
+    this.menuBounds = config.menuBounds;
 
     // Background
     this.bg = scene.add
@@ -165,15 +174,18 @@ export class Dropdown
   private setHitArea(): void {
     const hitW = Math.max(this.widthPx, touchSize(1));
     const hitH = Math.max(this.heightPx, touchSize(1));
-    this.bg.setInteractive(
-      new Phaser.Geom.Rectangle(
-        -(hitW - this.widthPx) / 2,
-        -(hitH - this.heightPx) / 2,
-        hitW,
-        hitH,
-      ),
-      Phaser.Geom.Rectangle.Contains,
-    );
+    const x = -(hitW - this.widthPx) / 2;
+    const y = -(hitH - this.heightPx) / 2;
+    // setInteractive() keeps an existing hit rectangle, so resize it in place.
+    const area = this.bg.input?.hitArea as Phaser.Geom.Rectangle | undefined;
+    if (area) {
+      area.setTo(x, y, hitW, hitH);
+    } else {
+      this.bg.setInteractive(
+        new Phaser.Geom.Rectangle(x, y, hitW, hitH),
+        Phaser.Geom.Rectangle.Contains,
+      );
+    }
     if (this.bg.input) {
       this.bg.input.cursor = "pointer";
     }
@@ -183,6 +195,49 @@ export class Dropdown
   refreshHitZone(): void {
     if (!this.bg) return;
     this.setHitArea();
+    // An open menu was laid out for the old canvas; reopen to get the new one.
+    this.closeDropdown();
+  }
+
+  /**
+   * Options shown at once. Phones have no wheel, so every option is on screen
+   * (in columns if needed); desktop keeps the scrolling window.
+   */
+  private visibleCapacity(): number {
+    return isTouchLayout() ? this.options.length : this.maxVisible;
+  }
+
+  /** Where the open menu goes: position, row height and grid shape. */
+  private menuGeometry() {
+    const world = this.getWorldTransformMatrix();
+    const optH = this.optionRowHeight();
+    const count = Math.min(this.visibleCapacity(), this.options.length);
+    let x = world.tx;
+    let y = world.ty + this.heightPx;
+    let columns = 1;
+    let rows = count;
+    if (isTouchLayout() && count > 0) {
+      const { top, bottom } = this.menuBounds?.() ?? {
+        top: 0,
+        bottom: this.scene.scale.height,
+      };
+      const fit = Math.max(1, Math.floor((bottom - top) / optH));
+      columns = Math.ceil(count / fit);
+      rows = Math.ceil(count / columns);
+      const menuH = rows * optH;
+      if (y + menuH > bottom) {
+        // Open upward when it fits there, else slide up over the trigger.
+        y =
+          world.ty - menuH >= top
+            ? world.ty - menuH
+            : Math.max(top, bottom - menuH);
+      }
+      x = Math.max(
+        0,
+        Math.min(x, this.scene.scale.width - columns * this.widthPx),
+      );
+    }
+    return { x, y, optH, columns, rows, count };
   }
 
   /** Height of one option row in the open menu (finger-sized on phones). */
@@ -284,13 +339,14 @@ export class Dropdown
 
   /** Scroll `scrollTop` so that `index` is within the visible window. */
   private ensureVisible(index: number): void {
-    const visibleEnd = this.scrollTop + this.maxVisible - 1;
+    const capacity = this.visibleCapacity();
+    const visibleEnd = this.scrollTop + capacity - 1;
     if (index < this.scrollTop) {
       this.scrollTop = index;
       this.renderDropdownItems();
       this.setHighlight(index);
     } else if (index > visibleEnd) {
-      this.scrollTop = index - this.maxVisible + 1;
+      this.scrollTop = index - capacity + 1;
       this.renderDropdownItems();
       this.setHighlight(index);
     }
@@ -343,10 +399,11 @@ export class Dropdown
     playUiSfx("ui_click");
 
     // Centre the window on the selected item, clamped to valid range.
-    const maxTop = Math.max(0, this.options.length - this.maxVisible);
+    const capacity = this.visibleCapacity();
+    const maxTop = Math.max(0, this.options.length - capacity);
     this.scrollTop = Math.max(
       0,
-      Math.min(maxTop, this.selectedIndex - Math.floor(this.maxVisible / 2)),
+      Math.min(maxTop, this.selectedIndex - Math.floor(capacity / 2)),
     );
 
     this.renderDropdownItems();
@@ -361,7 +418,7 @@ export class Dropdown
       const newTop = Math.max(
         0,
         Math.min(
-          Math.max(0, this.options.length - this.maxVisible),
+          Math.max(0, this.options.length - this.visibleCapacity()),
           this.scrollTop + delta,
         ),
       );
@@ -372,7 +429,7 @@ export class Dropdown
         // Re-apply highlight if still visible, else clear it.
         if (
           prevHighlight >= this.scrollTop &&
-          prevHighlight < this.scrollTop + this.maxVisible
+          prevHighlight < this.scrollTop + this.visibleCapacity()
         ) {
           this.setHighlight(prevHighlight);
         } else {
@@ -384,9 +441,8 @@ export class Dropdown
     canvas.addEventListener("wheel", this.wheelHandler, { passive: false });
 
     // Click-away listener — delayed so the current click doesn't fire it.
-    const worldPos = this.getWorldTransformMatrix();
-    const visibleRows = Math.min(this.maxVisible, this.options.length);
     this.scene.time.delayedCall(50, () => {
+      if (!this.dropdownOpen) return;
       this.canvasClickHandler = (e: MouseEvent) => {
         const rect = canvas.getBoundingClientRect();
         const scaleX = canvas.width / rect.width;
@@ -394,18 +450,20 @@ export class Dropdown
         const clickX = (e.clientX - rect.left) * scaleX;
         const clickY = (e.clientY - rect.top) * scaleY;
 
-        const menuTop = worldPos.ty + this.heightPx;
-        const menuBottom = menuTop + visibleRows * this.optionRowHeight();
-        const menuLeft = worldPos.tx;
-        const menuRight = worldPos.tx + this.widthPx;
-        const triggerTop = worldPos.ty;
+        // The trigger's own handler closes the menu; closing here as well
+        // would make that handler reopen it.
+        const world = this.getWorldTransformMatrix();
+        const area = this.bg.input?.hitArea as
+          Phaser.Geom.Rectangle | undefined;
+        const within = (
+          r: { x: number; y: number; width: number; height: number },
+          x: number,
+          y: number,
+        ) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height;
+        const onTrigger =
+          !!area && within(area, clickX - world.tx, clickY - world.ty);
 
-        if (
-          clickX < menuLeft ||
-          clickX > menuRight ||
-          clickY < triggerTop ||
-          clickY > menuBottom
-        ) {
+        if (!onTrigger && !within(this.menuRect, clickX, clickY)) {
           this.closeDropdown();
         }
       };
@@ -426,17 +484,22 @@ export class Dropdown
     this.optionBgsMap.clear();
 
     const theme = getTheme();
-    const optH = this.optionRowHeight();
-    const worldPos = this.getWorldTransformMatrix();
-    const visibleCount = Math.min(this.maxVisible, this.options.length);
+    const menu = this.menuGeometry();
+    const { optH, count: visibleCount } = menu;
+    this.menuRect = {
+      x: menu.x,
+      y: menu.y,
+      width: menu.columns * this.widthPx,
+      height: menu.rows * optH,
+    };
     const end = Math.min(this.scrollTop + visibleCount, this.options.length);
 
     // Up-scroll indicator
     if (this.scrollTop > 0) {
-      const indY = worldPos.ty + this.heightPx - Math.floor(optH * 0.35);
+      const indY = menu.y - Math.floor(optH * 0.35);
       const ind = this.scene.add
         .text(
-          worldPos.tx + Math.floor(this.widthPx / 2),
+          menu.x + Math.floor(this.widthPx / 2),
           indY,
           `\u25B2 ${this.scrollTop} more`,
           {
@@ -451,14 +514,15 @@ export class Dropdown
     }
 
     for (let i = this.scrollTop; i < end; i++) {
-      const renderRow = i - this.scrollTop;
+      const slot = i - this.scrollTop;
       const opt = this.options[i];
-      const optY = worldPos.ty + this.heightPx + renderRow * optH;
+      const optX = menu.x + Math.floor(slot / menu.rows) * this.widthPx;
+      const optY = menu.y + (slot % menu.rows) * optH;
       const isSelected = i === this.selectedIndex;
 
       const optBg = this.scene.add
         .rectangle(
-          worldPos.tx,
+          optX,
           optY,
           this.widthPx,
           optH,
@@ -470,7 +534,7 @@ export class Dropdown
       this.optionBgsMap.set(i, optBg);
 
       const optBorder = this.scene.add
-        .rectangle(worldPos.tx, optY, this.widthPx, optH)
+        .rectangle(optX, optY, this.widthPx, optH)
         .setOrigin(0, 0)
         .setStrokeStyle(
           1,
@@ -481,18 +545,13 @@ export class Dropdown
       this.overlayObjects.push(optBorder);
 
       const optLabel = this.scene.add
-        .text(
-          worldPos.tx + theme.spacing.sm,
-          optY + Math.floor(optH / 2),
-          opt.label,
-          {
-            fontSize: `${this.fontSize}px`,
-            fontFamily: theme.fonts.body.family,
-            color: colorToString(
-              isSelected ? theme.colors.accent : theme.colors.text,
-            ),
-          },
-        )
+        .text(optX + theme.spacing.sm, optY + Math.floor(optH / 2), opt.label, {
+          fontSize: `${this.fontSize}px`,
+          fontFamily: theme.fonts.body.family,
+          color: colorToString(
+            isSelected ? theme.colors.accent : theme.colors.text,
+          ),
+        })
         .setOrigin(0, 0.5)
         .setDepth(1002);
       this.overlayObjects.push(optLabel);
@@ -523,14 +582,10 @@ export class Dropdown
     // Down-scroll indicator
     const remaining = this.options.length - end;
     if (remaining > 0) {
-      const indY =
-        worldPos.ty +
-        this.heightPx +
-        visibleCount * optH +
-        Math.floor(optH * 0.35);
+      const indY = menu.y + visibleCount * optH + Math.floor(optH * 0.35);
       const ind = this.scene.add
         .text(
-          worldPos.tx + Math.floor(this.widthPx / 2),
+          menu.x + Math.floor(this.widthPx / 2),
           indY,
           `\u25BC ${remaining} more`,
           {

@@ -26,6 +26,42 @@ describe("DataTable", () => {
     scene = createMockScene();
   });
 
+  it("clips row input to a shrunken frame and restores scrolled-off rows", () => {
+    const rows = Array.from({ length: 20 }, (_, n) => ({
+      name: `R${n}`,
+      value: n,
+    }));
+    for (const contentSized of [true, false]) {
+      const table = new DataTable(scene as never, {
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 400,
+        columns: COLUMNS,
+        contentSized,
+      });
+      table.setRows(rows);
+      const internals = table as unknown as {
+        rowEntries: Array<{ bg: { input: { enabled: boolean } } }>;
+        handleWheel(dz: number): void;
+      };
+      const enabled = (n: number) => internals.rowEntries[n].bg.input.enabled;
+
+      expect(enabled(8)).toBe(true);
+      table.setSize(300, 120);
+      expect(enabled(8)).toBe(false);
+      table.setSize(300, 400);
+      expect(enabled(8)).toBe(true);
+
+      if (!contentSized) {
+        internals.handleWheel(10_000);
+        expect(enabled(0)).toBe(false);
+        internals.handleWheel(-10_000);
+        expect(enabled(0)).toBe(true);
+      }
+    }
+  });
+
   it("recomputes finger-sized rows after a resize to phone landscape", () => {
     const cssW = window.innerWidth;
     const cssH = window.innerHeight;
