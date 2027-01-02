@@ -1321,3 +1321,95 @@ test("Ticket 3: Guided First Year Q1→Q4 strip and honest contract modal", asyn
     );
   }
 });
+
+test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
+  page,
+  sft,
+}) => {
+  void sft;
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
+  const waitScene = (key: string) =>
+    page.waitForFunction(
+      (k) =>
+        (window as unknown as QAWindow).__sft
+          ?.currentScene()
+          .active.includes(k) ?? false,
+      key,
+      { timeout: 120_000, polling: 200 },
+    );
+  await waitScene("MainMenuScene");
+  await page.evaluate(async () => {
+    await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
+  });
+  await waitScene("GalaxySetupScene");
+  await page.evaluate(() => {
+    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxySetupScene",
+    ) as { seed: number; nameIndex: number };
+    setup.seed = 4242;
+    setup.nameIndex = 0;
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
+  );
+  await waitScene("GameHUDScene");
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("dialogue-skip"),
+  );
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-let-s-go"),
+  );
+  await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    mod.gameStore.setState({
+      ...st,
+      turn: 5,
+      adviser: { ...st.adviser, tutorialComplete: true, tutorialSkipped: true },
+      unlockedNavTabs: Array.from(new Set([...st.unlockedNavTabs, "rivals"])),
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string) => void };
+    hud.switchContentScene("CompetitionScene");
+  });
+  await waitScene("CompetitionScene");
+  await page.waitForTimeout(500);
+  const selected = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "CompetitionScene",
+    ) as unknown as {
+      updatePortraitForCompany: (id: string, companies: unknown[]) => void;
+    };
+    const store = (window as unknown as QAWindow).__sft!.state<{
+      aiCompanies: Array<{ id: string }>;
+    }>();
+    const first = store.aiCompanies[0];
+    if (!first) return null;
+    scene.updatePortraitForCompany(first.id, store.aiCompanies);
+    return first.id;
+  });
+  expect(selected).toBeTruthy();
+  await page.waitForTimeout(400);
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.click("rivals-show-on-map"),
+  );
+  await waitScene("GalaxyMapScene");
+  const filter = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxyMapScene",
+    ) as unknown as { companyFilter?: string | null };
+    return scene.companyFilter ?? null;
+  });
+  expect(filter).toBe(selected);
+  fs.copyFileSync(
+    path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
+    path.join(retainedDir, "st-sprint-t4-rivals-q5.png"),
+  );
+});

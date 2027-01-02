@@ -72,6 +72,7 @@ export class GalaxyMapScene extends Phaser.Scene {
   // Routes/ships not matching the filter are ghosted; full hide is via the
   // ship layer toggle.
   private companyFilter: string | null = null;
+  private pendingFilterCompanyId: string | null = null;
   private companyFilterCycle: (string | null)[] = [null];
   private companyFilterButton: LayerToggleButton | null = null;
   /** Refresher for the bottom filter button (label text + styling). */
@@ -119,6 +120,10 @@ export class GalaxyMapScene extends Phaser.Scene {
 
   constructor() {
     super({ key: "GalaxyMapScene" });
+  }
+
+  init(data?: { filterCompanyId?: string }): void {
+    this.pendingFilterCompanyId = data?.filterCompanyId ?? null;
   }
 
   create(): void {
@@ -328,6 +333,7 @@ export class GalaxyMapScene extends Phaser.Scene {
       this.refreshCompanyFilterButton = null;
       this.lastHqMarkerKey = null;
       this.lastLegendKey = null;
+      this.pendingFilterCompanyId = null;
       for (const btn of this.viewModeButtons) {
         btn.bg.destroy();
         btn.label.destroy();
@@ -350,6 +356,9 @@ export class GalaxyMapScene extends Phaser.Scene {
     };
     this.events.once("shutdown", cleanup);
     this.events.once("destroy", cleanup);
+    if (this.pendingFilterCompanyId !== null) {
+      this.applyCompanyFilter(this.pendingFilterCompanyId);
+    }
   }
 
   /**
@@ -1125,6 +1134,10 @@ export class GalaxyMapScene extends Phaser.Scene {
    * and the bottom cycle button call this, and it refreshes BOTH controls plus
    * the routes/ships filter, so the legend and the map can never disagree.
    */
+  applyCompanyFilter(companyId: string | null): void {
+    this.setCompanyFilter(companyId);
+  }
+
   private setCompanyFilter(next: string | null): void {
     this.companyFilter = next;
     this.view3D?.setRouteCompanyFilter(next);

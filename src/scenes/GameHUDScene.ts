@@ -1857,7 +1857,7 @@ export class GameHUDScene extends Phaser.Scene {
    * must use this instead of calling scene.start() directly.
    * Access from any scene: (this.scene.get("GameHUDScene") as GameHUDScene).switchContentScene(name)
    */
-  switchContentScene(sceneName: string, data?: object): void {
+  switchContentScene(sceneName: string, data?: Record<string, unknown>): void {
     const audio = getAudioDirector();
     const theme = getTheme();
 
@@ -1953,6 +1953,16 @@ export class GameHUDScene extends Phaser.Scene {
         this.updateActionPrompt();
         this.updateNavVisualState(sceneName, theme);
         this.scene.bringToTop();
+      }
+      if (
+        sceneName === "GalaxyMapScene" &&
+        typeof data?.filterCompanyId === "string"
+      ) {
+        (
+          this.scene.get("GalaxyMapScene") as unknown as {
+            applyCompanyFilter?: (id: string | null) => void;
+          }
+        ).applyCompanyFilter?.(data.filterCompanyId);
       }
       return;
     }
