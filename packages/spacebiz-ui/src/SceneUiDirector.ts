@@ -181,6 +181,9 @@ export class SceneUiLayer {
   trackFocusable(widget: Focusable): Focusable {
     if (!this.layerFocusables.includes(widget))
       this.layerFocusables.push(widget);
+    // Trapped widgets may activate on Enter/Space while this layer is the
+    // topmost trap, even though scene focus is suspended.
+    FocusManager.assignTrap(widget, this);
     return widget;
   }
   private isDestroyed = false;
@@ -317,7 +320,10 @@ export class SceneUiLayer {
         (l) => l !== this,
       );
       this.scene.input.keyboard?.off("keydown", this.layerKeyHandler);
-      this.layerFocusables.forEach((w) => w.blur());
+      this.layerFocusables.forEach((w) => {
+        FocusManager.unassignTrap(w);
+        w.blur();
+      });
       this.layerFocusables = [];
       this.layerFocusedIndex = -1;
       FocusManager.resumeAll(this);

@@ -266,3 +266,34 @@ describe("FocusManager suspension", () => {
     expect(FocusManager.suspended).toBe(false);
   });
 });
+
+describe("FocusManager.isKeyAllowed (trap-aware activation)", () => {
+  it("allows every widget when nothing is suspended", () => {
+    const w = new FakeWidget();
+    expect(FocusManager.isKeyAllowed(w)).toBe(true);
+  });
+
+  it("denies unassigned widgets while suspended, allows top-trap widgets", () => {
+    const top = {};
+    const under = {};
+    const trapped = new FakeWidget();
+    const covered = new FakeWidget();
+    const background = new FakeWidget();
+    FocusManager.pushTrap(under);
+    FocusManager.pushTrap(top);
+    FocusManager.suspendAll(under);
+    FocusManager.suspendAll(top);
+    FocusManager.assignTrap(trapped, top);
+    FocusManager.assignTrap(covered, under);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(true);
+    expect(FocusManager.isKeyAllowed(covered)).toBe(false);
+    expect(FocusManager.isKeyAllowed(background)).toBe(false);
+    FocusManager.unassignTrap(trapped);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(false);
+    FocusManager.popTrap(top);
+    FocusManager.popTrap(under);
+    FocusManager.resumeAll(top);
+    FocusManager.resumeAll(under);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(true);
+  });
+});

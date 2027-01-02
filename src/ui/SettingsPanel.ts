@@ -173,6 +173,7 @@ export class SettingsPanel {
     FocusManager.popTrap(this);
     FocusManager.resumeAll(this);
     for (const obj of this.tracked) {
+      FocusManager.unassignTrap(obj);
       if (obj.active) obj.destroy();
     }
     this.tracked = [];
@@ -461,6 +462,17 @@ export class SettingsPanel {
       },
     });
     this.tracked.push(closeBtn);
+
+    // Buttons in the panel may activate on Enter/Space while the panel is the
+    // topmost trap, even though scene focus is suspended.
+    for (const obj of this.tracked) {
+      if (
+        typeof (obj as unknown as Focusable).isFocusable === "function" &&
+        typeof (obj as unknown as Focusable).focus === "function"
+      ) {
+        FocusManager.assignTrap(obj as unknown as Focusable, this);
+      }
+    }
 
     // Re-fire the active tab's refresh hook so dynamic state (last save time,
     // current track) is shown immediately on open.

@@ -75,6 +75,28 @@ export class FocusManager {
   private static readonly suspensionTokens = new Set<object>();
   private static readonly handledEvents = new WeakSet<object>();
   private static readonly trapStack: object[] = [];
+  /** Widget -> owning trap token, for widgets trapped inside a layer/panel. */
+  private static readonly trapOwners = new WeakMap<object, object>();
+  /** Record that `widget` lives inside trap `token` (e.g. an overlay layer). */
+  static assignTrap(widget: object, token: object): void {
+    FocusManager.trapOwners.set(widget, token);
+  }
+  /** Drop any trap assignment for `widget` (layer/panel destroyed). */
+  static unassignTrap(widget: object): void {
+    FocusManager.trapOwners.delete(widget);
+  }
+  /**
+   * Whether a keyboard activation for `widget` may proceed. While nothing is
+   * suspended this is always true. While suspended, only widgets assigned to
+   * the *topmost* trap may activate — background widgets stay inert and
+   * widgets in a covered (non-top) trap stay inert too. Unassigned widgets
+   * are denied while suspended.
+   */
+  static isKeyAllowed(widget: object): boolean {
+    if (!FocusManager.suspended) return true;
+    const owner = FocusManager.trapOwners.get(widget);
+    return owner !== undefined && FocusManager.isTopTrap(owner);
+  }
   static pushTrap(token: object): void {
     if (!FocusManager.trapStack.includes(token))
       FocusManager.trapStack.push(token);

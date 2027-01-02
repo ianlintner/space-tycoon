@@ -1094,7 +1094,7 @@ export class DataTable
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
-    if (FocusManager.suspended) return;
+    if (!FocusManager.isKeyAllowed(this)) return;
     if (
       !this.hasKeyboardFocus ||
       !this.visible ||
