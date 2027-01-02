@@ -72,7 +72,7 @@ export function guidePromptGeometry(
   buttonSize: number;
 } {
   const promptRight = contentLeft + maxContentWidth - 8;
-  const promptY = contentTop + 60;
+  const promptY = contentTop + 98;
   if (!guideActive) {
     return {
       promptRight,

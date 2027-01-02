@@ -636,7 +636,10 @@ export class GalaxyMapScene extends Phaser.Scene {
       );
     }
     this.hudTitleLabel?.setPosition(L.mainContentLeft + 16, hudLabelTop);
-    this.hudSlotsLabel?.setPosition(L.mainContentLeft + 16, hudLabelTop + 16);
+    this.hudSlotsLabel?.setPosition(
+      L.mainContentLeft + 16,
+      hudLabelTop + getTheme().fonts.caption.size + 4,
+    );
     this.hudHintText?.setPosition(
       L.mainContentLeft + L.mainContentWidth - 16,
       hudLabelTop,
@@ -765,7 +768,7 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.hudTitleLabel.setDepth(901);
     this.hudSlotsLabel = new Label(this, {
       x: L.mainContentLeft + 16,
-      y: hudLabelTop + 16,
+      y: hudLabelTop + getTheme().fonts.caption.size + 4,
       text: `Sys ${sysUsed}/${sysTot} · Emp ${empUsed}/${empTot} · Gal ${galUsed}/${galTot}`,
       style: "caption",
       color: slotsUsed >= slotsTotal ? theme.colors.loss : theme.colors.textDim,

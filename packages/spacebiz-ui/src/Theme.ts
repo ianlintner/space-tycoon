@@ -447,14 +447,67 @@ export const highContrastTheme: ThemeConfig = {
  */
 export const DEFAULT_THEME: ThemeConfig = darkTheme;
 
+export type TextScale = 1 | 1.15 | 1.3;
+
+const TEXT_SCALE_STORAGE_KEY = "sft-ui-text-scale";
+
+function readInitialTextScale(): TextScale {
+  try {
+    if (typeof localStorage === "undefined") return 1;
+    const raw = localStorage.getItem(TEXT_SCALE_STORAGE_KEY);
+    if (raw === "1" || raw === "1.0") return 1;
+    if (raw === "1.15" || raw === "1.3") return Number(raw) as TextScale;
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
 let currentTheme: ThemeConfig = DEFAULT_THEME;
+let textScale: TextScale = readInitialTextScale();
+let scaledThemeCache: ThemeConfig | null = null;
+
+export function getTextScale(): TextScale {
+  return textScale;
+}
+
+export function setTextScale(scale: TextScale): void {
+  textScale = scale;
+  scaledThemeCache = null;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(TEXT_SCALE_STORAGE_KEY, String(scale));
+    }
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function scaledTheme(base: ThemeConfig, scale: TextScale): ThemeConfig {
+  const s = (n: number) => Math.round(n * scale);
+  return {
+    ...base,
+    fonts: {
+      ...base.fonts,
+      caption: { ...base.fonts.caption, size: s(base.fonts.caption.size) },
+      body: { ...base.fonts.body, size: s(base.fonts.body.size) },
+      value: { ...base.fonts.value, size: s(base.fonts.value.size) },
+      heading: { ...base.fonts.heading, size: s(base.fonts.heading.size) },
+    },
+    button: { ...base.button, fontSize: s(base.button.fontSize) },
+  };
+}
 
 export function getTheme(): ThemeConfig {
-  return currentTheme;
+  if (textScale === 1) return currentTheme;
+  if (!scaledThemeCache)
+    scaledThemeCache = scaledTheme(currentTheme, textScale);
+  return scaledThemeCache;
 }
 
 export function setTheme(theme: ThemeConfig): void {
   currentTheme = theme;
+  scaledThemeCache = null;
 }
 
 export function colorToString(color: number): string {

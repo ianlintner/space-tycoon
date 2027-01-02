@@ -188,12 +188,16 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
           align: "center",
         })
         .setOrigin(0.5, 0);
-      // A single long word ("Intelligence") can be wider than the wrap width
-      // — shrink the name to fit its card rather than spilling over the edge.
+      // Shrink the name to fit both width and remaining card height rather
+      // than spilling below the 80px card at larger text scales.
       const maxNameW = NODE_W - 6;
-      if (nameText.width > maxNameW) {
-        nameText.setScale(maxNameW / nameText.width);
-      }
+      let fitScale = 1;
+      if (nameText.width > maxNameW)
+        fitScale = Math.min(fitScale, maxNameW / nameText.width);
+      const maxNameH = HALF_H - 6 - -8;
+      if (nameText.height > maxNameH)
+        fitScale = Math.min(fitScale, maxNameH / nameText.height);
+      if (fitScale < 1) nameText.setScale(fitScale);
       // The graph viewport is masked and pannable, so off-screen node text is
       // intentionally outside the panel; nodes straddling the view edge are
       // culled by cullNodes() instead.

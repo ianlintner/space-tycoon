@@ -2,7 +2,7 @@ import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
 import { autoButtonWidth } from "./TextMetrics.ts";
 import { registerWidget } from "./WidgetHooks.ts";
-import { createFocusRing } from "./foundation/FocusManager.ts";
+import { createFocusRing, FocusManager } from "./foundation/FocusManager.ts";
 import { touchSize } from "./TouchTarget.ts";
 
 /** Hit rectangle centred on a w x h control, finger-sized on phone layouts. */
@@ -36,6 +36,7 @@ interface InternalFocusable {
 }
 
 export class Modal extends Phaser.GameObjects.Container {
+  private static stack: Modal[] = [];
   private overlay: Phaser.GameObjects.Rectangle;
   private panel: Phaser.GameObjects.Container;
   private config: ModalConfig;
@@ -452,6 +453,9 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   show(): void {
+    FocusManager.pushTrap(this);
+    FocusManager.suspendAll(this);
+    if (!Modal.stack.includes(this)) Modal.stack.push(this);
     this.isShowing = true;
     this.setVisible(true);
     // Prefer the OK button so Enter immediately confirms. The internal
@@ -464,9 +468,12 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   hide(): void {
+    FocusManager.popTrap(this);
+    Modal.stack = Modal.stack.filter((m) => m !== this);
     this.isShowing = false;
     this.setVisible(false);
     this.setFocusedIndex(-1);
+    FocusManager.resumeAll(this);
   }
 
   private setFocusedIndex(index: number): void {
@@ -500,6 +507,7 @@ export class Modal extends Phaser.GameObjects.Container {
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (!this.isShowing || !this.visible) return;
+    if (Modal.stack.at(-1) !== this || !FocusManager.isTopTrap(this)) return;
 
     if (event.code === "Tab") {
       this.cycleFocus(event.shiftKey ? -1 : 1);
@@ -526,6 +534,9 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    FocusManager.popTrap(this);
+    Modal.stack = Modal.stack.filter((m) => m !== this);
+    FocusManager.resumeAll(this);
     this.scene.input.keyboard?.off("keydown", this.handleKeyDown, this);
     super.destroy(fromScene);
   }

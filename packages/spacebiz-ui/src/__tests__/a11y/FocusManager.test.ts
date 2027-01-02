@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type * as Phaser from "phaser";
 import { FocusManager, type Focusable } from "../../foundation/FocusManager.ts";
 
@@ -58,6 +58,45 @@ class FakeWidget implements Focusable {
   }
 }
 
+describe("FocusManager trap stack", () => {
+  it("popTrap is a no-op for an absent token (no eviction of other traps)", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    FocusManager.popTrap({}); // absent: must not remove b
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(a);
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+    expect(FocusManager.isTopTrap(b)).toBe(false);
+  });
+
+  it("double-pop of the same token leaves the next trap on top", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    FocusManager.popTrap(a);
+    FocusManager.popTrap(a); // second pop: was indexOf -1 -> splice(-1, 1)
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+  });
+
+  it("pushTrap deduplicates and isTopTrap reports only the last trap", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    expect(FocusManager.isTopTrap(a)).toBe(false);
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+    expect(FocusManager.isTopTrap(a)).toBe(true);
+    FocusManager.popTrap(a);
+  });
+});
+
 describe("FocusManager", () => {
   let env: ReturnType<typeof makeScene>;
   let mgr: FocusManager;
@@ -65,6 +104,10 @@ describe("FocusManager", () => {
   beforeEach(() => {
     env = makeScene();
     mgr = FocusManager.forScene(env.scene);
+  });
+
+  afterEach(() => {
+    env.shutdown();
   });
 
   it("returns the same manager for repeated forScene() calls", () => {
@@ -133,14 +176,15 @@ describe("FocusManager", () => {
     const b = new FakeWidget();
     mgr.register(a);
     mgr.register(b);
-    const tab = {
-      code: "Tab",
-      shiftKey: false,
-      preventDefault: vi.fn(),
-    } as unknown as KeyboardEvent;
-    env.fireKey(tab);
+    const makeTab = () =>
+      ({
+        code: "Tab",
+        shiftKey: false,
+        preventDefault: vi.fn(),
+      }) as unknown as KeyboardEvent;
+    env.fireKey(makeTab());
     expect(mgr.getFocused()).toBe(a);
-    env.fireKey(tab);
+    env.fireKey(makeTab());
     expect(mgr.getFocused()).toBe(b);
     const shiftTab = {
       code: "Tab",
@@ -178,5 +222,78 @@ describe("FocusManager", () => {
     expect(a.focused).toBe(true);
     env.shutdown();
     expect(a.focused).toBe(false);
+  });
+});
+
+describe("FocusManager suspension", () => {
+  let env2: ReturnType<typeof makeScene>;
+  let mgr2: FocusManager;
+  beforeEach(() => {
+    env2 = makeScene();
+    mgr2 = FocusManager.forScene(env2.scene);
+  });
+
+  it("suspendAll pauses Tab and hides focus; resumeAll restores", () => {
+    const a = new FakeWidget();
+    const b = new FakeWidget();
+    mgr2.register(a);
+    mgr2.register(b);
+    mgr2.setFocus(a);
+    const token = {};
+    FocusManager.suspendAll(token);
+    expect(a.focused).toBe(false);
+    expect(FocusManager.suspended).toBe(true);
+    env2.fireKey({
+      code: "Tab",
+      shiftKey: false,
+      preventDefault: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(mgr2.getFocused()).toBeNull();
+    FocusManager.resumeAll(token);
+    expect(FocusManager.suspended).toBe(false);
+    expect(mgr2.getFocused()).toBe(a);
+    expect(a.focused).toBe(true);
+  });
+
+  it("suspension is reference-counted by token", () => {
+    const t1 = {};
+    const t2 = {};
+    FocusManager.suspendAll(t1);
+    FocusManager.suspendAll(t2);
+    FocusManager.resumeAll(t1);
+    expect(FocusManager.suspended).toBe(true);
+    FocusManager.resumeAll(t2);
+    expect(FocusManager.suspended).toBe(false);
+  });
+});
+
+describe("FocusManager.isKeyAllowed (trap-aware activation)", () => {
+  it("allows every widget when nothing is suspended", () => {
+    const w = new FakeWidget();
+    expect(FocusManager.isKeyAllowed(w)).toBe(true);
+  });
+
+  it("denies unassigned widgets while suspended, allows top-trap widgets", () => {
+    const top = {};
+    const under = {};
+    const trapped = new FakeWidget();
+    const covered = new FakeWidget();
+    const background = new FakeWidget();
+    FocusManager.pushTrap(under);
+    FocusManager.pushTrap(top);
+    FocusManager.suspendAll(under);
+    FocusManager.suspendAll(top);
+    FocusManager.assignTrap(trapped, top);
+    FocusManager.assignTrap(covered, under);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(true);
+    expect(FocusManager.isKeyAllowed(covered)).toBe(false);
+    expect(FocusManager.isKeyAllowed(background)).toBe(false);
+    FocusManager.unassignTrap(trapped);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(false);
+    FocusManager.popTrap(top);
+    FocusManager.popTrap(under);
+    FocusManager.resumeAll(top);
+    FocusManager.resumeAll(under);
+    expect(FocusManager.isKeyAllowed(trapped)).toBe(true);
   });
 });

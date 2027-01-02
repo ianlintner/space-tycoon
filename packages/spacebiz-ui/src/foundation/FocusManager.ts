@@ -19,17 +19,23 @@ export function createFocusRing(
 ): Phaser.GameObjects.Rectangle {
   const theme = getTheme();
   const offset = theme.focusRing.offset;
-  return scene.add
-    .rectangle(
-      originX - offset,
-      originY - offset,
-      width + offset * 2,
-      height + offset * 2,
-    )
-    .setOrigin(0, 0)
-    .setStrokeStyle(theme.focusRing.width, theme.focusRing.color)
-    .setFillStyle(0x000000, 0)
-    .setVisible(false);
+  return (
+    scene.add
+      .rectangle(
+        originX - offset,
+        originY - offset,
+        width + offset * 2,
+        height + offset * 2,
+      )
+      .setOrigin(0, 0)
+      .setStrokeStyle(theme.focusRing.width, theme.focusRing.color)
+      .setFillStyle(0x000000, 0)
+      .setVisible(false)
+      // Tag so callers/tests can distinguish a focus ring from ordinary
+      // stroked panel/border rectangles (which share fillAlpha 0 + stroke).
+      .setData("focusRing", true)
+      .setName("focus-ring")
+  );
 }
 
 /**
@@ -65,6 +71,63 @@ export interface Focusable {
  */
 export class FocusManager {
   private static readonly registry = new WeakMap<Phaser.Scene, FocusManager>();
+  private static readonly allManagers = new Set<FocusManager>();
+  private static readonly suspensionTokens = new Set<object>();
+  private static readonly handledEvents = new WeakSet<object>();
+  private static readonly trapStack: object[] = [];
+  /** Widget -> owning trap token, for widgets trapped inside a layer/panel. */
+  private static readonly trapOwners = new WeakMap<object, object>();
+  /** Record that `widget` lives inside trap `token` (e.g. an overlay layer). */
+  static assignTrap(widget: object, token: object): void {
+    FocusManager.trapOwners.set(widget, token);
+  }
+  /** Drop any trap assignment for `widget` (layer/panel destroyed). */
+  static unassignTrap(widget: object): void {
+    FocusManager.trapOwners.delete(widget);
+  }
+  /**
+   * Whether a keyboard activation for `widget` may proceed. While nothing is
+   * suspended this is always true. While suspended, only widgets assigned to
+   * the *topmost* trap may activate — background widgets stay inert and
+   * widgets in a covered (non-top) trap stay inert too. Unassigned widgets
+   * are denied while suspended.
+   */
+  static isKeyAllowed(widget: object): boolean {
+    if (!FocusManager.suspended) return true;
+    const owner = FocusManager.trapOwners.get(widget);
+    return owner !== undefined && FocusManager.isTopTrap(owner);
+  }
+  static pushTrap(token: object): void {
+    if (!FocusManager.trapStack.includes(token))
+      FocusManager.trapStack.push(token);
+  }
+  static popTrap(token: object): void {
+    const idx = FocusManager.trapStack.indexOf(token);
+    if (idx >= 0) FocusManager.trapStack.splice(idx, 1);
+  }
+  static isTopTrap(token: object): boolean {
+    return FocusManager.trapStack.at(-1) === token;
+  }
+  private savedFocus: Focusable | null = null;
+
+  /** Pause all managers' Tab handling and hide their focused rings. */
+  static suspendAll(token: object): void {
+    if (FocusManager.suspensionTokens.has(token)) return;
+    FocusManager.suspensionTokens.add(token);
+    for (const mgr of FocusManager.allManagers) mgr.suspend();
+  }
+
+  /** Resume; restores stashed focus only when the last token is released. */
+  static resumeAll(token: object): void {
+    if (!FocusManager.suspensionTokens.delete(token)) return;
+    if (FocusManager.suspensionTokens.size === 0) {
+      for (const mgr of FocusManager.allManagers) mgr.resume();
+    }
+  }
+
+  static get suspended(): boolean {
+    return FocusManager.suspensionTokens.size > 0;
+  }
 
   private readonly widgets: Focusable[] = [];
   private focused: Focusable | null = null;
@@ -78,6 +141,7 @@ export class FocusManager {
     scene.input.keyboard?.on("keydown", this.keyHandler);
     scene.events.once("shutdown", () => this.destroy());
     scene.events.once("destroy", () => this.destroy());
+    FocusManager.allManagers.add(this);
   }
 
   /**
@@ -137,37 +201,71 @@ export class FocusManager {
     if (this.focused) {
       this.focused.blur();
     }
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr !== this && mgr.focused) {
+        mgr.focused.blur();
+        mgr.focused = null;
+      }
+    }
     this.focused = widget;
     if (widget) widget.focus();
   }
 
+  /** Cycle focus across ALL live managers as one unified ring. */
+  private static cycleGlobal(direction: 1 | -1): void {
+    const entries: Array<{ mgr: FocusManager; widget: Focusable }> = [];
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr.destroyed) continue;
+      for (const w of mgr.widgets) {
+        if (w.isFocusable()) entries.push({ mgr, widget: w });
+      }
+    }
+    if (entries.length === 0) return;
+    let idx = entries.findIndex((e) => e.mgr.focused === e.widget);
+    if (idx < 0) idx = direction === 1 ? -1 : 0;
+    const next = entries[(idx + direction + entries.length) % entries.length];
+    // Blur any other manager's focus before focusing, so exactly one ring.
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr !== next.mgr && mgr.focused) {
+        mgr.focused.blur();
+        mgr.focused = null;
+      }
+    }
+    next.mgr.setFocus(next.widget);
+  }
+
   /** Move focus to the next focusable widget. Wraps around. */
   focusNext(): void {
-    this.cycle(1);
+    FocusManager.cycleGlobal(1);
   }
 
   /** Move focus to the previous focusable widget. Wraps around. */
   focusPrev(): void {
-    this.cycle(-1);
+    FocusManager.cycleGlobal(-1);
   }
 
-  private cycle(direction: 1 | -1): void {
-    const focusable = this.widgets.filter((w) => w.isFocusable());
-    if (focusable.length === 0) {
-      this.setFocus(null);
-      return;
+  private suspend(): void {
+    if (this.focused) {
+      this.savedFocus = this.focused;
+      this.focused.blur();
+      this.focused = null;
     }
-    let startIdx = this.focused ? focusable.indexOf(this.focused) : -1;
-    if (startIdx < 0) {
-      startIdx = direction === 1 ? -1 : 0;
+  }
+
+  private resume(): void {
+    if (this.savedFocus) {
+      const w = this.savedFocus;
+      this.savedFocus = null;
+      if (w.isFocusable()) this.setFocus(w);
     }
-    const next =
-      focusable[(startIdx + direction + focusable.length) % focusable.length];
-    this.setFocus(next);
   }
 
   private handleKey(event: KeyboardEvent): void {
-    if (this.destroyed) return;
+    if (this.destroyed || FocusManager.suspended) return;
+    // One unified ring: first manager to see a Tab event wins; other
+    // scenes' managers ignore the same event object.
+    if (FocusManager.handledEvents.has(event)) return;
+    FocusManager.handledEvents.add(event);
     if (event.code !== "Tab") return;
     if (event.shiftKey) {
       this.focusPrev();
@@ -185,5 +283,7 @@ export class FocusManager {
     this.focused = null;
     this.widgets.length = 0;
     FocusManager.registry.delete(this.scene);
+    FocusManager.allManagers.delete(this);
+    this.savedFocus = null;
   }
 }

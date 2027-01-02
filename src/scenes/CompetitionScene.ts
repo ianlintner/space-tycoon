@@ -109,7 +109,10 @@ export class CompetitionScene extends Phaser.Scene {
       x: L.sidebarLeft,
       y: L.contentTop,
       width: L.sidebarWidth,
-      height: Math.max(0, L.contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE),
+      height: Math.max(
+        0,
+        L.contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE,
+      ),
     });
 
     const activeCount = companies.filter((c) => !c.bankrupt).length;

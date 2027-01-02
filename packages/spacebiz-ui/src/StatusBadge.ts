@@ -20,6 +20,23 @@ export interface StatusBadgeConfig {
   bgColor?: number;
   /** Custom text color override. */
   textColor?: number;
+  /** Prefix text with a semantic glyph (default: true). */
+  showIcon?: boolean;
+}
+
+export function badgeGlyph(variant: BadgeVariant): string {
+  switch (variant) {
+    case "success":
+      return "✓";
+    case "warning":
+      return "▲";
+    case "danger":
+      return "!";
+    case "info":
+      return "i";
+    default:
+      return "";
+  }
 }
 
 function variantColors(variant: BadgeVariant): { bg: number; text: number } {
@@ -48,11 +65,18 @@ export class StatusBadge extends Phaser.GameObjects.Container {
   private bg: Phaser.GameObjects.Rectangle;
   private label: Phaser.GameObjects.Text;
   private pulseTween: Phaser.Tweens.Tween | null = null;
+  private rawText = "";
+  private currentVariant: BadgeVariant = "neutral";
+  private readonly showIcon: boolean;
 
   constructor(scene: Phaser.Scene, config: StatusBadgeConfig) {
     super(scene, config.x, config.y);
     const theme = getTheme();
-    const variant = config.variant ?? "neutral";
+    this.currentVariant = config.variant ?? "neutral";
+    this.rawText = config.text;
+    this.showIcon = config.showIcon !== false;
+    const variant = this.currentVariant;
+    const displayText = this.displayText();
     const colors = variantColors(variant);
     const bgColor = config.bgColor ?? colors.bg;
     const textColor = config.textColor ?? colors.text;
@@ -60,7 +84,7 @@ export class StatusBadge extends Phaser.GameObjects.Container {
     const font = theme.fonts.caption;
 
     // Measure text to auto-size
-    const tempText = scene.add.text(0, 0, config.text, {
+    const tempText = scene.add.text(0, 0, displayText, {
       fontSize: `${font.size}px`,
       fontFamily: font.family,
     });
@@ -82,7 +106,7 @@ export class StatusBadge extends Phaser.GameObjects.Container {
 
     // Label
     this.label = scene.add
-      .text(padX, padY, config.text, {
+      .text(padX, padY, displayText, {
         fontSize: `${font.size}px`,
         fontFamily: font.family,
         color: colorToString(textColor),
@@ -103,9 +127,16 @@ export class StatusBadge extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
+  private displayText(): string {
+    const g = this.showIcon ? badgeGlyph(this.currentVariant) : "";
+    return g ? `${g} ${this.rawText}` : this.rawText;
+  }
+
   /** Update the badge text and optionally its variant. */
   update(text: string, variant?: BadgeVariant): this {
-    this.label.setText(text);
+    this.rawText = text;
+    if (variant !== undefined) this.currentVariant = variant;
+    this.label.setText(this.displayText());
     if (variant !== undefined) {
       const colors = variantColors(variant);
       this.bg.setFillStyle(colors.bg, 0.85);

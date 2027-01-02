@@ -3,6 +3,8 @@ import { getTheme, colorToString } from "./Theme.ts";
 import { playUiSfx } from "./UiSound.ts";
 import { applyClippingMask } from "./MaskUtils.ts";
 import { touchSize } from "./TouchTarget.ts";
+import { createFocusRing, FocusManager } from "./foundation/FocusManager.ts";
+import type { Focusable } from "./foundation/FocusManager.ts";
 
 export interface ColumnDef {
   key: string;
@@ -57,7 +59,10 @@ export interface DataTableConfig {
   contentSized?: boolean;
 }
 
-export class DataTable extends Phaser.GameObjects.Container {
+export class DataTable
+  extends Phaser.GameObjects.Container
+  implements Focusable
+{
   private columns: ColumnDef[];
   private rows: Record<string, unknown>[] = [];
   private headerContainer: Phaser.GameObjects.Container;
@@ -103,6 +108,8 @@ export class DataTable extends Phaser.GameObjects.Container {
   private hasKeyboardFocus = false;
   private readonly keyboardNavigationEnabled: boolean;
   private destroyed = false;
+  private focusRing: Phaser.GameObjects.Rectangle | null = null;
+  private focusManager: FocusManager | null = null;
   private readonly contentSized: boolean;
   private scrollTrack: Phaser.GameObjects.Rectangle | null = null;
   private scrollThumb: Phaser.GameObjects.Rectangle | null = null;
@@ -128,6 +135,11 @@ export class DataTable extends Phaser.GameObjects.Container {
     this.keyboardNavigationEnabled = config.keyboardNavigation ?? false;
     this.contentSized = config.contentSized ?? false;
 
+    this.focusRing = createFocusRing(scene, config.width, config.height);
+    this.add(this.focusRing);
+    this.focusManager = FocusManager.forScene(scene);
+    this.focusManager.register(this);
+
     this.bodyContainer = scene.add.container(0, this.headerHeight);
     this.add(this.bodyContainer);
 
@@ -148,7 +160,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           Phaser.Geom.Rectangle.Contains,
         );
       wheelHitArea.on("pointerdown", () => {
-        this.focus();
+        this.focusManager?.setFocus(this);
       });
       this.addAt(wheelHitArea, 0);
       wheelHitArea.setData("consumesWheel", true);
@@ -206,7 +218,7 @@ export class DataTable extends Phaser.GameObjects.Container {
     if (this.keyboardNavigationEnabled) {
       this.scene.input.keyboard?.on("keydown", this.handleKeyDown, this);
       if (config.autoFocus) {
-        this.focus();
+        this.focusManager?.setFocus(this);
       }
     }
 
@@ -301,7 +313,7 @@ export class DataTable extends Phaser.GameObjects.Container {
         gameY >= matrix.ty &&
         gameY <= matrix.ty + this.tableConfig.height
       ) {
-        this.focus();
+        this.focusManager?.setFocus(this);
         this.handleWheel(e.deltaY);
       }
     };
@@ -463,7 +475,7 @@ export class DataTable extends Phaser.GameObjects.Container {
           hitArea.input.cursor = "pointer";
         }
         hitArea.on("pointerdown", () => {
-          this.focus();
+          this.focusManager?.setFocus(this);
           hitArea.setAlpha(0.75);
         });
         hitArea.on("pointerup", () => {
@@ -719,7 +731,7 @@ export class DataTable extends Phaser.GameObjects.Container {
         this.hideRowTooltip();
       });
       rowBg.on("pointerdown", () => {
-        this.focus();
+        this.focusManager?.setFocus(this);
         rowBg.setAlpha(rowAlpha * 0.75);
       });
       rowBg.on("pointerup", () => {
@@ -1062,12 +1074,27 @@ export class DataTable extends Phaser.GameObjects.Container {
     return 0;
   }
 
-  private focus(): void {
+  focus(): void {
     if (!this.keyboardNavigationEnabled) return;
     this.hasKeyboardFocus = true;
+    this.focusRing?.setVisible(true);
+  }
+  blur(): void {
+    this.focusRing?.setVisible(false);
+    this.hasKeyboardFocus = false;
+  }
+  isFocusable(): boolean {
+    return (
+      this.keyboardNavigationEnabled &&
+      this.visible &&
+      !this.destroyed &&
+      this.active !== false &&
+      this.isVisibleInWorld()
+    );
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
+    if (!FocusManager.isKeyAllowed(this)) return;
     if (
       !this.hasKeyboardFocus ||
       !this.visible ||
@@ -1292,6 +1319,8 @@ export class DataTable extends Phaser.GameObjects.Container {
   destroy(fromScene?: boolean): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.focusManager?.unregister(this);
+    this.focusManager = null;
     this.scene.events.off("preupdate", this.syncMaskPosition, this);
     if (this.canvasWheelHandler) {
       this.scene.game.canvas.removeEventListener(

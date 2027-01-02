@@ -1,5 +1,15 @@
 import * as Phaser from "phaser";
-import { Button, Label, Modal, Panel, getTheme, getLayout } from "./index.ts";
+import {
+  Button,
+  Label,
+  Modal,
+  Panel,
+  getTheme,
+  getLayout,
+  FocusManager,
+  createFocusRing,
+  type Focusable,
+} from "./index.ts";
 import { formatTurnShort } from "../utils/turnFormat.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 
@@ -18,13 +28,14 @@ import {
   type SaveMeta,
 } from "../game/SaveManager.ts";
 
-export type SettingsTabId = "audio" | "save";
+export type SettingsTabId = "audio" | "save" | "display";
 
 export interface SettingsPanelOptions {
   /** Which tab to focus when the panel opens. Default: "audio". */
   initialTab?: SettingsTabId;
   /** Optional callback fired after the panel closes. */
   onClose?: () => void;
+  onTextScaleChange?: (scale: 1 | 1.15 | 1.3) => void;
 }
 
 interface TabRecord {
@@ -46,6 +57,17 @@ const PANEL_W = 460;
 const PANEL_H = 520;
 const TAB_HEIGHT = 36;
 
+/** Next index when Tab/Shift+Tab cycles through `count` tab focusables. */
+export function nextTabFocusIndex(
+  current: number,
+  count: number,
+  shiftKey: boolean,
+): number {
+  if (count === 0) return -1;
+  if (current < 0) return shiftKey ? count - 1 : 0;
+  return (current + (shiftKey ? -1 : 1) + count) % count;
+}
+
 /**
  * Modal settings panel with Audio + Save/Load tabs.
  * One panel per scene at a time — opening again while open is a no-op.
@@ -58,6 +80,34 @@ export class SettingsPanel {
   private tracked: Phaser.GameObjects.GameObject[] = [];
   private tabs: TabRecord[] = [];
   private onCloseCallback: (() => void) | null = null;
+  private onTextScaleChangeCallback: ((scale: 1 | 1.15 | 1.3) => void) | null =
+    null;
+  private tabFocusables: Focusable[] = [];
+  private focusedTabId: SettingsTabId | null = null;
+  private readonly tabKeyHandler = (event: KeyboardEvent): void => {
+    if (!this.isOpen || !FocusManager.isTopTrap(this)) return;
+    if (event.code === "Tab") {
+      // The panel suspends scene managers, so Tab is handled here directly
+      // (Modal pattern) instead of via FocusManager.handleKey.
+      const current = this.tabs.findIndex((t) => t.id === this.focusedTabId);
+      const next = nextTabFocusIndex(
+        current,
+        this.tabFocusables.length,
+        event.shiftKey,
+      );
+      if (next >= 0) {
+        this.tabFocusables.forEach((f) => f.blur());
+        this.tabFocusables[next].focus();
+      }
+      event.preventDefault();
+      return;
+    }
+    if (!this.focusedTabId) return;
+    if (event.code === "Enter" || event.code === "Space") {
+      this.setActiveTab(this.focusedTabId);
+      event.preventDefault();
+    }
+  };
 
   // Cached labels for live refresh.
   private musicVolumeValue: Label | null = null;
@@ -96,7 +146,10 @@ export class SettingsPanel {
    */
   open(options: SettingsPanelOptions = {}): void {
     const requestedTab = options.initialTab ?? "audio";
-    this.onCloseCallback = options.onClose ?? null;
+    this.onCloseCallback = options.onClose ?? this.onCloseCallback ?? null;
+    if (options.onTextScaleChange !== undefined) {
+      this.onTextScaleChangeCallback = options.onTextScaleChange;
+    }
 
     if (this.isOpen) {
       this.setActiveTab(requestedTab);
@@ -111,7 +164,16 @@ export class SettingsPanel {
   /** Close the panel and free its game objects. */
   close(): void {
     if (!this.isOpen) return;
+    this.scene.input.keyboard?.off("keydown", this.tabKeyHandler);
+    for (const f of this.tabFocusables) {
+      f.blur();
+    }
+    this.tabFocusables = [];
+    this.focusedTabId = null;
+    FocusManager.popTrap(this);
+    FocusManager.resumeAll(this);
     for (const obj of this.tracked) {
+      FocusManager.unassignTrap(obj);
       if (obj.active) obj.destroy();
     }
     this.tracked = [];
@@ -251,7 +313,9 @@ export class SettingsPanel {
       title: "Game Settings",
     });
     this.tracked.push(panel);
-
+    FocusManager.pushTrap(this);
+    FocusManager.suspendAll(this);
+    this.scene.input.keyboard?.on("keydown", this.tabKeyHandler);
     // Tab strip sits inside the panel content area (below title).
     const content = panel.getContentArea();
     const tabStripY = panelY + content.y;
@@ -260,6 +324,7 @@ export class SettingsPanel {
 
     const tabDefs: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
       { id: "audio", label: "Audio" },
+      { id: "display", label: "Display" },
       { id: "save", label: "Save / Load" },
     ];
     const tabBtnW = Math.floor(tabStripW / tabDefs.length);
@@ -317,6 +382,26 @@ export class SettingsPanel {
       tabBg.on("pointerup", () => {
         this.setActiveTab(def.id);
       });
+      const tabRing = createFocusRing(
+        this.scene,
+        tabBtnW,
+        TAB_HEIGHT,
+        tx,
+        tabStripY,
+      ).setDepth(999);
+      this.tracked.push(tabRing);
+      const tabFocusable: Focusable = {
+        focus: () => {
+          this.focusedTabId = def.id;
+          tabRing.setVisible(true);
+        },
+        blur: () => {
+          if (this.focusedTabId === def.id) this.focusedTabId = null;
+          tabRing.setVisible(false);
+        },
+        isFocusable: () => this.isOpen,
+      };
+      this.tabFocusables.push(tabFocusable);
 
       this.tracked.push(tabBg, tabText, indicator);
 
@@ -330,6 +415,12 @@ export class SettingsPanel {
       };
       this.tabs.push(record);
     }
+    // Land keyboard focus on the active tab so Enter activates it and
+    // Tab/Shift+Tab cycle from there.
+    const initialIndex = this.tabs.findIndex((t) => t.id === this.activeTabId);
+    if (initialIndex >= 0 && this.tabFocusables[initialIndex]) {
+      this.tabFocusables[initialIndex].focus();
+    }
 
     // Content origin (just below the tab strip).
     const contentTopY = tabStripY + TAB_HEIGHT + 12;
@@ -337,6 +428,7 @@ export class SettingsPanel {
     const contentRightX = panelX + PANEL_W - content.x;
 
     const audioTab = this.tabs.find((t) => t.id === "audio")!;
+    const displayTab = this.tabs.find((t) => t.id === "display")!;
     const saveTab = this.tabs.find((t) => t.id === "save")!;
 
     this.buildAudioTabContent(
@@ -345,6 +437,7 @@ export class SettingsPanel {
       contentTopY,
       contentRightX,
     );
+    this.buildDisplayTabContent(displayTab, contentLeftX, contentTopY);
     this.buildSaveTabContent(saveTab, contentLeftX, contentTopY, contentRightX);
 
     // Hide non-active tab content.
@@ -369,6 +462,17 @@ export class SettingsPanel {
       },
     });
     this.tracked.push(closeBtn);
+
+    // Buttons in the panel may activate on Enter/Space while the panel is the
+    // topmost trap, even though scene focus is suspended.
+    for (const obj of this.tracked) {
+      if (
+        typeof (obj as unknown as Focusable).isFocusable === "function" &&
+        typeof (obj as unknown as Focusable).focus === "function"
+      ) {
+        FocusManager.assignTrap(obj as unknown as Focusable, this);
+      }
+    }
 
     // Re-fire the active tab's refresh hook so dynamic state (last save time,
     // current track) is shown immediately on open.
@@ -832,6 +936,52 @@ export class SettingsPanel {
     this.loadAutoSaveButton?.setDisabled(auto === null);
     this.deleteAutoSaveButton?.setDisabled(auto === null);
   }
+
+  // ── Display tab ─────────────────────────────────────────────────────────
+  private buildDisplayTabContent(
+    tab: TabRecord,
+    leftX: number,
+    topY: number,
+  ): void {
+    const trackedAdd = (...objs: Phaser.GameObjects.GameObject[]) => {
+      for (const o of objs) {
+        tab.content.push(o);
+        this.tracked.push(o);
+      }
+    };
+    trackedAdd(
+      new Label(this.scene, {
+        x: leftX,
+        y: topY,
+        text: "UI Text Scale",
+        style: "body",
+      }),
+    );
+    const options: Array<{
+      scale: 1 | 1.15 | 1.3;
+      label: string;
+      testId: string;
+    }> = [
+      { scale: 1, label: "100%", testId: "settings-text-scale-1" },
+      { scale: 1.15, label: "115%", testId: "settings-text-scale-1.15" },
+      { scale: 1.3, label: "130%", testId: "settings-text-scale-1.3" },
+    ];
+    options.forEach((opt, i) => {
+      trackedAdd(
+        new Button(this.scene, {
+          x: leftX,
+          y: topY + 44 + i * 48,
+          width: 180,
+          height: 36,
+          label: opt.label,
+          testId: opt.testId,
+          onClick: () => {
+            this.onTextScaleChangeCallback?.(opt.scale);
+          },
+        }),
+      );
+    });
+  }
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -867,3 +1017,5 @@ function formatRelativeTime(timestamp: number): string {
   const days = Math.floor(hours / 24);
   return `${days}d ago`;
 }
+
+// ── Display tab ─────────────────────────────────────────────────────────

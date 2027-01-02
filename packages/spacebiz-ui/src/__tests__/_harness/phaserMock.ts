@@ -88,6 +88,21 @@ class GameObjectStub extends EventEmitterStub {
     this.scene = scene;
   }
 
+  private data: Record<string, unknown> = {};
+  name = "";
+
+  setData(k: string, v: unknown): this {
+    this.data[k] = v;
+    return this;
+  }
+  getData(k: string): unknown {
+    return this.data[k];
+  }
+  setName(n: string): this {
+    this.name = n;
+    return this;
+  }
+
   setOrigin(x: number, y?: number): this {
     this.originX = x;
     this.originY = y ?? x;

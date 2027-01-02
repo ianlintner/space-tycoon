@@ -1505,7 +1505,9 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   const activeProbe = await page.evaluate((id: string) => {
     const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "GameHUDScene",
-    ) as { switchContentScene: (k: string, d?: Record<string, unknown>) => void };
+    ) as {
+      switchContentScene: (k: string, d?: Record<string, unknown>) => void;
+    };
     const read = () => {
       const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
         "GalaxyMapScene",
@@ -1522,7 +1524,9 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
     const sameId = read();
     hud.switchContentScene("GalaxyMapScene", { filterCompanyId: null });
     const cleared = read();
-    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: "no-such-company" });
+    hud.switchContentScene("GalaxyMapScene", {
+      filterCompanyId: "no-such-company",
+    });
     const unknown = read();
     return { sameId, cleared, unknown };
   }, selected);

@@ -29,6 +29,8 @@ import { RdAdviser } from "../game/adviser/RdAdviser.ts";
 import { getRdChief } from "../game/adviser/RdChiefs.ts";
 import type { RdChief } from "../game/adviser/RdChiefs.ts";
 import { SettingsPanel } from "../ui/SettingsPanel.ts";
+import { setTextScale, FocusManager, createFocusRing } from "@spacebiz/ui";
+import type { Focusable } from "@spacebiz/ui";
 import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 import {
   getStandings,
@@ -197,7 +199,12 @@ export class GameHUDScene extends Phaser.Scene {
   private researchLabel!: Label;
   private statusChipBg!: Phaser.GameObjects.Rectangle;
   private apBadgeLabel!: Label;
-  private navBadges = new Map<string, Phaser.GameObjects.Arc>();
+  private navBadges = new Map<
+    string,
+    { dot: Phaser.GameObjects.Arc; glyph: Phaser.GameObjects.Text }
+  >();
+  private navFocusables: Focusable[] = [];
+  private navFocusedScene: string | null = null;
   private endTurnModal: Modal | null = null;
   private newsTicker: HorizontalNewsTicker | null = null;
   private sceneUi!: SceneUiDirector;
@@ -234,6 +241,7 @@ export class GameHUDScene extends Phaser.Scene {
     /** "audio" | "save" — drives Y placement relative to bottom of sidebar. */
     role: "audio" | "save";
   }> = [];
+  private settingsFocusedRole: string | null = null;
   private readonly navIconButtonSize = 40;
   private readonly navIconSpacing = 8;
   private readonly navHitHeight = 46;
@@ -332,16 +340,23 @@ export class GameHUDScene extends Phaser.Scene {
   init(data?: { restoreScene?: string; restoreData?: object }): void {
     this.activeContentScene = data?.restoreScene ?? "GalaxyMapScene";
     this.activeContentData = data?.restoreData;
-    // Phaser reuses this scene instance across games, so the Guided First
-    // Year's in-memory flags (never saved) must start clean on every fresh
-    // start — otherwise a dismissed/settled guide from the last run would
-    // silence this game's objectives. Scoped to the guide flags only.
-    this.guideVisitedRivals = false;
-    this.guideDismissed = false;
-    this.firstYearStep = null;
+    // Only reset guide flags on a fresh start, not on a display-scale
+    // restart of the same campaign (restoreScene present).
+    if (!data?.restoreScene) {
+      this.guideVisitedRivals = false;
+      this.guideDismissed = false;
+      this.firstYearStep = null;
+    }
   }
 
   create(): void {
+    // Scene instance is reused on restart; clear build-time collections so
+    // navOrder/relayout don't duplicate entries on every display restart.
+    for (const w of this.navFocusables)
+      FocusManager.forScene(this).unregister(w);
+    this.navOrder = [];
+    this.navFocusables = [];
+    this.settingsButtons = [];
     const L = getLayout();
     const theme = getTheme();
     const state = gameStore.getState();
@@ -733,12 +748,63 @@ export class GameHUDScene extends Phaser.Scene {
       this.navContainers.set(item.scene, btnContainer);
       this.navOrder.push(item.scene);
 
-      // Attention badge (small colored dot, top-right of icon)
-      const badge = this.add
+      // Attention badge: colour + shape/symbol, never colour alone.
+      const badgeDot = this.add
         .circle(iconBtnSize / 2 - 4, -iconBtnSize / 2 + 4, 5, theme.colors.loss)
         .setVisible(false);
-      btnContainer.add(badge);
-      this.navBadges.set(item.scene, badge);
+      const badgeGlyph = this.add
+        .text(iconBtnSize / 2 - 4, -iconBtnSize / 2 + 4, "", {
+          fontSize: "12px",
+          fontFamily: theme.fonts.body.family,
+          color: "#ffffff",
+          backgroundColor: "#000000",
+        })
+        .setOrigin(0.5)
+        .setVisible(false);
+      btnContainer.add([badgeDot, badgeGlyph]);
+      this.navBadges.set(item.scene, { dot: badgeDot, glyph: badgeGlyph });
+      // Keyboard focus ring for this nav control.
+      const navRing = createFocusRing(
+        this,
+        iconBtnSize,
+        iconBtnSize,
+        -iconBtnSize / 2,
+        -iconBtnSize / 2,
+      );
+      btnContainer.add(navRing);
+      const navFocusable: Focusable = {
+        focus: () => {
+          this.navFocusedScene = item.scene;
+          navRing.setVisible(true);
+        },
+        blur: () => {
+          if (this.navFocusedScene === item.scene) this.navFocusedScene = null;
+          navRing.setVisible(false);
+        },
+        isFocusable: () =>
+          btnContainer.visible && btnContainer.active && !!hitRect.input,
+      };
+      this.input.keyboard?.on(
+        "keydown",
+        (event: KeyboardEvent) => {
+          if (
+            this.navFocusedScene === item.scene &&
+            (event.code === "Enter" || event.code === "Space") &&
+            !FocusManager.suspended
+          ) {
+            const target = resolveDefaultTab(
+              item.group,
+              gameStore.getState(),
+              this.lastVisitedByGroup,
+            );
+            this.switchContentScene(target);
+            event.preventDefault();
+          }
+        },
+        this,
+      );
+      this.navFocusables.push(navFocusable);
+      FocusManager.forScene(this).register(navFocusable);
     }
 
     this.updateNavBadges();
@@ -775,7 +841,7 @@ export class GameHUDScene extends Phaser.Scene {
     // The map scene owns the two-line hint block from contentTop+10 to about
     // contentTop+40. Park the action chip below it (measured line height +
     // gutter) instead of dropping it into the same top-right corner.
-    const promptY = L.contentTop + 60;
+    const promptY = L.contentTop + 98;
 
     this.bottomBarBg = this.add
       .nineslice(
@@ -1157,17 +1223,37 @@ export class GameHUDScene extends Phaser.Scene {
     const rightEdge = L.contentLeft + L.maxContentWidth - 8;
     const cashRight = rightEdge - 10;
 
-    this.statusChipBg.setPosition(rightEdge, centerY);
-    this.statusChipBg.setSize(statusChipW, 34);
-    this.cashLabel.setPosition(cashRight, centerY);
+    const chipH =
+      Math.max(16, Math.ceil(getTheme().fonts.caption.size * 1.25) + 4) * 2 +
+      32;
+    const chipCenterY = Math.max(centerY, chipH / 2 + 2);
+    this.statusChipBg.setPosition(rightEdge, chipCenterY);
+    this.statusChipBg.setSize(statusChipW, chipH);
+    this.cashLabel.setPosition(cashRight, chipCenterY);
 
     const metricRight = cashRight - this.cashLabel.displayWidth - 12;
     const chipLeft = rightEdge - statusChipW;
     const metricWidth = Math.max(96, metricRight - chipLeft - 12);
-    this.routeSlotLabel.setPosition(metricRight, centerY - 8);
-    this.routeSlotLabel.setSize(metricWidth, 14);
-    this.researchLabel.setPosition(metricRight, centerY + 8);
-    this.researchLabel.setSize(metricWidth, 14);
+    // Single-line height from the (scaled) theme font; grow the chip
+    // around the pair so the two labels never overlap or escape it.
+    // Measure single-line heights (disable wrap first: the creation-time
+    // maxWidth wraps long summaries into two lines at larger text scales).
+    // Font-derived single-line height with generous margin (measured
+    // getBounds heights vary with wrap state across relayouts).
+    this.routeSlotLabel.setWordWrapWidth(400);
+    this.researchLabel.setWordWrapWidth(400);
+    const lineH = Math.max(
+      16,
+      Math.ceil(getTheme().fonts.caption.size * 1.25) + 4,
+    );
+    this.routeSlotLabel.setPosition(metricRight, chipCenterY - chipH / 4);
+    this.routeSlotLabel.setSize(metricWidth, lineH);
+    this.researchLabel.setPosition(metricRight, chipCenterY + chipH / 4);
+    this.researchLabel.setSize(metricWidth, lineH);
+    // Label.setSize resets wordWrapWidth to the display width; keep the
+    // generous single-line wrap so summaries never re-wrap on relayout.
+    this.routeSlotLabel.setWordWrapWidth(400);
+    this.researchLabel.setWordWrapWidth(400);
     this.routeSlotLabel.setVisible(!L.isCompact);
     this.researchLabel.setVisible(!L.isCompact);
   }
@@ -1317,7 +1403,7 @@ export class GameHUDScene extends Phaser.Scene {
     // Keep the prompt below the galaxy map's two-line hint block on resize.
     // The guide labels are repositioned by layoutPromptChip from the new
     // geometry (not from the stale pre-resize right edge).
-    const promptY = L.contentTop + 60;
+    const promptY = L.contentTop + 98;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
     this.layoutPromptChip(Boolean(this.guideCtaLabel?.visible));
@@ -2244,6 +2330,40 @@ export class GameHUDScene extends Phaser.Scene {
       .setTint(theme.colors.textDim);
 
     container.add([hit, bg, icon]);
+    const settingsRing = createFocusRing(
+      this,
+      iconBtnSize,
+      iconBtnSize,
+      -iconBtnSize / 2,
+      -iconBtnSize / 2,
+    );
+    container.add(settingsRing);
+    const settingsFocusable: Focusable = {
+      focus: () => {
+        this.settingsFocusedRole = opts.tooltip;
+        settingsRing.setVisible(true);
+      },
+      blur: () => {
+        if (this.settingsFocusedRole === opts.tooltip)
+          this.settingsFocusedRole = null;
+        settingsRing.setVisible(false);
+      },
+      isFocusable: () => container.visible && container.active,
+    };
+    FocusManager.forScene(this).register(settingsFocusable);
+    this.input.keyboard?.on(
+      "keydown",
+      (event: KeyboardEvent) => {
+        if (
+          this.settingsFocusedRole === opts.tooltip &&
+          (event.code === "Enter" || event.code === "Space")
+        ) {
+          opts.onClick();
+          event.preventDefault();
+        }
+      },
+      this,
+    );
     this.navTooltip.attachTo(hit, opts.tooltip);
 
     hit.on("pointerover", () => {
@@ -2262,7 +2382,7 @@ export class GameHUDScene extends Phaser.Scene {
     return container;
   }
 
-  private toggleSettingsPanel(initialTab: "audio" | "save"): void {
+  private toggleSettingsPanel(initialTab: "audio" | "save" | "display"): void {
     if (!this.settingsPanel) {
       this.settingsPanel = new SettingsPanel(this);
     }
@@ -2276,7 +2396,27 @@ export class GameHUDScene extends Phaser.Scene {
       }
       return;
     }
-    this.settingsPanel.open({ initialTab });
+    this.settingsPanel.open({
+      initialTab,
+      onTextScaleChange: (scale) => this.reloadForDisplayChange(scale),
+    });
+  }
+
+  /** Live text-scale change: persist, then restart HUD + content scene. */
+  reloadForDisplayChange(scale: 1 | 1.15 | 1.3): void {
+    setTextScale(scale);
+    const restoreScene = this.activeContentScene;
+    const restoreData = this.activeContentData;
+    this.settingsPanel?.close();
+    this.settingsPanel = null;
+    if (
+      this.scene.isActive(restoreScene) ||
+      this.scene.isPaused(restoreScene)
+    ) {
+      this.scene.stop(restoreScene);
+    }
+    this.scene.stop(this.scene.key);
+    this.scene.start(this.scene.key, { restoreScene, restoreData });
   }
 
   // ── Adviser integration ──────────────────────────────────
@@ -2644,7 +2784,7 @@ export class GameHUDScene extends Phaser.Scene {
         icon.setAlpha(1);
         if (bg) bg.setAlpha(isActive ? 0.32 : 0.0);
         if (indicator) indicator.setVisible(isActive);
-        if (badge) badge.setAlpha(1);
+        if (badge) badge.dot.setAlpha(1);
 
         if (!hitArea.input) {
           hitArea.setInteractive({ useHandCursor: true });
@@ -2665,7 +2805,11 @@ export class GameHUDScene extends Phaser.Scene {
         icon.setAlpha(0);
         if (bg) bg.setAlpha(0);
         if (indicator) indicator.setVisible(false);
-        if (badge) badge.setAlpha(0);
+        if (badge) {
+          badge.dot.setAlpha(0);
+          badge.dot.setVisible(false);
+          badge.glyph.setVisible(false);
+        }
         hitArea.disableInteractive();
       }
     }
@@ -2689,7 +2833,8 @@ export class GameHUDScene extends Phaser.Scene {
     // Hide all badges during sim/review.
     if (state.phase !== "planning") {
       for (const [, badge] of this.navBadges) {
-        badge.setVisible(false);
+        badge.dot.setVisible(false);
+        badge.glyph.setVisible(false);
       }
       return;
     }
@@ -2715,10 +2860,24 @@ export class GameHUDScene extends Phaser.Scene {
       }
 
       if (badgeColor !== null) {
-        badge.setFillStyle(badgeColor);
-        badge.setVisible(true);
+        badge.dot.setFillStyle(badgeColor);
+        badge.dot.setVisible(true);
+        const worst =
+          group.scenes.find(
+            (k) =>
+              hasSceneUrgency(k, state) &&
+              this.urgencyColorForScene(k, theme) === badgeColor,
+          ) ?? group.scenes[0];
+        if (!this.navHitAreas.get(primaryScene)?.input) continue; // locked groups show no stray marker
+        badge.glyph.setText(this.urgencyGlyphForScene(worst));
+        badge.glyph.setVisible(true);
+        this.navTooltip?.attachTo(
+          this.navHitAreas.get(primaryScene)!,
+          `${this.urgencyLabelForScene(worst)}: ${worst}`,
+        );
       } else {
-        badge.setVisible(false);
+        badge.dot.setVisible(false);
+        badge.glyph.setVisible(false);
       }
     }
   }
@@ -2734,6 +2893,22 @@ export class GameHUDScene extends Phaser.Scene {
       default:
         return theme.colors.warning;
     }
+  }
+
+  private urgencyGlyphForScene(sceneKey: string): string {
+    switch (sceneKey) {
+      case "RoutesScene":
+      case "FinanceScene":
+        return "!";
+      case "ContractsScene":
+        return "●";
+      default:
+        return "▲";
+    }
+  }
+  private urgencyLabelForScene(sceneKey: string): string {
+    const g = this.urgencyGlyphForScene(sceneKey);
+    return g === "!" ? "Critical" : g === "▲" ? "Warning" : "Opportunity";
   }
 
   /** Lower number = higher severity. Used to pick the worst color across a group. */

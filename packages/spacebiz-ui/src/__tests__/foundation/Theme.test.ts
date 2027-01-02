@@ -9,6 +9,8 @@ import {
   colorToString,
   colorWithAlpha,
   lerpColor,
+  setTextScale,
+  getTextScale,
 } from "../../Theme.ts";
 import type { ThemeConfig } from "../../Theme.ts";
 
@@ -151,4 +153,35 @@ describe("shape tokens", () => {
       });
     });
   }
+});
+
+describe("text scale", () => {
+  beforeEach(() => {
+    setTextScale(1);
+    setTheme(DEFAULT_THEME);
+  });
+  it("returns currentTheme by reference at scale 1", () => {
+    expect(getTheme()).toBe(DEFAULT_THEME);
+    const custom: ThemeConfig = { ...DEFAULT_THEME };
+    setTheme(custom);
+    expect(getTheme()).toBe(custom);
+  });
+  it("scales fonts and button fontSize at 1.15", () => {
+    setTextScale(1.15);
+    const t = getTheme();
+    expect(t).not.toBe(DEFAULT_THEME);
+    expect(t.fonts.body.size).toBe(Math.round(16 * 1.15));
+    expect(t.fonts.caption.size).toBe(Math.round(13 * 1.15));
+    expect(t.fonts.heading.size).toBe(Math.round(24 * 1.15));
+    expect(t.fonts.value.size).toBe(Math.round(18 * 1.15));
+    expect(t.button.fontSize).toBe(Math.round(14 * 1.15));
+    expect(getTextScale()).toBe(1.15);
+  });
+  it("scales at 1.3 and caches until invalidated", () => {
+    setTextScale(1.3);
+    expect(getTheme()).toBe(getTheme());
+    expect(getTheme().fonts.body.size).toBe(21);
+    setTextScale(1);
+    expect(getTheme()).toBe(DEFAULT_THEME);
+  });
 });

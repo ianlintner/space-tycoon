@@ -275,6 +275,11 @@ export class TechTreeScene extends Phaser.Scene {
     this.rpStatusText.setText(
       `${tech.researchPoints} RP available · ${tech.completedTechIds.length} techs unlocked`,
     );
+    this.rpStatusText.setScale(
+      this.rpStatusText.width > RAIL_WIDTH - 24
+        ? (RAIL_WIDTH - 24) / this.rpStatusText.width
+        : 1,
+    );
     this.commitmentBadge.setBadgeState(tech);
 
     this.graph.setGraphState({

@@ -133,3 +133,26 @@ describe("StatusChip.setSize", () => {
     expect(internal.chipHeight).toBe(32);
   });
 });
+
+describe("StatusChip glyphs", () => {
+  it("prefixes semantic glyphs by default and omits with showIcon false", () => {
+    const chip = new StatusChip(scene as never, {
+      x: 0,
+      y: 0,
+      value: "5",
+      variant: "success",
+    }) as unknown as { valueText: { text: string } };
+    // Access via internal field used by other tests in this file
+    expect(
+      (chip as unknown as { valueText: { text: string } }).valueText.text,
+    ).toContain("✓");
+    const plain = new StatusChip(scene as never, {
+      x: 0,
+      y: 0,
+      value: "5",
+      variant: "danger",
+      showIcon: false,
+    }) as unknown as { valueText: { text: string } };
+    expect(plain.valueText.text).toBe("5");
+  });
+});
