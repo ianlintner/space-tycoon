@@ -1425,7 +1425,7 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   });
   await waitScene("CompetitionScene");
   // Reselect the same rival row after returning.
-  await page.evaluate((id: string) => {
+  const reselected = await page.evaluate((id: string) => {
     const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "CompetitionScene",
     ) as unknown as {
@@ -1435,8 +1435,10 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
       };
     };
     const idx = scene.table.rows.findIndex((r) => r["companyId"] === id);
-    scene.table.selectRowByIndex(idx);
+    if (idx < 0) return false;
+    return scene.table.selectRowByIndex(idx);
   }, selected!);
+  expect(reselected).toBe(true);
   await page.waitForTimeout(400);
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),

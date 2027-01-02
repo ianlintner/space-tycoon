@@ -138,9 +138,12 @@ export class CompetitionScene extends Phaser.Scene {
     // Build table rows — use intel-gated views, sorted by live rank.
     const rankings = rankCompanies(state);
     const playerRank = rankings.find((r) => r.isPlayer);
-    // rankHistory is appended at quarter end (TurnSimulator); compare live
-    // rank against the *previous* completed snapshot, not the latest one.
-    const prevRank = state.rankHistory?.at(-2);
+    // rankHistory is appended by TurnSimulator at quarter end with that
+    // quarter's rank, so the last entry is the most recent completed
+    // quarter — the correct one-quarter-ago baseline for the live rank.
+    // (TurnReportScene uses length-2 only because it runs right after the
+    // current turn's entry was appended.)
+    const prevRank = state.rankHistory?.at(-1);
     const rows = rankings
       .map((rank) => {
         if (rank.isPlayer) {
@@ -162,6 +165,9 @@ export class CompetitionScene extends Phaser.Scene {
             empire: "—",
             personality: "You",
             cash: formatCash(state.cash),
+            // Routes counts all owned routes (incl. paused), matching the
+            // rival routeCount in buildRivalView; Capacity above counts
+            // only unpaused routes, matching the T3 usedCapacity basis.
             routes: state.activeRoutes.length,
             fleet: playerUsedCapacity,
             status: "Active",
@@ -445,7 +451,7 @@ export class CompetitionScene extends Phaser.Scene {
       const state = gameStore.getState();
       const rankings = rankCompanies(state);
       const player = rankings.find((r) => r.isPlayer);
-      const prevRank = state.rankHistory?.at(-2);
+      const prevRank = state.rankHistory?.at(-1);
       const delta =
         prevRank !== undefined && player
           ? formatRankDelta(prevRank, player.rank)
