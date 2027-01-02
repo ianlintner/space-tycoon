@@ -212,6 +212,10 @@ export class Ships2D {
     this.applyFilter();
   }
 
+  getCompanyFilter(): string | null {
+    return this.companyFilter;
+  }
+
   destroy(): void {
     this.clear();
   }

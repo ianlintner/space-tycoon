@@ -56,6 +56,7 @@ export class PortraitPanel extends Phaser.GameObjects.Container {
   private portraitImage: Phaser.GameObjects.Image | null = null;
   private nameLabel: Label;
   private statLabels: Label[];
+  private portraitGeneration = 0;
   private portraitWidth: number;
   private portraitHeight: number;
   private panelWidth: number;
@@ -214,8 +215,8 @@ export class PortraitPanel extends Phaser.GameObjects.Container {
     stats: Array<{ label: string; value: string }>,
     data?: PortraitData,
   ): void {
+    this.portraitGeneration++;
     const theme = getTheme();
-
     // Try loaded texture first — explicit key wins, then type-specific lookups
     let usedImage = false;
     const explicitTexKey = data?.textureKey;
@@ -363,9 +364,11 @@ export class PortraitPanel extends Phaser.GameObjects.Container {
     );
     // If texture not yet loaded, fetch and refresh
     if (!this.scene.textures.exists(texKey)) {
+      const generation = this.portraitGeneration;
       portraitLoader
         .ensureCeoPortrait(this.scene, company.ceoPortrait.portraitId)
         .then((key) => {
+          if (generation !== this.portraitGeneration) return;
           // Refresh portrait with loaded texture
           this.updatePortrait(
             "company",
@@ -396,9 +399,11 @@ export class PortraitPanel extends Phaser.GameObjects.Container {
     );
     // If texture not yet loaded, fetch and refresh
     if (!this.scene.textures.exists(texKey)) {
+      const generation = this.portraitGeneration;
       portraitLoader
         .ensureLeaderPortrait(this.scene, empire.leaderPortrait.portraitId)
         .then((key) => {
+          if (generation !== this.portraitGeneration) return;
           this.updatePortrait(
             "empire",
             hashString(empire.id),

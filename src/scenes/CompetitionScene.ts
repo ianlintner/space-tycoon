@@ -12,14 +12,19 @@ import {
   createStarfield,
   getLayout,
   attachReflowHandler,
+  Button,
   GROUP_TAB_STRIP_HEIGHT,
 } from "../ui/index.ts";
+import { rankCompanies } from "../game/scoring/ScoreCalculator.ts";
+import { formatRankDelta } from "../game/scoring/Standings.ts";
 import {
   getIntelTier,
   buildRivalView,
   getNextIntelUnlockDescription,
 } from "../game/intel/IntelLevel.ts";
 import type { IntelTier } from "../game/intel/IntelLevel.ts";
+import { getRouteScope } from "../game/routes/RouteManager.ts";
+import { getCapacityCostForScope } from "../game/fleet/CapacityManager.ts";
 import {
   buildStandingsData,
   type StandingsMetric,
@@ -44,6 +49,19 @@ function personalityLabel(p: string): string {
   }
 }
 
+export function personalitySummary(p: string): string {
+  switch (p) {
+    case "aggressiveExpander":
+      return "Expands fast, grabs routes";
+    case "steadyHauler":
+      return "Steady routes and contracts";
+    case "cherryPicker":
+      return "Only the most profitable routes";
+    default:
+      return personalityLabel(p);
+  }
+}
+
 export class CompetitionScene extends Phaser.Scene {
   private portrait!: PortraitPanel;
   private contentPanel!: GlassPanel;
@@ -55,6 +73,15 @@ export class CompetitionScene extends Phaser.Scene {
   private hasAnimatedStandings = false;
   private standingsArea: { x: number; y: number; w: number; h: number } | null =
     null;
+  private intelBanner: Phaser.GameObjects.Text | null = null;
+  private researchButton: Button | null = null;
+  private showOnMapButton: Button | null = null;
+  private selectedCompanyId: string | null = null;
+  private selectedIsPlayer = false;
+  private lastSelectionId: string | null = null;
+  private lastCompanies: AICompany[] = [];
+  /** Footer reserved below the profile panel for the Show on Map button. */
+  private static readonly PROFILE_FOOTER_RESERVE = 56;
 
   constructor() {
     super({ key: "CompetitionScene" });
@@ -75,11 +102,14 @@ export class CompetitionScene extends Phaser.Scene {
     this.intelTier = getIntelTier(state);
 
     // Sidebar portrait
+    // Shorten the profile panel by the footer reserve so PortraitPanel
+    // caps its stat rows inside the panel and the Show on Map button
+    // below it can never cover Cash/Status (or a wrapped CEO name).
     this.portrait = new PortraitPanel(this, {
       x: L.sidebarLeft,
       y: L.contentTop,
       width: L.sidebarWidth,
-      height: L.contentHeight,
+      height: Math.max(0, L.contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE),
     });
 
     const activeCount = companies.filter((c) => !c.bankrupt).length;
@@ -112,34 +142,68 @@ export class CompetitionScene extends Phaser.Scene {
     const absX = L.mainContentLeft + content.x;
     const absY = L.contentTop + content.y;
 
-    // Build table rows — use intel-gated views
-    const rows = companies.map((company, index) => {
-      const empire = empireMap.get(company.empireId);
-      const view = buildRivalView(company, this.intelTier, index + 1, 0, state);
-
-      // Cash: only visible at Intel T4
-      const cashDisplay =
-        view.cash !== undefined ? formatCash(view.cash) : "???";
-
-      // Routes: only visible at Intel T3
-      const routesDisplay =
-        view.routeCount !== undefined ? view.routeCount : "???";
-
-      // Capacity used: only visible at Intel T3
-      const fleetDisplay =
-        view.usedCapacity !== undefined ? view.usedCapacity : "???";
-
-      return {
-        companyId: company.id,
-        name: company.name,
-        empire: empire?.name ?? "Unknown",
-        personality: personalityLabel(company.personality),
-        cash: cashDisplay,
-        routes: routesDisplay,
-        fleet: fleetDisplay,
-        status: company.bankrupt ? "Bankrupt" : "Active",
-      };
-    });
+    // Build table rows — use intel-gated views, sorted by live rank.
+    const rankings = rankCompanies(state);
+    const playerRank = rankings.find((r) => r.isPlayer);
+    // rankHistory is appended by TurnSimulator with the just-completed
+    // quarter's rank, so at(-1) is the CURRENT quarter (equal to the live
+    // rank at planning time). The delta baseline is the preceding
+    // snapshot, at(-2) — same as TurnReportScene.
+    const prevRank = state.rankHistory?.at(-2);
+    const rows = rankings
+      .map((rank) => {
+        if (rank.isPlayer) {
+          const playerDelta =
+            prevRank !== undefined && playerRank
+              ? formatRankDelta(prevRank, playerRank.rank)
+              : "";
+          const playerUsedCapacity = state.activeRoutes
+            .filter((r) => !r.paused)
+            .reduce(
+              (sum, r) =>
+                sum + getCapacityCostForScope(getRouteScope(r, state)),
+              0,
+            );
+          return {
+            companyId: "player",
+            rank: rank.rank === 1 ? `👑 #1` : `#${rank.rank}`,
+            delta: playerDelta || "—",
+            name: `${state.companyName} (You)`,
+            empire: "—",
+            personality: "You",
+            cash: formatCash(state.cash),
+            // Routes counts all owned routes (incl. paused), matching the
+            // rival routeCount in buildRivalView; Capacity above counts
+            // only unpaused routes, matching the T3 usedCapacity basis.
+            routes: state.activeRoutes.length,
+            fleet: playerUsedCapacity,
+            status: "Active",
+          };
+        }
+        const company = companies.find((c) => c.id === rank.companyId);
+        if (!company) return null;
+        const empire = empireMap.get(company.empireId);
+        const view = buildRivalView(
+          company,
+          this.intelTier,
+          rank.rank,
+          rank.score,
+          state,
+        );
+        return {
+          companyId: company.id,
+          rank: rank.rank === 1 ? `👑 #1` : `#${rank.rank}`,
+          delta: "—",
+          name: company.name,
+          empire: empire?.name ?? "Unknown",
+          personality: personalityLabel(company.personality),
+          cash: view.cash !== undefined ? formatCash(view.cash) : "🔒 T4",
+          routes: view.routeCount !== undefined ? view.routeCount : "🔒 T0",
+          fleet: view.usedCapacity !== undefined ? view.usedCapacity : "🔒 T3",
+          status: company.bankrupt ? "Bankrupt" : "Active",
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
 
     const statusColorFn = (value: unknown): number | null => {
       return value === "Bankrupt" ? theme.colors.loss : theme.colors.profit;
@@ -159,7 +223,7 @@ export class CompetitionScene extends Phaser.Scene {
     });
 
     const viewTop = absY + tabHeight + 8;
-    const viewHeight = content.height - tabHeight - 28;
+    const viewHeight = content.height - tabHeight - this.footerReserve();
     this.standingsArea = {
       x: absX,
       y: viewTop,
@@ -182,30 +246,33 @@ export class CompetitionScene extends Phaser.Scene {
       contentSized: true,
       autoFocus: true,
       columns: [
-        { key: "name", label: "Company", width: 120 },
-        { key: "empire", label: "Empire", width: 100 },
-        // "Cherry Picker" is 13 chars — needs ~120px to avoid truncating to
-        // "Cherry" (which reads as a typo). Widen Style column accordingly.
-        { key: "personality", label: "Style", width: 120 },
+        { key: "rank", label: "Rank", width: 56 },
+        { key: "delta", label: "Δ", width: 40, align: "center" },
+        {
+          key: "name",
+          label: "Company",
+          width: 150,
+          colorFn: (v: unknown) =>
+            typeof v === "string" && v.endsWith("(You)")
+              ? theme.colors.accent
+              : null,
+        },
+        { key: "empire", label: "Empire", width: 120 },
+        { key: "personality", label: "Style", width: 95 },
         {
           key: "cash",
           label: this.intelTier >= 4 ? "Cash" : "Cash (T4)",
-          width: 100,
+          width: 85,
           align: "right",
         },
-        {
-          key: "routes",
-          label: this.intelTier >= 3 ? "Routes" : "Routes (T3)",
-          width: 100,
-          align: "right",
-        },
+        { key: "routes", label: "Routes", width: 65, align: "right" },
         {
           key: "fleet",
           label: this.intelTier >= 3 ? "Capacity" : "Capacity (T3)",
-          width: 100,
+          width: 90,
           align: "right",
         },
-        { key: "status", label: "Status", width: 90, colorFn: statusColorFn },
+        { key: "status", label: "Status", width: 72, colorFn: statusColorFn },
       ],
       onRowSelect: (_rowIdx: number, rowData: Record<string, unknown>) => {
         this.updatePortraitForCompany(
@@ -214,9 +281,65 @@ export class CompetitionScene extends Phaser.Scene {
         );
       },
     });
+    // Create Show on Map BEFORE setRows(): setRows auto-selects row 0 and
+    // fires onRowSelect, which must be able to enable this button.
+    // Anchored to the bottom of the sidebar profile panel.
+    this.showOnMapButton = new Button(this, {
+      x: L.sidebarLeft + 12,
+      y: L.contentTop + L.contentHeight - 52,
+      autoWidth: true,
+      label: "Show on Map",
+      testId: "rivals-show-on-map",
+      disabled: true,
+      onClick: () => {
+        if (!this.selectedCompanyId || this.selectedIsPlayer) return;
+        (
+          this.scene.get("GameHUDScene") as unknown as {
+            switchContentScene: (
+              n: string,
+              d?: Record<string, unknown>,
+            ) => void;
+          }
+        ).switchContentScene("GalaxyMapScene", {
+          filterCompanyId: this.selectedCompanyId,
+        });
+      },
+    });
     tableFrame.setContent(this.table);
     this.table.setRows(rows);
+    // setRows fired onRowSelect for row 0; re-sync in case it raced creation.
+    this.showOnMapButton.setDisabled(
+      !this.selectedCompanyId || this.selectedIsPlayer,
+    );
 
+    if (this.intelTier < 4) {
+      const hint = getNextIntelUnlockDescription(this.intelTier) ?? "";
+      this.intelBanner = this.add
+        .text(
+          absX,
+          viewTop + viewHeight + 4,
+          `🔒 Intel T${this.intelTier}/4 — ${hint}`,
+          {
+            fontSize: "14px",
+            color: `#${theme.colors.textDim.toString(16).padStart(6, "0")}`,
+          },
+        )
+        .setName("intelBanner");
+      this.researchButton = new Button(this, {
+        x: absX,
+        y: viewTop + viewHeight + 24,
+        autoWidth: true,
+        label: "Research Intelligence →",
+        testId: "rivals-research-intelligence",
+        onClick: () => {
+          (
+            this.scene.get("GameHUDScene") as unknown as {
+              switchContentScene: (n: string) => void;
+            }
+          ).switchContentScene("TechTreeScene");
+        },
+      });
+    }
     // Hook tab switches → toggle ScrollFrame vs StandingsGraph.
     const originalSetActiveTab = this.tabGroup.setActiveTab.bind(this.tabGroup);
     this.tabGroup.setActiveTab = (index: number) => {
@@ -237,8 +360,12 @@ export class CompetitionScene extends Phaser.Scene {
     const contentHeight = L.contentHeight - GROUP_TAB_STRIP_HEIGHT;
 
     // PortraitPanel: setPosition triggers mask refresh, then setSize.
+    // Keep the footer reserve so stat rows stay inside the panel.
     this.portrait.setPosition(L.sidebarLeft, contentTop);
-    this.portrait.setSize(L.sidebarWidth, contentHeight);
+    this.portrait.setSize(
+      L.sidebarWidth,
+      Math.max(0, contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE),
+    );
 
     // Content panel.
     this.contentPanel.setPosition(L.mainContentLeft, contentTop);
@@ -255,7 +382,7 @@ export class CompetitionScene extends Phaser.Scene {
 
     const tabHeight = theme.button.height;
     const viewTop = absY + tabHeight + 8;
-    const viewHeight = content.height - tabHeight - 28;
+    const viewHeight = content.height - tabHeight - this.footerReserve();
 
     this.standingsArea = {
       x: absX,
@@ -271,6 +398,23 @@ export class CompetitionScene extends Phaser.Scene {
     }
     this.table.setSize(content.width, viewHeight);
 
+    // Intel banner / action buttons.
+    const bannerY = viewTop + viewHeight + 4;
+    this.intelBanner?.setPosition(absX, bannerY);
+    this.researchButton?.setPosition(absX, bannerY + 20);
+    // Show on Map: sidebar footer on wide layouts; stacked below the
+    // Research button on compact layouts (no sidebar) so hit areas
+    // never overlap.
+    if (this.showOnMapButton) {
+      const pos = this.showOnMapPosition(L, absX, bannerY);
+      this.showOnMapButton.setPosition(pos.x, pos.y);
+    }
+    // setSize only reflows panel chrome, not stat rows — re-emit the
+    // current profile so row capping follows the new panel height.
+    if (this.lastSelectionId) {
+      this.updatePortraitForCompany(this.lastSelectionId, this.lastCompanies);
+    }
+
     // StandingsGraph: no setSize support. If visible during resize, destroy it
     // so openStandingsTab() rebuilds at the new size. Force back to Companies
     // tab so the user isn't left staring at an empty area.
@@ -280,6 +424,27 @@ export class CompetitionScene extends Phaser.Scene {
       this.hasAnimatedStandings = false;
       this.tableFrame?.setVisible(true);
     }
+  }
+
+  /** Vertical space below the table for banner/buttons (compact stacks two). */
+  private footerReserve(): number {
+    const L = getLayout();
+    if (L.isCompact) return this.intelTier < 4 ? 120 : 60;
+    return this.intelTier < 4 ? 68 : 28;
+  }
+
+  private showOnMapPosition(
+    L: ReturnType<typeof getLayout>,
+    absX: number,
+    bannerY: number,
+  ): { x: number; y: number } {
+    if (L.isCompact) {
+      return { x: absX, y: bannerY + (this.intelTier < 4 ? 64 : 4) };
+    }
+    return {
+      x: L.sidebarLeft + 12,
+      y: L.contentTop + L.contentHeight - 52,
+    };
   }
 
   private openCompaniesTab(): void {
@@ -319,34 +484,56 @@ export class CompetitionScene extends Phaser.Scene {
     companyId: string,
     companies: AICompany[],
   ): void {
+    this.lastSelectionId = companyId;
+    this.lastCompanies = companies;
+    if (companyId === "player") {
+      const state = gameStore.getState();
+      const rankings = rankCompanies(state);
+      const player = rankings.find((r) => r.isPlayer);
+      const prevRank = state.rankHistory?.at(-2);
+      const delta =
+        prevRank !== undefined && player
+          ? formatRankDelta(prevRank, player.rank)
+          : "—";
+      this.selectedIsPlayer = true;
+      this.selectedCompanyId = null;
+      this.showOnMapButton?.setDisabled(true);
+      this.portrait.updatePortrait("company", 0, state.companyName, [
+        { label: "Rank", value: player ? `#${player.rank}` : "—" },
+        { label: "Rank Δ", value: delta },
+        { label: "Cash", value: formatCash(state.cash) },
+        { label: "Routes", value: String(state.activeRoutes.length) },
+      ]);
+      return;
+    }
     const company = companies.find((c) => c.id === companyId);
     if (!company) return;
+    this.selectedCompanyId = company.id;
+    this.selectedIsPlayer = false;
+    this.showOnMapButton?.setDisabled(false);
 
     const state = gameStore.getState();
     const empire = state.galaxy.empires.find((e) => e.id === company.empireId);
     const view = buildRivalView(company, this.intelTier, 0, 0, state);
 
-    // Capacity-pool model: report active route count in place of "assigned ships".
-    const assignedShips = company.activeRoutes.length;
-
     const details: { label: string; value: string }[] = [
       { label: "Company", value: company.name },
       { label: "Empire", value: empire?.name ?? "Unknown" },
       { label: "Style", value: personalityLabel(company.personality) },
+      // Full-width continuation row: the two-column value budget truncates
+      // behaviour summaries in the 240px sidebar.
+      { label: "", value: personalitySummary(company.personality) },
+      {
+        label: "Routes",
+        value: String(view.routeCount ?? company.activeRoutes.length),
+      },
     ];
-
-    // Tier 1: tech info
     if (view.techBranch !== undefined) {
       details.push({ label: "Tech Branch", value: view.techBranch });
-      details.push({
-        label: "Tech Tier",
-        value: `T${view.techTier ?? 0}`,
-      });
+      details.push({ label: "Tech Tier", value: `T${view.techTier ?? 0}` });
     } else {
-      details.push({ label: "Tech Branch", value: "???" });
+      details.push({ label: "Tech Branch", value: "🔒 T1" });
     }
-
-    // Tier 2: hub + contracts
     if (view.hubTier !== undefined) {
       details.push({ label: "Hub Tier", value: String(view.hubTier) });
       details.push({
@@ -354,29 +541,17 @@ export class CompetitionScene extends Phaser.Scene {
         value: String(view.contractsCompleted ?? 0),
       });
     } else {
-      details.push({ label: "Hub Tier", value: "???" });
+      details.push({ label: "Hub Tier", value: "🔒 T2" });
     }
-
-    // Tier 3: routes + capacity used
-    if (view.routeCount !== undefined) {
-      details.push({ label: "Routes", value: String(view.routeCount) });
-      details.push({
-        label: "Capacity Used",
-        value: String(view.usedCapacity ?? 0),
-      });
-      details.push({ label: "Assigned", value: String(assignedShips) });
-    } else {
-      details.push({ label: "Routes", value: "???" });
-      details.push({ label: "Capacity Used", value: "???" });
-    }
-
-    // Tier 4: cash
-    if (view.cash !== undefined) {
-      details.push({ label: "Cash", value: formatCash(view.cash) });
-    } else {
-      details.push({ label: "Cash", value: "???" });
-    }
-
+    details.push({
+      label: "Capacity Used",
+      value:
+        view.usedCapacity !== undefined ? String(view.usedCapacity) : "🔒 T3",
+    });
+    details.push({
+      label: "Cash",
+      value: view.cash !== undefined ? formatCash(view.cash) : "🔒 T4",
+    });
     details.push({
       label: "Status",
       value: company.bankrupt ? "BANKRUPT" : "Active",

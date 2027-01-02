@@ -1321,3 +1321,216 @@ test("Ticket 3: Guided First Year Q1→Q4 strip and honest contract modal", asyn
     );
   }
 });
+
+test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
+  page,
+  sft,
+}) => {
+  void sft;
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  fs.mkdirSync(retainedDir, { recursive: true });
+  const waitScene = (key: string) =>
+    page.waitForFunction(
+      (k) =>
+        (window as unknown as QAWindow).__sft
+          ?.currentScene()
+          .active.includes(k) ?? false,
+      key,
+      { timeout: 120_000, polling: 200 },
+    );
+  await waitScene("MainMenuScene");
+  await page.evaluate(async () => {
+    await (window as unknown as QAWindow).__sft!.actions.newGame(4242);
+  });
+  await waitScene("GalaxySetupScene");
+  await page.evaluate(() => {
+    const setup = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxySetupScene",
+    ) as { seed: number; nameIndex: number };
+    setup.seed = 4242;
+    setup.nameIndex = 0;
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-launch"),
+  );
+  await waitScene("GameHUDScene");
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("dialogue-skip"),
+  );
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("btn-let-s-go"),
+  );
+  await page.evaluate(async () => {
+    const mod = await import("/src/data/GameStore.ts");
+    const st = mod.gameStore.getState();
+    mod.gameStore.setState({
+      ...st,
+      turn: 5,
+      adviser: { ...st.adviser, tutorialComplete: true, tutorialSkipped: true },
+      unlockedNavTabs: Array.from(new Set([...st.unlockedNavTabs, "rivals"])),
+    });
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string) => void };
+    hud.switchContentScene("CompetitionScene");
+  });
+  await waitScene("CompetitionScene");
+  await page.waitForTimeout(500);
+  // Select a rival through the real DataTable (not the private profile
+  // method): find the first non-player row and select it by index.
+  const selected = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "CompetitionScene",
+    ) as unknown as {
+      table: {
+        getSelectedRow: () => Record<string, unknown> | null;
+        selectRowByIndex: (i: number) => boolean;
+        rows?: Array<Record<string, unknown>>;
+      };
+    };
+    const rows = (
+      scene.table as unknown as { rows: Array<Record<string, unknown>> }
+    ).rows;
+    const idx = rows.findIndex((r) => r["companyId"] !== "player");
+    if (idx < 0 || !scene.table.selectRowByIndex(idx)) return null;
+    const row = scene.table.getSelectedRow();
+    return typeof row?.["companyId"] === "string" ? row["companyId"] : null;
+  });
+  expect(selected).toBeTruthy();
+  // Show on Map must now be enabled for the selected rival.
+  await page.waitForFunction(
+    () =>
+      (window as unknown as QAWindow).__sft
+        ?.list()
+        .some((w) => w.testId === "rivals-show-on-map" && w.enabled) ?? false,
+    undefined,
+    { timeout: 30_000 },
+  );
+  // Research CTA: jumps to TechTreeScene, then back to Rivals to reselect.
+  const researchPresent = await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft
+      ?.list()
+      .some((w) => w.testId === "rivals-research-intelligence" && w.enabled),
+  );
+  expect(researchPresent).toBe(true);
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.click(
+      "rivals-research-intelligence",
+    ),
+  );
+  await waitScene("TechTreeScene");
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string) => void };
+    hud.switchContentScene("CompetitionScene");
+  });
+  await waitScene("CompetitionScene");
+  // Reselect the same rival row after returning.
+  const reselected = await page.evaluate((id: string) => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "CompetitionScene",
+    ) as unknown as {
+      table: {
+        selectRowByIndex: (i: number) => boolean;
+        rows: Array<Record<string, unknown>>;
+      };
+    };
+    const idx = scene.table.rows.findIndex((r) => r["companyId"] === id);
+    if (idx < 0) return false;
+    return scene.table.selectRowByIndex(idx);
+  }, selected!);
+  expect(reselected).toBe(true);
+  // A queued storyteller transmission can surface over the dashboard when
+  // returning from TechTreeScene; dismiss it so the capture shows the table.
+  // CommunicationModal ignores Escape (actions.closeModal), so wait for it to
+  // open, finish the typewriter via dialogue-skip, then click the overlay
+  // itself (its activation delay is 300ms from open).
+  for (let i = 0; i < 12; i++) {
+    const open = await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length > 0,
+    );
+    if (open) break;
+    await page.waitForTimeout(250);
+  }
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("dialogue-skip"),
+  );
+  await page.waitForTimeout(600);
+  const canvasBox = (await page.locator("canvas").first().boundingBox())!;
+  await page.mouse.click(canvasBox.x + 5, canvasBox.y + 5);
+  await page.waitForTimeout(400);
+  await page.screenshot({
+    path: path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
+  });
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.click("rivals-show-on-map"),
+  );
+  await waitScene("GalaxyMapScene");
+  const filter = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxyMapScene",
+    ) as unknown as {
+      companyFilter?: string | null;
+      view3D?: { routeCompanyFilter?: string | null };
+    };
+    return {
+      filter: scene.companyFilter ?? null,
+      view: scene.view3D?.routeCompanyFilter ?? null,
+    };
+  });
+  expect(filter.filter).toBe(selected);
+  expect(filter.view).toBe(selected);
+  // Rendered layers, not just the setter echo field.
+  const rendered = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxyMapScene",
+    ) as unknown as {
+      view3D?: {
+        getRouteCompanyFilter?: () => string | null;
+        getShipCompanyFilter?: () => string | null;
+      };
+    };
+    return {
+      routes: scene.view3D?.getRouteCompanyFilter?.() ?? undefined,
+      ships: scene.view3D?.getShipCompanyFilter?.() ?? undefined,
+    };
+  });
+  expect(rendered.routes).toBe(selected);
+  expect(rendered.ships).toBe(selected);
+  // Active-map path: re-switching while GalaxyMapScene is running must
+  // forward string and explicit null filters (and reject unknown ids).
+  const activeProbe = await page.evaluate((id: string) => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string, d?: Record<string, unknown>) => void };
+    const read = () => {
+      const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GalaxyMapScene",
+      ) as unknown as {
+        companyFilter?: string | null;
+        view3D?: { getRouteCompanyFilter?: () => string | null };
+      };
+      return {
+        filter: scene.companyFilter ?? null,
+        routes: scene.view3D?.getRouteCompanyFilter?.() ?? null,
+      };
+    };
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: id });
+    const sameId = read();
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: null });
+    const cleared = read();
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: "no-such-company" });
+    const unknown = read();
+    return { sameId, cleared, unknown };
+  }, selected);
+  expect(activeProbe.sameId).toEqual({ filter: selected, routes: selected });
+  expect(activeProbe.cleared).toEqual({ filter: null, routes: null });
+  expect(activeProbe.unknown).toEqual({ filter: null, routes: null });
+  fs.copyFileSync(
+    path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
+    path.join(retainedDir, "st-sprint-t4-rivals-q5.png"),
+  );
+});

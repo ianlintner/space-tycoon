@@ -296,6 +296,8 @@ export class GalaxyView2D {
   private originSystemId: string | null = null;
 
   private readonly routes: Routes2D;
+  /** Last company id passed to setRouteCompanyFilter (null = all companies). */
+  routeCompanyFilter: string | null = null;
   private readonly ships: Ships2D;
   private readonly background: Background2D;
   private readonly planets: Planets2D;
@@ -1489,8 +1491,18 @@ export class GalaxyView2D {
 
   setRouteCompanyFilter(id: string | null): void {
     if (this.destroyed) return;
+    this.routeCompanyFilter = id;
     this.routes.setCompanyFilter(id);
     this.ships.setCompanyFilter(id);
+  }
+
+  /** Rendered filter as seen by the route layer (not just the setter echo). */
+  getRouteCompanyFilter(): string | null {
+    return this.routes.getCompanyFilter();
+  }
+
+  getShipCompanyFilter(): string | null {
+    return this.ships.getCompanyFilter();
   }
 
   setRouteViewMode(mode: RouteViewMode): void {
