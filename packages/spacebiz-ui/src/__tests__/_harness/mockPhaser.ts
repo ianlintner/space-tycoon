@@ -125,7 +125,9 @@ class GameObject extends EventEmitter {
   getData(k: string): unknown {
     return this.data[k];
   }
-  setName(_n: string): this {
+  name = "";
+  setName(n: string): this {
+    this.name = n;
     return this;
   }
   setScrollFactor(_x: number, _y?: number): this {

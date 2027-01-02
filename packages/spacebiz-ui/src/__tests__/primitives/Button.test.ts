@@ -147,6 +147,17 @@ describe("Button.setSize", () => {
   });
 });
 
+describe("Button focus ring tagging", () => {
+  it("tags its focus ring so ring counting can distinguish it from panel borders", () => {
+    const { btn } = makeButton();
+    const ring = (btn as unknown as { focusRing: any }).focusRing;
+    expect(ring).toBeDefined();
+    expect(ring.getData("focusRing")).toBe(true);
+    expect(ring.name).toBe("focus-ring");
+    expect(ring.visible).toBe(false);
+  });
+});
+
 describe("Button.destroy", () => {
   it("tears down hit zone without throwing", () => {
     const { btn } = makeButton();

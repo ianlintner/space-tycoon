@@ -154,6 +154,7 @@ test.describe("ST-SPRINT accessibility UI", () => {
       for (const s of game.scene.getScenes(true)) visit(s.children.list);
       return n;
     });
-    expect(ringCount).toBeLessThanOrEqual(1);
+    // Exactly one: <=1 alone would pass vacuously if Tab focused nothing.
+    expect(ringCount).toBe(1);
   });
 });
