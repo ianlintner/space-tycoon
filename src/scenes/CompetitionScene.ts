@@ -78,6 +78,10 @@ export class CompetitionScene extends Phaser.Scene {
   private showOnMapButton: Button | null = null;
   private selectedCompanyId: string | null = null;
   private selectedIsPlayer = false;
+  private lastSelectionId: string | null = null;
+  private lastCompanies: AICompany[] = [];
+  /** Footer reserved below the profile panel for the Show on Map button. */
+  private static readonly PROFILE_FOOTER_RESERVE = 56;
 
   constructor() {
     super({ key: "CompetitionScene" });
@@ -98,11 +102,14 @@ export class CompetitionScene extends Phaser.Scene {
     this.intelTier = getIntelTier(state);
 
     // Sidebar portrait
+    // Shorten the profile panel by the footer reserve so PortraitPanel
+    // caps its stat rows inside the panel and the Show on Map button
+    // below it can never cover Cash/Status (or a wrapped CEO name).
     this.portrait = new PortraitPanel(this, {
       x: L.sidebarLeft,
       y: L.contentTop,
       width: L.sidebarWidth,
-      height: L.contentHeight,
+      height: Math.max(0, L.contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE),
     });
 
     const activeCount = companies.filter((c) => !c.bankrupt).length;
@@ -138,12 +145,11 @@ export class CompetitionScene extends Phaser.Scene {
     // Build table rows — use intel-gated views, sorted by live rank.
     const rankings = rankCompanies(state);
     const playerRank = rankings.find((r) => r.isPlayer);
-    // rankHistory is appended by TurnSimulator at quarter end with that
-    // quarter's rank, so the last entry is the most recent completed
-    // quarter — the correct one-quarter-ago baseline for the live rank.
-    // (TurnReportScene uses length-2 only because it runs right after the
-    // current turn's entry was appended.)
-    const prevRank = state.rankHistory?.at(-1);
+    // rankHistory is appended by TurnSimulator with the just-completed
+    // quarter's rank, so at(-1) is the CURRENT quarter (equal to the live
+    // rank at planning time). The delta baseline is the preceding
+    // snapshot, at(-2) — same as TurnReportScene.
+    const prevRank = state.rankHistory?.at(-2);
     const rows = rankings
       .map((rank) => {
         if (rank.isPlayer) {
@@ -217,8 +223,7 @@ export class CompetitionScene extends Phaser.Scene {
     });
 
     const viewTop = absY + tabHeight + 8;
-    const viewHeight =
-      content.height - tabHeight - (this.intelTier < 4 ? 68 : 28);
+    const viewHeight = content.height - tabHeight - this.footerReserve();
     this.standingsArea = {
       x: absX,
       y: viewTop,
@@ -355,8 +360,12 @@ export class CompetitionScene extends Phaser.Scene {
     const contentHeight = L.contentHeight - GROUP_TAB_STRIP_HEIGHT;
 
     // PortraitPanel: setPosition triggers mask refresh, then setSize.
+    // Keep the footer reserve so stat rows stay inside the panel.
     this.portrait.setPosition(L.sidebarLeft, contentTop);
-    this.portrait.setSize(L.sidebarWidth, contentHeight);
+    this.portrait.setSize(
+      L.sidebarWidth,
+      Math.max(0, contentHeight - CompetitionScene.PROFILE_FOOTER_RESERVE),
+    );
 
     // Content panel.
     this.contentPanel.setPosition(L.mainContentLeft, contentTop);
@@ -373,8 +382,7 @@ export class CompetitionScene extends Phaser.Scene {
 
     const tabHeight = theme.button.height;
     const viewTop = absY + tabHeight + 8;
-    const viewHeight =
-      content.height - tabHeight - (this.intelTier < 4 ? 68 : 28);
+    const viewHeight = content.height - tabHeight - this.footerReserve();
 
     this.standingsArea = {
       x: absX,
@@ -394,11 +402,18 @@ export class CompetitionScene extends Phaser.Scene {
     const bannerY = viewTop + viewHeight + 4;
     this.intelBanner?.setPosition(absX, bannerY);
     this.researchButton?.setPosition(absX, bannerY + 20);
-    // Show on Map lives in the sidebar profile panel, below the stats.
-    this.showOnMapButton?.setPosition(
-      L.sidebarLeft + 12,
-      contentTop + contentHeight - 52,
-    );
+    // Show on Map: sidebar footer on wide layouts; stacked below the
+    // Research button on compact layouts (no sidebar) so hit areas
+    // never overlap.
+    if (this.showOnMapButton) {
+      const pos = this.showOnMapPosition(L, absX, bannerY);
+      this.showOnMapButton.setPosition(pos.x, pos.y);
+    }
+    // setSize only reflows panel chrome, not stat rows — re-emit the
+    // current profile so row capping follows the new panel height.
+    if (this.lastSelectionId) {
+      this.updatePortraitForCompany(this.lastSelectionId, this.lastCompanies);
+    }
 
     // StandingsGraph: no setSize support. If visible during resize, destroy it
     // so openStandingsTab() rebuilds at the new size. Force back to Companies
@@ -409,6 +424,27 @@ export class CompetitionScene extends Phaser.Scene {
       this.hasAnimatedStandings = false;
       this.tableFrame?.setVisible(true);
     }
+  }
+
+  /** Vertical space below the table for banner/buttons (compact stacks two). */
+  private footerReserve(): number {
+    const L = getLayout();
+    if (L.isCompact) return this.intelTier < 4 ? 120 : 60;
+    return this.intelTier < 4 ? 68 : 28;
+  }
+
+  private showOnMapPosition(
+    L: ReturnType<typeof getLayout>,
+    absX: number,
+    bannerY: number,
+  ): { x: number; y: number } {
+    if (L.isCompact) {
+      return { x: absX, y: bannerY + (this.intelTier < 4 ? 64 : 4) };
+    }
+    return {
+      x: L.sidebarLeft + 12,
+      y: L.contentTop + L.contentHeight - 52,
+    };
   }
 
   private openCompaniesTab(): void {
@@ -448,11 +484,13 @@ export class CompetitionScene extends Phaser.Scene {
     companyId: string,
     companies: AICompany[],
   ): void {
+    this.lastSelectionId = companyId;
+    this.lastCompanies = companies;
     if (companyId === "player") {
       const state = gameStore.getState();
       const rankings = rankCompanies(state);
       const player = rankings.find((r) => r.isPlayer);
-      const prevRank = state.rankHistory?.at(-1);
+      const prevRank = state.rankHistory?.at(-2);
       const delta =
         prevRank !== undefined && player
           ? formatRankDelta(prevRank, player.rank)

@@ -1496,6 +1496,15 @@ export class GalaxyView2D {
     this.ships.setCompanyFilter(id);
   }
 
+  /** Rendered filter as seen by the route layer (not just the setter echo). */
+  getRouteCompanyFilter(): string | null {
+    return this.routes.getCompanyFilter();
+  }
+
+  getShipCompanyFilter(): string | null {
+    return this.ships.getCompanyFilter();
+  }
+
   setRouteViewMode(mode: RouteViewMode): void {
     if (this.destroyed) return;
     this.routes.setViewMode(mode);

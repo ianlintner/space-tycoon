@@ -1483,6 +1483,52 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   });
   expect(filter.filter).toBe(selected);
   expect(filter.view).toBe(selected);
+  // Rendered layers, not just the setter echo field.
+  const rendered = await page.evaluate(() => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GalaxyMapScene",
+    ) as unknown as {
+      view3D?: {
+        getRouteCompanyFilter?: () => string | null;
+        getShipCompanyFilter?: () => string | null;
+      };
+    };
+    return {
+      routes: scene.view3D?.getRouteCompanyFilter?.() ?? undefined,
+      ships: scene.view3D?.getShipCompanyFilter?.() ?? undefined,
+    };
+  });
+  expect(rendered.routes).toBe(selected);
+  expect(rendered.ships).toBe(selected);
+  // Active-map path: re-switching while GalaxyMapScene is running must
+  // forward string and explicit null filters (and reject unknown ids).
+  const activeProbe = await page.evaluate((id: string) => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string, d?: Record<string, unknown>) => void };
+    const read = () => {
+      const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+        "GalaxyMapScene",
+      ) as unknown as {
+        companyFilter?: string | null;
+        view3D?: { getRouteCompanyFilter?: () => string | null };
+      };
+      return {
+        filter: scene.companyFilter ?? null,
+        routes: scene.view3D?.getRouteCompanyFilter?.() ?? null,
+      };
+    };
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: id });
+    const sameId = read();
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: null });
+    const cleared = read();
+    hud.switchContentScene("GalaxyMapScene", { filterCompanyId: "no-such-company" });
+    const unknown = read();
+    return { sameId, cleared, unknown };
+  }, selected);
+  expect(activeProbe.sameId).toEqual({ filter: selected, routes: selected });
+  expect(activeProbe.cleared).toEqual({ filter: null, routes: null });
+  expect(activeProbe.unknown).toEqual({ filter: null, routes: null });
   fs.copyFileSync(
     path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
     path.join(retainedDir, "st-sprint-t4-rivals-q5.png"),
