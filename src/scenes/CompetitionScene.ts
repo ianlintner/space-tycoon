@@ -154,7 +154,8 @@ export class CompetitionScene extends Phaser.Scene {
           const playerUsedCapacity = state.activeRoutes
             .filter((r) => !r.paused)
             .reduce(
-              (sum, r) => sum + getCapacityCostForScope(getRouteScope(r, state)),
+              (sum, r) =>
+                sum + getCapacityCostForScope(getRouteScope(r, state)),
               0,
             );
           return {

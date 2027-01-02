@@ -255,6 +255,10 @@ export class Routes2D {
     this.companyFilter = id;
   }
 
+  getCompanyFilter(): string | null {
+    return this.companyFilter;
+  }
+
   setViewMode(mode: RouteViewMode): void {
     this.viewMode = mode;
   }

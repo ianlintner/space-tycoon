@@ -1390,7 +1390,9 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
         rows?: Array<Record<string, unknown>>;
       };
     };
-    const rows = (scene.table as unknown as { rows: Array<Record<string, unknown>> }).rows;
+    const rows = (
+      scene.table as unknown as { rows: Array<Record<string, unknown>> }
+    ).rows;
     const idx = rows.findIndex((r) => r["companyId"] !== "player");
     if (idx < 0 || !scene.table.selectRowByIndex(idx)) return null;
     const row = scene.table.getSelectedRow();
@@ -1414,7 +1416,9 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   );
   expect(researchPresent).toBe(true);
   await page.evaluate(() =>
-    (window as unknown as QAWindow).__sft!.click("rivals-research-intelligence"),
+    (window as unknown as QAWindow).__sft!.click(
+      "rivals-research-intelligence",
+    ),
   );
   await waitScene("TechTreeScene");
   await page.evaluate(() => {
@@ -1439,6 +1443,24 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
     return scene.table.selectRowByIndex(idx);
   }, selected!);
   expect(reselected).toBe(true);
+  // A queued storyteller transmission can surface over the dashboard when
+  // returning from TechTreeScene; dismiss it so the capture shows the table.
+  // CommunicationModal ignores Escape (actions.closeModal), so wait for it to
+  // open, finish the typewriter via dialogue-skip, then click the overlay
+  // itself (its activation delay is 300ms from open).
+  for (let i = 0; i < 12; i++) {
+    const open = await page.evaluate(
+      () => (window as unknown as QAWindow).__sft!.modalStack().length > 0,
+    );
+    if (open) break;
+    await page.waitForTimeout(250);
+  }
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.clickIfPresent("dialogue-skip"),
+  );
+  await page.waitForTimeout(600);
+  const canvasBox = (await page.locator("canvas").first().boundingBox())!;
+  await page.mouse.click(canvasBox.x + 5, canvasBox.y + 5);
   await page.waitForTimeout(400);
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
@@ -1454,7 +1476,10 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
       companyFilter?: string | null;
       view3D?: { routeCompanyFilter?: string | null };
     };
-    return { filter: scene.companyFilter ?? null, view: scene.view3D?.routeCompanyFilter ?? null };
+    return {
+      filter: scene.companyFilter ?? null,
+      view: scene.view3D?.routeCompanyFilter ?? null,
+    };
   });
   expect(filter.filter).toBe(selected);
   expect(filter.view).toBe(selected);
