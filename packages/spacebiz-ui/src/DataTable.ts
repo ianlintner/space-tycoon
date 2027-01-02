@@ -1084,10 +1084,17 @@ export class DataTable
     this.hasKeyboardFocus = false;
   }
   isFocusable(): boolean {
-    return this.visible && !this.destroyed && this.active !== false;
+    return (
+      this.keyboardNavigationEnabled &&
+      this.visible &&
+      !this.destroyed &&
+      this.active !== false &&
+      this.isVisibleInWorld()
+    );
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
+    if (FocusManager.suspended) return;
     if (
       !this.hasKeyboardFocus ||
       !this.visible ||

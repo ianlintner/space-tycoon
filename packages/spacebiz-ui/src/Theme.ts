@@ -455,7 +455,8 @@ function readInitialTextScale(): TextScale {
   try {
     if (typeof localStorage === "undefined") return 1;
     const raw = localStorage.getItem(TEXT_SCALE_STORAGE_KEY);
-    if (raw === "1.15" || raw === "1.3") return raw as unknown as TextScale;
+    if (raw === "1" || raw === "1.0") return 1;
+    if (raw === "1.15" || raw === "1.3") return Number(raw) as TextScale;
     return 1;
   } catch {
     return 1;

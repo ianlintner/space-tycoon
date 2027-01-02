@@ -36,6 +36,7 @@ interface InternalFocusable {
 }
 
 export class Modal extends Phaser.GameObjects.Container {
+  private static stack: Modal[] = [];
   private overlay: Phaser.GameObjects.Rectangle;
   private panel: Phaser.GameObjects.Container;
   private config: ModalConfig;
@@ -453,6 +454,7 @@ export class Modal extends Phaser.GameObjects.Container {
 
   show(): void {
     FocusManager.suspendAll(this);
+    if (!Modal.stack.includes(this)) Modal.stack.push(this);
     this.isShowing = true;
     this.setVisible(true);
     // Prefer the OK button so Enter immediately confirms. The internal
@@ -465,6 +467,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   hide(): void {
+    Modal.stack = Modal.stack.filter((m) => m !== this);
     this.isShowing = false;
     this.setVisible(false);
     this.setFocusedIndex(-1);
@@ -502,6 +505,7 @@ export class Modal extends Phaser.GameObjects.Container {
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (!this.isShowing || !this.visible) return;
+    if (Modal.stack.at(-1) !== this) return;
 
     if (event.code === "Tab") {
       this.cycleFocus(event.shiftKey ? -1 : 1);
@@ -528,6 +532,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    Modal.stack = Modal.stack.filter((m) => m !== this);
     FocusManager.resumeAll(this);
     this.scene.input.keyboard?.off("keydown", this.handleKeyDown, this);
     super.destroy(fromScene);

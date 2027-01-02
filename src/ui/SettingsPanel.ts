@@ -99,8 +99,10 @@ export class SettingsPanel {
    */
   open(options: SettingsPanelOptions = {}): void {
     const requestedTab = options.initialTab ?? "audio";
-    this.onCloseCallback = options.onClose ?? null;
-    this.onTextScaleChangeCallback = options.onTextScaleChange ?? null;
+    this.onCloseCallback = options.onClose ?? this.onCloseCallback ?? null;
+    if (options.onTextScaleChange !== undefined) {
+      this.onTextScaleChangeCallback = options.onTextScaleChange;
+    }
 
     if (this.isOpen) {
       this.setActiveTab(requestedTab);

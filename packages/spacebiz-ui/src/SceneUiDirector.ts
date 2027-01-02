@@ -143,6 +143,7 @@ export class SceneUiDirector {
 }
 
 export class SceneUiLayer {
+  private static overlayStack: SceneUiLayer[] = [];
   private objects: Phaser.GameObjects.GameObject[] = [];
   private destroyCallbacks: (() => void)[] = [];
   private layerFocusables: Focusable[] = [];
@@ -150,6 +151,7 @@ export class SceneUiLayer {
   private overlaySuspended = false;
   private readonly layerKeyHandler = (event: KeyboardEvent) => {
     if (!this.overlaySuspended || event.code !== "Tab") return;
+    if (SceneUiLayer.overlayStack.at(-1) !== this) return;
     const widgets = this.layerFocusables.filter((w) => w.isFocusable());
     if (widgets.length === 0) {
       event.preventDefault();
@@ -216,6 +218,13 @@ export class SceneUiLayer {
 
   track<T extends Phaser.GameObjects.GameObject>(object: T): T {
     this.objects.push(object);
+    // Auto-register Focusable controls (e.g. Button) trapped in overlay layers.
+    if (
+      typeof (object as unknown as Focusable).isFocusable === "function" &&
+      typeof (object as unknown as Focusable).focus === "function"
+    ) {
+      this.trackFocusable(object as unknown as Focusable);
+    }
     // Ensure tracked objects are on the scene's display list so they render.
     if (!this.scene.children.exists(object)) {
       this.scene.add.existing(object);
@@ -266,6 +275,8 @@ export class SceneUiLayer {
 
     FocusManager.suspendAll(this);
     this.overlaySuspended = true;
+    if (!SceneUiLayer.overlayStack.includes(this))
+      SceneUiLayer.overlayStack.push(this);
     this.scene.input.keyboard?.on("keydown", this.layerKeyHandler);
     const armOverlay = () => {
       // The layer can be dismissed (or its scene shut down) during the
@@ -296,6 +307,9 @@ export class SceneUiLayer {
     this.isDestroyed = true;
     if (this.overlaySuspended) {
       this.overlaySuspended = false;
+      SceneUiLayer.overlayStack = SceneUiLayer.overlayStack.filter(
+        (l) => l !== this,
+      );
       this.scene.input.keyboard?.off("keydown", this.layerKeyHandler);
       this.layerFocusables.forEach((w) => w.blur());
       this.layerFocusables = [];

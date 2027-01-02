@@ -167,33 +167,47 @@ export class FocusManager {
     if (this.focused) {
       this.focused.blur();
     }
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr !== this && mgr.focused) {
+        mgr.focused.blur();
+        mgr.focused = null;
+      }
+    }
     this.focused = widget;
     if (widget) widget.focus();
   }
 
+  /** Cycle focus across ALL live managers as one unified ring. */
+  private static cycleGlobal(direction: 1 | -1): void {
+    const entries: Array<{ mgr: FocusManager; widget: Focusable }> = [];
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr.destroyed) continue;
+      for (const w of mgr.widgets) {
+        if (w.isFocusable()) entries.push({ mgr, widget: w });
+      }
+    }
+    if (entries.length === 0) return;
+    let idx = entries.findIndex((e) => e.mgr.focused === e.widget);
+    if (idx < 0) idx = direction === 1 ? -1 : 0;
+    const next = entries[(idx + direction + entries.length) % entries.length];
+    // Blur any other manager's focus before focusing, so exactly one ring.
+    for (const mgr of FocusManager.allManagers) {
+      if (mgr !== next.mgr && mgr.focused) {
+        mgr.focused.blur();
+        mgr.focused = null;
+      }
+    }
+    next.mgr.setFocus(next.widget);
+  }
+
   /** Move focus to the next focusable widget. Wraps around. */
   focusNext(): void {
-    this.cycle(1);
+    FocusManager.cycleGlobal(1);
   }
 
   /** Move focus to the previous focusable widget. Wraps around. */
   focusPrev(): void {
-    this.cycle(-1);
-  }
-
-  private cycle(direction: 1 | -1): void {
-    const focusable = this.widgets.filter((w) => w.isFocusable());
-    if (focusable.length === 0) {
-      this.setFocus(null);
-      return;
-    }
-    let startIdx = this.focused ? focusable.indexOf(this.focused) : -1;
-    if (startIdx < 0) {
-      startIdx = direction === 1 ? -1 : 0;
-    }
-    const next =
-      focusable[(startIdx + direction + focusable.length) % focusable.length];
-    this.setFocus(next);
+    FocusManager.cycleGlobal(-1);
   }
 
   private suspend(): void {

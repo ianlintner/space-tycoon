@@ -68,7 +68,7 @@ describe("guidePromptGeometry", () => {
   it("anchors the guide CTA and dismiss inside the right-edge chip", () => {
     const g = guidePromptGeometry(20, 900, 100, true);
     expect(g.promptRight).toBe(912);
-    expect(g.promptY).toBe(160);
+    expect(g.promptY).toBe(174);
     expect(g.ctaX).toBeLessThan(g.promptRight);
     expect(g.dismissX).toBeLessThan(g.ctaX);
     expect(g.labelX).toBeLessThan(g.dismissX);

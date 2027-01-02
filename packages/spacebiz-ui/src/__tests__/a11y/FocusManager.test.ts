@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type * as Phaser from "phaser";
 import { FocusManager, type Focusable } from "../../foundation/FocusManager.ts";
 
@@ -65,6 +65,10 @@ describe("FocusManager", () => {
   beforeEach(() => {
     env = makeScene();
     mgr = FocusManager.forScene(env.scene);
+  });
+
+  afterEach(() => {
+    env.shutdown();
   });
 
   it("returns the same manager for repeated forScene() calls", () => {

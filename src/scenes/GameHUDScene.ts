@@ -204,6 +204,7 @@ export class GameHUDScene extends Phaser.Scene {
     { dot: Phaser.GameObjects.Arc; glyph: Phaser.GameObjects.Text }
   >();
   private navFocusables: Focusable[] = [];
+  private navFocusedScene: string | null = null;
   private endTurnModal: Modal | null = null;
   private newsTicker: HorizontalNewsTicker | null = null;
   private sceneUi!: SceneUiDirector;
@@ -338,16 +339,23 @@ export class GameHUDScene extends Phaser.Scene {
   init(data?: { restoreScene?: string; restoreData?: object }): void {
     this.activeContentScene = data?.restoreScene ?? "GalaxyMapScene";
     this.activeContentData = data?.restoreData;
-    // Phaser reuses this scene instance across games, so the Guided First
-    // Year's in-memory flags (never saved) must start clean on every fresh
-    // start — otherwise a dismissed/settled guide from the last run would
-    // silence this game's objectives. Scoped to the guide flags only.
-    this.guideVisitedRivals = false;
-    this.guideDismissed = false;
-    this.firstYearStep = null;
+    // Only reset guide flags on a fresh start, not on a display-scale
+    // restart of the same campaign (restoreScene present).
+    if (!data?.restoreScene) {
+      this.guideVisitedRivals = false;
+      this.guideDismissed = false;
+      this.firstYearStep = null;
+    }
   }
 
   create(): void {
+    // Scene instance is reused on restart; clear build-time collections so
+    // navOrder/relayout don't duplicate entries on every display restart.
+    for (const w of this.navFocusables)
+      FocusManager.forScene(this).unregister(w);
+    this.navOrder = [];
+    this.navFocusables = [];
+    this.settingsButtons = [];
     const L = getLayout();
     const theme = getTheme();
     const state = gameStore.getState();
@@ -764,10 +772,37 @@ export class GameHUDScene extends Phaser.Scene {
       );
       btnContainer.add(navRing);
       const navFocusable: Focusable = {
-        focus: () => navRing.setVisible(true),
-        blur: () => navRing.setVisible(false),
+        focus: () => {
+          this.navFocusedScene = item.scene;
+          navRing.setVisible(true);
+        },
+        blur: () => {
+          if (this.navFocusedScene === item.scene) this.navFocusedScene = null;
+          navRing.setVisible(false);
+        },
         isFocusable: () => btnContainer.visible && btnContainer.active,
       };
+      (
+        this.scene as unknown as { input?: Phaser.Input.InputPlugin }
+      ).input?.keyboard?.on(
+        "keydown",
+        (event: KeyboardEvent) => {
+          if (
+            this.navFocusedScene === item.scene &&
+            (event.code === "Enter" || event.code === "Space") &&
+            !FocusManager.suspended
+          ) {
+            const target = resolveDefaultTab(
+              item.group,
+              gameStore.getState(),
+              this.lastVisitedByGroup,
+            );
+            this.switchContentScene(target);
+            event.preventDefault();
+          }
+        },
+        this,
+      );
       this.navFocusables.push(navFocusable);
       FocusManager.forScene(this).register(navFocusable);
     }
@@ -806,7 +841,7 @@ export class GameHUDScene extends Phaser.Scene {
     // The map scene owns the two-line hint block from contentTop+10 to about
     // contentTop+40. Park the action chip below it (measured line height +
     // gutter) instead of dropping it into the same top-right corner.
-    const promptY = L.contentTop + 60;
+    const promptY = L.contentTop + 74;
 
     this.bottomBarBg = this.add
       .nineslice(
@@ -1348,7 +1383,7 @@ export class GameHUDScene extends Phaser.Scene {
     // Keep the prompt below the galaxy map's two-line hint block on resize.
     // The guide labels are repositioned by layoutPromptChip from the new
     // geometry (not from the stale pre-resize right edge).
-    const promptY = L.contentTop + 60;
+    const promptY = L.contentTop + 74;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
     this.layoutPromptChip(Boolean(this.guideCtaLabel?.visible));
