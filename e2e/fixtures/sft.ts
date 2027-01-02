@@ -11,6 +11,12 @@ export const test = base.extend<{ sft: SftDriver }>({
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
     }
+    const scale = process.env.SFT_TEXT_SCALE;
+    if (scale) {
+      await page.addInitScript((s: string) => {
+        localStorage.setItem("sft-ui-text-scale", s);
+      }, scale);
+    }
     await page.goto("/?debug=1");
     const driver = new SftDriver(page);
     await driver.ready();

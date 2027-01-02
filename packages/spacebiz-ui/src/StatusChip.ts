@@ -16,6 +16,23 @@ export interface StatusChipConfig {
   /** Main value text (e.g. "8"). */
   value: string;
   variant?: ChipVariant;
+  /** Prefix value with a semantic glyph (default: true). */
+  showIcon?: boolean;
+}
+
+export function chipGlyph(variant: ChipVariant): string {
+  switch (variant) {
+    case "success":
+      return "✓";
+    case "warn":
+      return "▲";
+    case "danger":
+      return "!";
+    case "accent":
+      return "i";
+    default:
+      return "";
+  }
 }
 
 const CHIP_PADDING_X = 10;
@@ -57,13 +74,19 @@ export class StatusChip extends Phaser.GameObjects.Container {
   private valueText: Phaser.GameObjects.Text;
   private chipWidth: number;
   private chipHeight: number;
+  private currentVariant: ChipVariant = "default";
+  private rawValue = "";
+  private readonly showIcon: boolean;
 
   constructor(scene: Phaser.Scene, config: StatusChipConfig) {
     super(scene, config.x, config.y);
     const theme = getTheme();
     this.chipWidth = config.width ?? 140;
     this.chipHeight = config.height ?? 28;
-    const currentVariant: ChipVariant = config.variant ?? "default";
+    this.currentVariant = config.variant ?? "default";
+    this.rawValue = config.value;
+    this.showIcon = config.showIcon !== false;
+    const currentVariant: ChipVariant = this.currentVariant;
 
     const valueColor = variantValueColor(currentVariant, theme);
     const borderColor = variantBorderColor(currentVariant, theme);
@@ -96,7 +119,7 @@ export class StatusChip extends Phaser.GameObjects.Container {
     }
 
     this.valueText = scene.add
-      .text(valueX, 0, config.value, {
+      .text(valueX, 0, this.displayValue(), {
         fontSize: `${theme.fonts.caption.size}px`,
         fontFamily: theme.fonts.caption.family,
         color: colorToString(valueColor),
@@ -107,8 +130,14 @@ export class StatusChip extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
+  private displayValue(): string {
+    const g = this.showIcon ? chipGlyph(this.currentVariant) : "";
+    return g ? `${g} ${this.rawValue}` : this.rawValue;
+  }
+
   setValue(text: string): this {
-    this.valueText.setText(text);
+    this.rawValue = text;
+    this.valueText.setText(this.displayValue());
     return this;
   }
 
@@ -121,6 +150,8 @@ export class StatusChip extends Phaser.GameObjects.Container {
   }
 
   setVariant(variant: ChipVariant): this {
+    this.currentVariant = variant;
+    this.valueText.setText(this.displayValue());
     const theme = getTheme();
     this.valueText.setColor(colorToString(variantValueColor(variant, theme)));
     this.chipBg.setStrokeStyle(1, variantBorderColor(variant, theme), 0.26);

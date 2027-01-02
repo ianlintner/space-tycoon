@@ -103,7 +103,7 @@ describe("StatusBadge", () => {
     }) as unknown as BadgeShape;
     const initialBg = getBg(badge).fillColor;
     badge.update("Second");
-    expect(getLabel(badge).text).toBe("Second");
+    expect(getLabel(badge).text).toBe("i Second");
     expect(getBg(badge).fillColor).toBe(initialBg);
   });
 

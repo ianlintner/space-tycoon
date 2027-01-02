@@ -2,7 +2,7 @@ import * as Phaser from "phaser";
 import { getTheme, colorToString } from "./Theme.ts";
 import { autoButtonWidth } from "./TextMetrics.ts";
 import { registerWidget } from "./WidgetHooks.ts";
-import { createFocusRing } from "./foundation/FocusManager.ts";
+import { createFocusRing, FocusManager } from "./foundation/FocusManager.ts";
 import { touchSize } from "./TouchTarget.ts";
 
 /** Hit rectangle centred on a w x h control, finger-sized on phone layouts. */
@@ -452,6 +452,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   show(): void {
+    FocusManager.suspendAll(this);
     this.isShowing = true;
     this.setVisible(true);
     // Prefer the OK button so Enter immediately confirms. The internal
@@ -467,6 +468,7 @@ export class Modal extends Phaser.GameObjects.Container {
     this.isShowing = false;
     this.setVisible(false);
     this.setFocusedIndex(-1);
+    FocusManager.resumeAll(this);
   }
 
   private setFocusedIndex(index: number): void {
@@ -526,6 +528,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    FocusManager.resumeAll(this);
     this.scene.input.keyboard?.off("keydown", this.handleKeyDown, this);
     super.destroy(fromScene);
   }

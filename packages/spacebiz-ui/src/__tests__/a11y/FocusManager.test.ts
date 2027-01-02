@@ -133,14 +133,15 @@ describe("FocusManager", () => {
     const b = new FakeWidget();
     mgr.register(a);
     mgr.register(b);
-    const tab = {
-      code: "Tab",
-      shiftKey: false,
-      preventDefault: vi.fn(),
-    } as unknown as KeyboardEvent;
-    env.fireKey(tab);
+    const makeTab = () =>
+      ({
+        code: "Tab",
+        shiftKey: false,
+        preventDefault: vi.fn(),
+      }) as unknown as KeyboardEvent;
+    env.fireKey(makeTab());
     expect(mgr.getFocused()).toBe(a);
-    env.fireKey(tab);
+    env.fireKey(makeTab());
     expect(mgr.getFocused()).toBe(b);
     const shiftTab = {
       code: "Tab",
@@ -178,5 +179,47 @@ describe("FocusManager", () => {
     expect(a.focused).toBe(true);
     env.shutdown();
     expect(a.focused).toBe(false);
+  });
+});
+
+describe("FocusManager suspension", () => {
+  let env2: ReturnType<typeof makeScene>;
+  let mgr2: FocusManager;
+  beforeEach(() => {
+    env2 = makeScene();
+    mgr2 = FocusManager.forScene(env2.scene);
+  });
+
+  it("suspendAll pauses Tab and hides focus; resumeAll restores", () => {
+    const a = new FakeWidget();
+    const b = new FakeWidget();
+    mgr2.register(a);
+    mgr2.register(b);
+    mgr2.setFocus(a);
+    const token = {};
+    FocusManager.suspendAll(token);
+    expect(a.focused).toBe(false);
+    expect(FocusManager.suspended).toBe(true);
+    env2.fireKey({
+      code: "Tab",
+      shiftKey: false,
+      preventDefault: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(mgr2.getFocused()).toBeNull();
+    FocusManager.resumeAll(token);
+    expect(FocusManager.suspended).toBe(false);
+    expect(mgr2.getFocused()).toBe(a);
+    expect(a.focused).toBe(true);
+  });
+
+  it("suspension is reference-counted by token", () => {
+    const t1 = {};
+    const t2 = {};
+    FocusManager.suspendAll(t1);
+    FocusManager.suspendAll(t2);
+    FocusManager.resumeAll(t1);
+    expect(FocusManager.suspended).toBe(true);
+    FocusManager.resumeAll(t2);
+    expect(FocusManager.suspended).toBe(false);
   });
 });

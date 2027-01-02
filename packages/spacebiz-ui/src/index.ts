@@ -8,11 +8,13 @@
 export {
   getTheme,
   setTheme,
+  setTextScale,
+  getTextScale,
   colorToString,
   lerpColor,
   DEFAULT_THEME,
 } from "./Theme.ts";
-export type { ThemeConfig } from "./Theme.ts";
+export type { ThemeConfig, TextScale } from "./Theme.ts";
 
 export { BRANCH_COLORS, getBranchColor } from "./theme/branchColors.ts";
 export type { BranchId } from "./theme/branchColors.ts";
@@ -126,7 +128,7 @@ export * from "./layout/index.ts";
 export * from "./notifications/index.ts";
 
 // Focus management
-export { FocusManager } from "./foundation/FocusManager.ts";
+export { FocusManager, createFocusRing } from "./foundation/FocusManager.ts";
 export type { Focusable } from "./foundation/FocusManager.ts";
 
 // Shape primitives

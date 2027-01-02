@@ -18,13 +18,14 @@ import {
   type SaveMeta,
 } from "../game/SaveManager.ts";
 
-export type SettingsTabId = "audio" | "save";
+export type SettingsTabId = "audio" | "save" | "display";
 
 export interface SettingsPanelOptions {
   /** Which tab to focus when the panel opens. Default: "audio". */
   initialTab?: SettingsTabId;
   /** Optional callback fired after the panel closes. */
   onClose?: () => void;
+  onTextScaleChange?: (scale: 1 | 1.15 | 1.3) => void;
 }
 
 interface TabRecord {
@@ -58,6 +59,8 @@ export class SettingsPanel {
   private tracked: Phaser.GameObjects.GameObject[] = [];
   private tabs: TabRecord[] = [];
   private onCloseCallback: (() => void) | null = null;
+  private onTextScaleChangeCallback: ((scale: 1 | 1.15 | 1.3) => void) | null =
+    null;
 
   // Cached labels for live refresh.
   private musicVolumeValue: Label | null = null;
@@ -97,6 +100,7 @@ export class SettingsPanel {
   open(options: SettingsPanelOptions = {}): void {
     const requestedTab = options.initialTab ?? "audio";
     this.onCloseCallback = options.onClose ?? null;
+    this.onTextScaleChangeCallback = options.onTextScaleChange ?? null;
 
     if (this.isOpen) {
       this.setActiveTab(requestedTab);
@@ -260,6 +264,7 @@ export class SettingsPanel {
 
     const tabDefs: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
       { id: "audio", label: "Audio" },
+      { id: "display", label: "Display" },
       { id: "save", label: "Save / Load" },
     ];
     const tabBtnW = Math.floor(tabStripW / tabDefs.length);
@@ -337,6 +342,7 @@ export class SettingsPanel {
     const contentRightX = panelX + PANEL_W - content.x;
 
     const audioTab = this.tabs.find((t) => t.id === "audio")!;
+    const displayTab = this.tabs.find((t) => t.id === "display")!;
     const saveTab = this.tabs.find((t) => t.id === "save")!;
 
     this.buildAudioTabContent(
@@ -345,6 +351,7 @@ export class SettingsPanel {
       contentTopY,
       contentRightX,
     );
+    this.buildDisplayTabContent(displayTab, contentLeftX, contentTopY);
     this.buildSaveTabContent(saveTab, contentLeftX, contentTopY, contentRightX);
 
     // Hide non-active tab content.
@@ -832,6 +839,52 @@ export class SettingsPanel {
     this.loadAutoSaveButton?.setDisabled(auto === null);
     this.deleteAutoSaveButton?.setDisabled(auto === null);
   }
+
+  // ── Display tab ─────────────────────────────────────────────────────────
+  private buildDisplayTabContent(
+    tab: TabRecord,
+    leftX: number,
+    topY: number,
+  ): void {
+    const trackedAdd = (...objs: Phaser.GameObjects.GameObject[]) => {
+      for (const o of objs) {
+        tab.content.push(o);
+        this.tracked.push(o);
+      }
+    };
+    trackedAdd(
+      new Label(this.scene, {
+        x: leftX,
+        y: topY,
+        text: "UI Text Scale",
+        style: "body",
+      }),
+    );
+    const options: Array<{
+      scale: 1 | 1.15 | 1.3;
+      label: string;
+      testId: string;
+    }> = [
+      { scale: 1, label: "100%", testId: "settings-text-scale-1" },
+      { scale: 1.15, label: "115%", testId: "settings-text-scale-1.15" },
+      { scale: 1.3, label: "130%", testId: "settings-text-scale-1.3" },
+    ];
+    options.forEach((opt, i) => {
+      trackedAdd(
+        new Button(this.scene, {
+          x: leftX,
+          y: topY + 44 + i * 48,
+          width: 180,
+          height: 36,
+          label: opt.label,
+          testId: opt.testId,
+          onClick: () => {
+            this.onTextScaleChangeCallback?.(opt.scale);
+          },
+        }),
+      );
+    });
+  }
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -867,3 +920,5 @@ function formatRelativeTime(timestamp: number): string {
   const days = Math.floor(hours / 24);
   return `${days}d ago`;
 }
+
+// ── Display tab ─────────────────────────────────────────────────────────

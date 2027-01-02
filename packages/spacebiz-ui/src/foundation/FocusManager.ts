@@ -65,6 +65,29 @@ export interface Focusable {
  */
 export class FocusManager {
   private static readonly registry = new WeakMap<Phaser.Scene, FocusManager>();
+  private static readonly allManagers = new Set<FocusManager>();
+  private static readonly suspensionTokens = new Set<object>();
+  private static readonly handledEvents = new WeakSet<object>();
+  private savedFocus: Focusable | null = null;
+
+  /** Pause all managers' Tab handling and hide their focused rings. */
+  static suspendAll(token: object): void {
+    if (FocusManager.suspensionTokens.has(token)) return;
+    FocusManager.suspensionTokens.add(token);
+    for (const mgr of FocusManager.allManagers) mgr.suspend();
+  }
+
+  /** Resume; restores stashed focus only when the last token is released. */
+  static resumeAll(token: object): void {
+    if (!FocusManager.suspensionTokens.delete(token)) return;
+    if (FocusManager.suspensionTokens.size === 0) {
+      for (const mgr of FocusManager.allManagers) mgr.resume();
+    }
+  }
+
+  static get suspended(): boolean {
+    return FocusManager.suspensionTokens.size > 0;
+  }
 
   private readonly widgets: Focusable[] = [];
   private focused: Focusable | null = null;
@@ -78,6 +101,7 @@ export class FocusManager {
     scene.input.keyboard?.on("keydown", this.keyHandler);
     scene.events.once("shutdown", () => this.destroy());
     scene.events.once("destroy", () => this.destroy());
+    FocusManager.allManagers.add(this);
   }
 
   /**
@@ -166,8 +190,28 @@ export class FocusManager {
     this.setFocus(next);
   }
 
+  private suspend(): void {
+    if (this.focused) {
+      this.savedFocus = this.focused;
+      this.focused.blur();
+      this.focused = null;
+    }
+  }
+
+  private resume(): void {
+    if (this.savedFocus) {
+      const w = this.savedFocus;
+      this.savedFocus = null;
+      if (w.isFocusable()) this.setFocus(w);
+    }
+  }
+
   private handleKey(event: KeyboardEvent): void {
-    if (this.destroyed) return;
+    if (this.destroyed || FocusManager.suspended) return;
+    // One unified ring: first manager to see a Tab event wins; other
+    // scenes' managers ignore the same event object.
+    if (FocusManager.handledEvents.has(event)) return;
+    FocusManager.handledEvents.add(event);
     if (event.code !== "Tab") return;
     if (event.shiftKey) {
       this.focusPrev();
@@ -185,5 +229,7 @@ export class FocusManager {
     this.focused = null;
     this.widgets.length = 0;
     FocusManager.registry.delete(this.scene);
+    FocusManager.allManagers.delete(this);
+    this.savedFocus = null;
   }
 }

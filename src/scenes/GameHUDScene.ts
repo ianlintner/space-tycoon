@@ -29,6 +29,8 @@ import { RdAdviser } from "../game/adviser/RdAdviser.ts";
 import { getRdChief } from "../game/adviser/RdChiefs.ts";
 import type { RdChief } from "../game/adviser/RdChiefs.ts";
 import { SettingsPanel } from "../ui/SettingsPanel.ts";
+import { setTextScale, FocusManager, createFocusRing } from "@spacebiz/ui";
+import type { Focusable } from "@spacebiz/ui";
 import { registerWidget } from "../../packages/spacebiz-ui/src/WidgetHooks.ts";
 import {
   getStandings,
@@ -197,7 +199,11 @@ export class GameHUDScene extends Phaser.Scene {
   private researchLabel!: Label;
   private statusChipBg!: Phaser.GameObjects.Rectangle;
   private apBadgeLabel!: Label;
-  private navBadges = new Map<string, Phaser.GameObjects.Arc>();
+  private navBadges = new Map<
+    string,
+    { dot: Phaser.GameObjects.Arc; glyph: Phaser.GameObjects.Text }
+  >();
+  private navFocusables: Focusable[] = [];
   private endTurnModal: Modal | null = null;
   private newsTicker: HorizontalNewsTicker | null = null;
   private sceneUi!: SceneUiDirector;
@@ -733,12 +739,37 @@ export class GameHUDScene extends Phaser.Scene {
       this.navContainers.set(item.scene, btnContainer);
       this.navOrder.push(item.scene);
 
-      // Attention badge (small colored dot, top-right of icon)
-      const badge = this.add
+      // Attention badge: colour + shape/symbol, never colour alone.
+      const badgeDot = this.add
         .circle(iconBtnSize / 2 - 4, -iconBtnSize / 2 + 4, 5, theme.colors.loss)
         .setVisible(false);
-      btnContainer.add(badge);
-      this.navBadges.set(item.scene, badge);
+      const badgeGlyph = this.add
+        .text(iconBtnSize / 2 - 4, -iconBtnSize / 2 + 4, "", {
+          fontSize: "12px",
+          fontFamily: theme.fonts.body.family,
+          color: "#ffffff",
+          backgroundColor: "#000000",
+        })
+        .setOrigin(0.5)
+        .setVisible(false);
+      btnContainer.add([badgeDot, badgeGlyph]);
+      this.navBadges.set(item.scene, { dot: badgeDot, glyph: badgeGlyph });
+      // Keyboard focus ring for this nav control.
+      const navRing = createFocusRing(
+        this,
+        iconBtnSize,
+        iconBtnSize,
+        -iconBtnSize / 2,
+        -iconBtnSize / 2,
+      );
+      btnContainer.add(navRing);
+      const navFocusable: Focusable = {
+        focus: () => navRing.setVisible(true),
+        blur: () => navRing.setVisible(false),
+        isFocusable: () => btnContainer.visible && btnContainer.active,
+      };
+      this.navFocusables.push(navFocusable);
+      FocusManager.forScene(this).register(navFocusable);
     }
 
     this.updateNavBadges();
@@ -2262,7 +2293,7 @@ export class GameHUDScene extends Phaser.Scene {
     return container;
   }
 
-  private toggleSettingsPanel(initialTab: "audio" | "save"): void {
+  private toggleSettingsPanel(initialTab: "audio" | "save" | "display"): void {
     if (!this.settingsPanel) {
       this.settingsPanel = new SettingsPanel(this);
     }
@@ -2276,7 +2307,27 @@ export class GameHUDScene extends Phaser.Scene {
       }
       return;
     }
-    this.settingsPanel.open({ initialTab });
+    this.settingsPanel.open({
+      initialTab,
+      onTextScaleChange: (scale) => this.reloadForDisplayChange(scale),
+    });
+  }
+
+  /** Live text-scale change: persist, then restart HUD + content scene. */
+  reloadForDisplayChange(scale: 1 | 1.15 | 1.3): void {
+    setTextScale(scale);
+    const restoreScene = this.activeContentScene;
+    const restoreData = this.activeContentData;
+    this.settingsPanel?.close();
+    this.settingsPanel = null;
+    if (
+      this.scene.isActive(restoreScene) ||
+      this.scene.isPaused(restoreScene)
+    ) {
+      this.scene.stop(restoreScene);
+    }
+    this.scene.stop(this.scene.key);
+    this.scene.start(this.scene.key, { restoreScene, restoreData });
   }
 
   // ── Adviser integration ──────────────────────────────────
@@ -2644,7 +2695,7 @@ export class GameHUDScene extends Phaser.Scene {
         icon.setAlpha(1);
         if (bg) bg.setAlpha(isActive ? 0.32 : 0.0);
         if (indicator) indicator.setVisible(isActive);
-        if (badge) badge.setAlpha(1);
+        if (badge) badge.dot.setAlpha(1);
 
         if (!hitArea.input) {
           hitArea.setInteractive({ useHandCursor: true });
@@ -2665,7 +2716,7 @@ export class GameHUDScene extends Phaser.Scene {
         icon.setAlpha(0);
         if (bg) bg.setAlpha(0);
         if (indicator) indicator.setVisible(false);
-        if (badge) badge.setAlpha(0);
+        if (badge) badge.dot.setAlpha(0);
         hitArea.disableInteractive();
       }
     }
@@ -2689,7 +2740,8 @@ export class GameHUDScene extends Phaser.Scene {
     // Hide all badges during sim/review.
     if (state.phase !== "planning") {
       for (const [, badge] of this.navBadges) {
-        badge.setVisible(false);
+        badge.dot.setVisible(false);
+        badge.glyph.setVisible(false);
       }
       return;
     }
@@ -2715,10 +2767,23 @@ export class GameHUDScene extends Phaser.Scene {
       }
 
       if (badgeColor !== null) {
-        badge.setFillStyle(badgeColor);
-        badge.setVisible(true);
+        badge.dot.setFillStyle(badgeColor);
+        badge.dot.setVisible(true);
+        const worst =
+          group.scenes.find(
+            (k) =>
+              hasSceneUrgency(k, state) &&
+              this.urgencyColorForScene(k, theme) === badgeColor,
+          ) ?? group.scenes[0];
+        badge.glyph.setText(this.urgencyGlyphForScene(worst));
+        badge.glyph.setVisible(true);
+        this.navTooltip?.attachTo(
+          badge.glyph,
+          `${this.urgencyLabelForScene(worst)}: ${worst}`,
+        );
       } else {
-        badge.setVisible(false);
+        badge.dot.setVisible(false);
+        badge.glyph.setVisible(false);
       }
     }
   }
@@ -2734,6 +2799,22 @@ export class GameHUDScene extends Phaser.Scene {
       default:
         return theme.colors.warning;
     }
+  }
+
+  private urgencyGlyphForScene(sceneKey: string): string {
+    switch (sceneKey) {
+      case "RoutesScene":
+      case "FinanceScene":
+        return "!";
+      case "ContractsScene":
+        return "●";
+      default:
+        return "▲";
+    }
+  }
+  private urgencyLabelForScene(sceneKey: string): string {
+    const g = this.urgencyGlyphForScene(sceneKey);
+    return g === "!" ? "Critical" : g === "▲" ? "Warning" : "Opportunity";
   }
 
   /** Lower number = higher severity. Used to pick the worst color across a group. */

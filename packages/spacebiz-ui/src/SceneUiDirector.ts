@@ -1,5 +1,7 @@
 import * as Phaser from "phaser";
 import { DEPTH_MODAL } from "./DepthLayers.ts";
+import { FocusManager } from "./foundation/FocusManager.ts";
+import type { Focusable } from "./foundation/FocusManager.ts";
 
 export interface SceneUiLayerOptions {
   key?: string;
@@ -143,6 +145,38 @@ export class SceneUiDirector {
 export class SceneUiLayer {
   private objects: Phaser.GameObjects.GameObject[] = [];
   private destroyCallbacks: (() => void)[] = [];
+  private layerFocusables: Focusable[] = [];
+  private layerFocusedIndex = -1;
+  private overlaySuspended = false;
+  private readonly layerKeyHandler = (event: KeyboardEvent) => {
+    if (!this.overlaySuspended || event.code !== "Tab") return;
+    const widgets = this.layerFocusables.filter((w) => w.isFocusable());
+    if (widgets.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const cur =
+      this.layerFocusedIndex >= 0 ? widgets[this.layerFocusedIndex] : undefined;
+    let idx = cur ? widgets.indexOf(cur) : -1;
+    if (idx < 0) idx = event.shiftKey ? 0 : -1;
+    const next =
+      widgets[
+        (idx + (event.shiftKey ? -1 : 1) + widgets.length) % widgets.length
+      ];
+    widgets.forEach((w) => {
+      if (w !== next) w.blur();
+    });
+    this.layerFocusedIndex = widgets.indexOf(next);
+    next.focus();
+    event.preventDefault();
+  };
+
+  /** Track a Focusable widget trapped inside this (overlay) layer. */
+  trackFocusable(widget: Focusable): Focusable {
+    if (!this.layerFocusables.includes(widget))
+      this.layerFocusables.push(widget);
+    return widget;
+  }
   private isDestroyed = false;
   public readonly key?: string;
   public readonly targetScene?: string;
@@ -230,6 +264,9 @@ export class SceneUiLayer {
       .setOrigin(0, 0)
       .setDepth(DEPTH_MODAL - 1);
 
+    FocusManager.suspendAll(this);
+    this.overlaySuspended = true;
+    this.scene.input.keyboard?.on("keydown", this.layerKeyHandler);
     const armOverlay = () => {
       // The layer can be dismissed (or its scene shut down) during the
       // activation delay. Phaser detaches `scene` from destroyed objects, so
@@ -257,6 +294,14 @@ export class SceneUiLayer {
   destroy(): void {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
+    if (this.overlaySuspended) {
+      this.overlaySuspended = false;
+      this.scene.input.keyboard?.off("keydown", this.layerKeyHandler);
+      this.layerFocusables.forEach((w) => w.blur());
+      this.layerFocusables = [];
+      this.layerFocusedIndex = -1;
+      FocusManager.resumeAll(this);
+    }
 
     for (const cb of this.destroyCallbacks) {
       cb();

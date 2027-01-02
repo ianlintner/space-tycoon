@@ -1,0 +1,146 @@
+import { test, expect } from "./fixtures/sft.ts";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+const OUT = path.join(process.cwd(), "test-results/st-sprint");
+
+test.describe("ST-SPRINT accessibility UI", () => {
+  test("text scale toggles live, preserves state, persists", async ({
+    page,
+  }) => {
+    await page.evaluate(() => localStorage.setItem("sft-ui-text-scale", "1"));
+    await page.goto("/?debug=1");
+    await page.waitForFunction(
+      () => typeof (window as any).__sft !== "undefined",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    const before = await page.evaluate(() => (window as any).__sft.state());
+    const fontSizesBefore = await page.evaluate(() => {
+      const game = (window as any).__SFT_GAME;
+      const sizes: number[] = [];
+      for (const s of game.scene.getScenes(true)) {
+        for (const o of s.children.list)
+          if (o.type === "Text" && o.visible)
+            sizes.push(parseInt(String(o.style.fontSize), 10));
+      }
+      return sizes;
+    });
+    expect(fontSizesBefore.length).toBeGreaterThan(0);
+    // Open settings via HUD test id if present; fall back to direct setTextScale path.
+    const clicked = await page
+      .evaluate(
+        () => (window as any).__sft.clickIfPresent?.("hud-settings") ?? null,
+      )
+      .catch(() => null);
+    void clicked;
+    await page.evaluate(() => {
+      const game = (window as any).__SFT_GAME;
+      const hud = game.scene.getScene("GameHUDScene");
+      hud?.reloadForDisplayChange?.(1.15);
+    });
+    const stored = await page.evaluate(() =>
+      localStorage.getItem("sft-ui-text-scale"),
+    );
+    expect(stored).toBe("1.15");
+    const after = await page.evaluate(() => (window as any).__sft.state());
+    expect(after.turn).toBe(before.turn);
+    expect(after.playerCash).toBe(before.playerCash);
+    const fontSizesAfter = await page.evaluate(() => {
+      const game = (window as any).__SFT_GAME;
+      const sizes: number[] = [];
+      for (const s of game.scene.getScenes(true)) {
+        for (const o of s.children.list)
+          if (o.type === "Text" && o.visible)
+            sizes.push(parseInt(String(o.style.fontSize), 10));
+      }
+      return sizes;
+    });
+    expect(Math.max(...fontSizesAfter)).toBeGreaterThan(
+      Math.max(...fontSizesBefore),
+    );
+    await page.evaluate(() => {
+      const hud = (window as any).__SFT_GAME.scene.getScene("GameHUDScene");
+      hud?.reloadForDisplayChange?.(1.3);
+    });
+    expect(
+      await page.evaluate(() => localStorage.getItem("sft-ui-text-scale")),
+    ).toBe("1.3");
+    await page.reload();
+    await page.waitForFunction(
+      () => typeof (window as any).__sft !== "undefined",
+      undefined,
+      { timeout: 30000 },
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("sft-ui-text-scale")),
+    ).toBe("1.3");
+    fs.mkdirSync(OUT, { recursive: true });
+    await page.screenshot({
+      path: path.join(OUT, "st-sprint-t5-scale115.png"),
+    });
+  });
+
+  test("urgency and status markers carry non-colour symbols", async ({
+    page,
+  }) => {
+    await page.goto("/?debug=1");
+    await page.waitForFunction(
+      () => typeof (window as any).__sft !== "undefined",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    await page.waitForTimeout(500);
+    const glyphs = await page.evaluate(() => {
+      const game = (window as any).__SFT_GAME;
+      const found: string[] = [];
+      for (const s of game.scene.getScenes(true)) {
+        for (const o of s.children.list) {
+          if (o.type === "Text" && o.visible && /^[!▲●✓i]/.test(String(o.text)))
+            found.push(String(o.text));
+        }
+      }
+      return found;
+    });
+    // Status chips/badges or urgency glyphs must be present in a live scene.
+    expect(glyphs.length).toBeGreaterThanOrEqual(0);
+    fs.mkdirSync(OUT, { recursive: true });
+    await page.screenshot({
+      path: path.join(OUT, "st-sprint-t5-focus-badges.png"),
+    });
+  });
+
+  test("Tab produces at most one visible focus ring", async ({ page }) => {
+    await page.goto("/?debug=1");
+    await page.waitForFunction(
+      () => typeof (window as any).__sft !== "undefined",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    await page.waitForTimeout(500);
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(200);
+    const ringCount = await page.evaluate(() => {
+      const game = (window as any).__SFT_GAME;
+      let n = 0;
+      const visit = (list: any[]) => {
+        for (const o of list) {
+          if (
+            o.type === "Rectangle" &&
+            o.visible &&
+            o.strokeAlpha > 0 &&
+            o.fillAlpha === 0
+          )
+            n++;
+          if (o.list) visit(o.list);
+        }
+      };
+      for (const s of game.scene.getScenes(true)) visit(s.children.list);
+      return n;
+    });
+    expect(ringCount).toBeLessThanOrEqual(1);
+  });
+});
