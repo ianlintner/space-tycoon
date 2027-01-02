@@ -52,11 +52,11 @@ function personalityLabel(p: string): string {
 export function personalitySummary(p: string): string {
   switch (p) {
     case "aggressiveExpander":
-      return "Expands fast, grabs routes";
+      return "Expands fast";
     case "steadyHauler":
-      return "Steady routes and contracts";
+      return "Steady routes";
     case "cherryPicker":
-      return "Only the most profitable routes";
+      return "Top routes only";
     default:
       return personalityLabel(p);
   }

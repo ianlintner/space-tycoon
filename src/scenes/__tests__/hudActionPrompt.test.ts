@@ -67,7 +67,7 @@ describe("HUD shared helper liveness", () => {
 describe("guidePromptGeometry", () => {
   it("anchors the guide CTA and dismiss inside the right-edge chip", () => {
     const g = guidePromptGeometry(20, 900, 100, true);
-    expect(g.promptRight).toBe(912);
+    expect(g.promptRight).toBe(792); // right reserve clears map toolbar
     expect(g.promptY).toBe(198);
     expect(g.ctaX).toBeLessThan(g.promptRight);
     expect(g.dismissX).toBeLessThan(g.ctaX);

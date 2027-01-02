@@ -67,7 +67,7 @@ export class FleetScene extends Phaser.Scene {
       variant: usedFc > 0 ? "success" : "accent",
     });
     this.passengerChip = new StatusChip(this, {
-      x: absX + 220,
+      x: absX + this.freightChip.width + 12,
       y: chipY,
       label: "Passengers",
       value: `${usedPc} / ${totalPc}`,

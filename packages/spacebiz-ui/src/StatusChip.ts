@@ -127,7 +127,21 @@ export class StatusChip extends Phaser.GameObjects.Container {
       .setOrigin(0, 0.5);
     this.add(this.valueText);
 
+    this.fitBackground();
     scene.add.existing(this);
+  }
+
+  /** Grow chipBg (never shrink below configured width) so label+glyph+value fit. */
+  private fitBackground(): void {
+    const valueX = this.labelText
+      ? CHIP_PADDING_X + this.labelText.width + CHIP_GAP
+      : CHIP_PADDING_X;
+    const needed = valueX + this.valueText.width + CHIP_PADDING_X;
+    if (needed > this.chipWidth) {
+      this.chipWidth = Math.ceil(needed);
+      this.chipBg.setSize(this.chipWidth, this.chipHeight);
+      this.setSize(this.chipWidth, this.chipHeight);
+    }
   }
 
   private displayValue(): string {
@@ -138,6 +152,7 @@ export class StatusChip extends Phaser.GameObjects.Container {
   setValue(text: string): this {
     this.rawValue = text;
     this.valueText.setText(this.displayValue());
+    this.fitBackground();
     return this;
   }
 
@@ -146,6 +161,7 @@ export class StatusChip extends Phaser.GameObjects.Container {
       this.labelText.setText(text);
       this.valueText.setX(CHIP_PADDING_X + this.labelText.width + CHIP_GAP);
     }
+    this.fitBackground();
     return this;
   }
 
@@ -155,6 +171,7 @@ export class StatusChip extends Phaser.GameObjects.Container {
     const theme = getTheme();
     this.valueText.setColor(colorToString(variantValueColor(variant, theme)));
     this.chipBg.setStrokeStyle(1, variantBorderColor(variant, theme), 0.26);
+    this.fitBackground();
     return this;
   }
 

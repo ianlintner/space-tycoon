@@ -47,9 +47,24 @@ import {
 } from "./turnReportHalftimeBanner.ts";
 
 function formatCash(amount: number): string {
-  const sign = amount < 0 ? "-" : "+";
+  const sign = amount < 0 ? "-" : "";
   const abs = Math.abs(Math.round(amount));
   return sign + "\u00A7" + abs.toLocaleString("en-US");
+}
+
+/** Signed form reserved for profit/loss deltas: +>0, -<0, unsigned §0. */
+function formatSignedCash(amount: number): string {
+  const rounded = Math.round(amount);
+  const sign = rounded > 0 ? "+" : rounded < 0 ? "-" : "";
+  return sign + "\u00A7" + Math.abs(rounded).toLocaleString("en-US");
+}
+
+function formatCompact(amount: number): string {
+  const abs = Math.abs(amount);
+  if (abs >= 1_000_000) return `\u00A7${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 10_000) return `\u00A7${(abs / 1_000).toFixed(0)}K`;
+  if (abs >= 1_000) return `\u00A7${(abs / 1_000).toFixed(1)}K`;
+  return `\u00A7${Math.round(abs)}`;
 }
 
 /** Grade the turn: S/A/B/C/D/F based on net-profit margin. */
@@ -214,7 +229,7 @@ export class TurnReportScene extends Phaser.Scene {
       rankHistory.length >= 2 ? rankHistory[rankHistory.length - 2] : undefined,
       standings.rank,
     );
-    const leaderValue = `${standings.leaderIsPlayer ? "You" : standings.leaderName} ${formatCash(standings.leaderNetWorth)}`;
+    const leaderValue = `${standings.leaderIsPlayer ? "You" : standings.leaderName} ${formatCompact(standings.leaderNetWorth)}`;
 
     // ── Short-game Q5 halftime check ───────────────────────────────────────
     // A single, unmissable banner halfway through a 10-quarter campaign:
@@ -236,8 +251,11 @@ export class TurnReportScene extends Phaser.Scene {
       [
         { label: "Period", value: `Q${quarter} Y${year}` },
         { label: "Revenue", value: formatCash(lastTurn.revenue) },
-        { label: "Costs", value: formatCash(totalCosts) },
-        { label: "Net Profit", value: formatCash(lastTurn.netProfit) },
+        {
+          label: "Costs",
+          value: totalCosts === 0 ? formatCash(0) : formatCash(-totalCosts),
+        },
+        { label: "Net Profit", value: formatSignedCash(lastTurn.netProfit) },
         {
           label: "Rank",
           value: `#${standings.rank}/${standings.of}${rankDelta ? ` ${rankDelta}` : ""}`,
@@ -276,17 +294,24 @@ export class TurnReportScene extends Phaser.Scene {
       {
         label: "Fuel Costs",
         value: formatCash(-lastTurn.fuelCosts),
-        color: theme.colors.loss,
+        color:
+          lastTurn.fuelCosts === 0 ? theme.colors.textDim : theme.colors.loss,
       },
       {
         label: "Maintenance",
         value: formatCash(-lastTurn.maintenanceCosts),
-        color: theme.colors.loss,
+        color:
+          lastTurn.maintenanceCosts === 0
+            ? theme.colors.textDim
+            : theme.colors.loss,
       },
       {
         label: "Loan Interest",
         value: formatCash(-lastTurn.loanPayments),
-        color: theme.colors.loss,
+        color:
+          lastTurn.loanPayments === 0
+            ? theme.colors.textDim
+            : theme.colors.loss,
       },
     ];
 
@@ -409,10 +434,10 @@ export class TurnReportScene extends Phaser.Scene {
       delay: netRevealDelay + 60,
       ease: "Cubic.easeOut",
       onUpdate: () => {
-        netValue.setText(formatCash(counterTarget.value));
+        netValue.setText(formatSignedCash(counterTarget.value));
       },
       onComplete: () => {
-        netValue.setText(formatCash(lastTurn.netProfit));
+        netValue.setText(formatSignedCash(lastTurn.netProfit));
         // Punch-in scale on completion
         this.tweens.add({
           targets: netValue,
@@ -518,7 +543,7 @@ export class TurnReportScene extends Phaser.Scene {
             this,
             "loss_warning",
             "HEAVY LOSSES",
-            formatCash(lastTurn.netProfit) + " this turn",
+            formatSignedCash(lastTurn.netProfit) + " this turn",
           );
         }
       }
@@ -574,7 +599,7 @@ export class TurnReportScene extends Phaser.Scene {
           label: "Margin",
           width: 170,
           align: "right",
-          format: (v) => formatCash(v as number),
+          format: (v) => formatSignedCash(v as number),
           colorFn: (v) =>
             (v as number) >= 0 ? theme.colors.profit : theme.colors.loss,
         },
