@@ -80,7 +80,8 @@ export class FocusManager {
       FocusManager.trapStack.push(token);
   }
   static popTrap(token: object): void {
-    FocusManager.trapStack.splice(FocusManager.trapStack.indexOf(token), 1);
+    const idx = FocusManager.trapStack.indexOf(token);
+    if (idx >= 0) FocusManager.trapStack.splice(idx, 1);
   }
   static isTopTrap(token: object): boolean {
     return FocusManager.trapStack.at(-1) === token;

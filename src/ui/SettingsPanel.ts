@@ -57,6 +57,17 @@ const PANEL_W = 460;
 const PANEL_H = 520;
 const TAB_HEIGHT = 36;
 
+/** Next index when Tab/Shift+Tab cycles through `count` tab focusables. */
+export function nextTabFocusIndex(
+  current: number,
+  count: number,
+  shiftKey: boolean,
+): number {
+  if (count === 0) return -1;
+  if (current < 0) return shiftKey ? count - 1 : 0;
+  return (current + (shiftKey ? -1 : 1) + count) % count;
+}
+
 /**
  * Modal settings panel with Audio + Save/Load tabs.
  * One panel per scene at a time — opening again while open is a no-op.
@@ -74,7 +85,24 @@ export class SettingsPanel {
   private tabFocusables: Focusable[] = [];
   private focusedTabId: SettingsTabId | null = null;
   private readonly tabKeyHandler = (event: KeyboardEvent): void => {
-    if (!this.isOpen || !this.focusedTabId) return;
+    if (!this.isOpen || !FocusManager.isTopTrap(this)) return;
+    if (event.code === "Tab") {
+      // The panel suspends scene managers, so Tab is handled here directly
+      // (Modal pattern) instead of via FocusManager.handleKey.
+      const current = this.tabs.findIndex((t) => t.id === this.focusedTabId);
+      const next = nextTabFocusIndex(
+        current,
+        this.tabFocusables.length,
+        event.shiftKey,
+      );
+      if (next >= 0) {
+        this.tabFocusables.forEach((f) => f.blur());
+        this.tabFocusables[next].focus();
+      }
+      event.preventDefault();
+      return;
+    }
+    if (!this.focusedTabId) return;
     if (event.code === "Enter" || event.code === "Space") {
       this.setActiveTab(this.focusedTabId);
       event.preventDefault();
@@ -138,11 +166,11 @@ export class SettingsPanel {
     if (!this.isOpen) return;
     this.scene.input.keyboard?.off("keydown", this.tabKeyHandler);
     for (const f of this.tabFocusables) {
-      FocusManager.forScene(this.scene).unregister(f);
       f.blur();
     }
     this.tabFocusables = [];
     this.focusedTabId = null;
+    FocusManager.popTrap(this);
     FocusManager.resumeAll(this);
     for (const obj of this.tracked) {
       if (obj.active) obj.destroy();
@@ -284,9 +312,9 @@ export class SettingsPanel {
       title: "Game Settings",
     });
     this.tracked.push(panel);
+    FocusManager.pushTrap(this);
     FocusManager.suspendAll(this);
     this.scene.input.keyboard?.on("keydown", this.tabKeyHandler);
-
     // Tab strip sits inside the panel content area (below title).
     const content = panel.getContentArea();
     const tabStripY = panelY + content.y;
@@ -373,7 +401,6 @@ export class SettingsPanel {
         isFocusable: () => this.isOpen,
       };
       this.tabFocusables.push(tabFocusable);
-      FocusManager.forScene(this.scene).register(tabFocusable);
 
       this.tracked.push(tabBg, tabText, indicator);
 
@@ -386,6 +413,12 @@ export class SettingsPanel {
         content: [],
       };
       this.tabs.push(record);
+    }
+    // Land keyboard focus on the active tab so Enter activates it and
+    // Tab/Shift+Tab cycle from there.
+    const initialIndex = this.tabs.findIndex((t) => t.id === this.activeTabId);
+    if (initialIndex >= 0 && this.tabFocusables[initialIndex]) {
+      this.tabFocusables[initialIndex].focus();
     }
 
     // Content origin (just below the tab strip).

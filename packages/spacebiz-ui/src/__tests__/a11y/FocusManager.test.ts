@@ -58,6 +58,45 @@ class FakeWidget implements Focusable {
   }
 }
 
+describe("FocusManager trap stack", () => {
+  it("popTrap is a no-op for an absent token (no eviction of other traps)", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    FocusManager.popTrap({}); // absent: must not remove b
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(a);
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+    expect(FocusManager.isTopTrap(b)).toBe(false);
+  });
+
+  it("double-pop of the same token leaves the next trap on top", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    FocusManager.popTrap(a);
+    FocusManager.popTrap(a); // second pop: was indexOf -1 -> splice(-1, 1)
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+  });
+
+  it("pushTrap deduplicates and isTopTrap reports only the last trap", () => {
+    const a = {};
+    const b = {};
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(a);
+    FocusManager.pushTrap(b);
+    expect(FocusManager.isTopTrap(a)).toBe(false);
+    expect(FocusManager.isTopTrap(b)).toBe(true);
+    FocusManager.popTrap(b);
+    expect(FocusManager.isTopTrap(a)).toBe(true);
+    FocusManager.popTrap(a);
+  });
+});
+
 describe("FocusManager", () => {
   let env: ReturnType<typeof makeScene>;
   let mgr: FocusManager;

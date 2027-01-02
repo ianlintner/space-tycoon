@@ -14,6 +14,7 @@ import {
   type MockNineslice,
 } from "./_phaserMock.ts";
 import { Modal } from "../../Modal.ts";
+import { FocusManager } from "../../foundation/FocusManager.ts";
 import { setWidgetHook, type WidgetRegistration } from "../../WidgetHooks.ts";
 
 interface ModalShape {
@@ -59,6 +60,26 @@ describe("Modal", () => {
     expect(modal.visible).toBe(true);
     modal.hide();
     expect(modal.visible).toBe(false);
+  });
+
+  it("hide() then destroy() does not evict an unrelated topmost trap", () => {
+    const under = new Modal(scene as never, {
+      title: "Under",
+      body: "B",
+    }) as unknown as ModalShape;
+    const over = new Modal(scene as never, {
+      title: "Over",
+      body: "B",
+    }) as unknown as ModalShape;
+    under.show();
+    over.show();
+    expect(FocusManager.isTopTrap(over as never)).toBe(true);
+    over.hide();
+    over.destroy();
+    expect(FocusManager.isTopTrap(under as never)).toBe(true);
+    under.hide();
+    under.destroy();
+    expect(FocusManager.isTopTrap(under as never)).toBe(false);
   });
 
   it("renders an OK button only when no onCancel is provided", () => {
