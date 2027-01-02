@@ -122,8 +122,9 @@ export class GalaxyMapScene extends Phaser.Scene {
     super({ key: "GalaxyMapScene" });
   }
 
-  init(data?: { filterCompanyId?: string }): void {
-    this.pendingFilterCompanyId = data?.filterCompanyId ?? null;
+  init(data?: { filterCompanyId?: string | null }): void {
+    this.pendingFilterCompanyId =
+      typeof data?.filterCompanyId === "string" ? data.filterCompanyId : null;
   }
 
   create(): void {
@@ -358,6 +359,7 @@ export class GalaxyMapScene extends Phaser.Scene {
     this.events.once("destroy", cleanup);
     if (this.pendingFilterCompanyId !== null) {
       this.applyCompanyFilter(this.pendingFilterCompanyId);
+      this.pendingFilterCompanyId = null;
     }
   }
 
@@ -1139,6 +1141,14 @@ export class GalaxyMapScene extends Phaser.Scene {
   }
 
   private setCompanyFilter(next: string | null): void {
+    // Unknown / stale ids would ghost every route; validate against live state.
+    if (
+      next !== null &&
+      next !== "player" &&
+      !gameStore.getState().aiCompanies.some((c) => c.id === next)
+    ) {
+      next = null;
+    }
     this.companyFilter = next;
     this.view3D?.setRouteCompanyFilter(next);
     this.refreshCompanyFilterButton?.();

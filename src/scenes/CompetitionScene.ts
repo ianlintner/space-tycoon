@@ -23,6 +23,8 @@ import {
   getNextIntelUnlockDescription,
 } from "../game/intel/IntelLevel.ts";
 import type { IntelTier } from "../game/intel/IntelLevel.ts";
+import { getRouteScope } from "../game/routes/RouteManager.ts";
+import { getCapacityCostForScope } from "../game/fleet/CapacityManager.ts";
 import {
   buildStandingsData,
   type StandingsMetric,
@@ -50,11 +52,11 @@ function personalityLabel(p: string): string {
 export function personalitySummary(p: string): string {
   switch (p) {
     case "aggressiveExpander":
-      return "Expands fast, grabs routes, pressures rivals";
+      return "Expands fast, grabs routes";
     case "steadyHauler":
-      return "Reliable hauler, steady routes and contracts";
+      return "Steady routes and contracts";
     case "cherryPicker":
-      return "Picks only the most profitable routes";
+      return "Only the most profitable routes";
     default:
       return personalityLabel(p);
   }
@@ -136,7 +138,9 @@ export class CompetitionScene extends Phaser.Scene {
     // Build table rows — use intel-gated views, sorted by live rank.
     const rankings = rankCompanies(state);
     const playerRank = rankings.find((r) => r.isPlayer);
-    const prevRank = state.rankHistory?.at(-1);
+    // rankHistory is appended at quarter end (TurnSimulator); compare live
+    // rank against the *previous* completed snapshot, not the latest one.
+    const prevRank = state.rankHistory?.at(-2);
     const rows = rankings
       .map((rank) => {
         if (rank.isPlayer) {
@@ -144,6 +148,12 @@ export class CompetitionScene extends Phaser.Scene {
             prevRank !== undefined && playerRank
               ? formatRankDelta(prevRank, playerRank.rank)
               : "";
+          const playerUsedCapacity = state.activeRoutes
+            .filter((r) => !r.paused)
+            .reduce(
+              (sum, r) => sum + getCapacityCostForScope(getRouteScope(r, state)),
+              0,
+            );
           return {
             companyId: "player",
             rank: rank.rank === 1 ? `👑 #1` : `#${rank.rank}`,
@@ -153,7 +163,7 @@ export class CompetitionScene extends Phaser.Scene {
             personality: "You",
             cash: formatCash(state.cash),
             routes: state.activeRoutes.length,
-            fleet: state.activeRoutes.length,
+            fleet: playerUsedCapacity,
             status: "Active",
           };
         }
@@ -224,25 +234,33 @@ export class CompetitionScene extends Phaser.Scene {
       contentSized: true,
       autoFocus: true,
       columns: [
-        { key: "rank", label: "Rank", width: 70 },
-        { key: "delta", label: "Δ", width: 48, align: "center" },
-        { key: "name", label: "Company", width: 180 },
-        { key: "empire", label: "Empire", width: 160 },
-        { key: "personality", label: "Style", width: 120 },
+        { key: "rank", label: "Rank", width: 56 },
+        { key: "delta", label: "Δ", width: 40, align: "center" },
+        {
+          key: "name",
+          label: "Company",
+          width: 150,
+          colorFn: (v: unknown) =>
+            typeof v === "string" && v.endsWith("(You)")
+              ? theme.colors.accent
+              : null,
+        },
+        { key: "empire", label: "Empire", width: 120 },
+        { key: "personality", label: "Style", width: 95 },
         {
           key: "cash",
           label: this.intelTier >= 4 ? "Cash" : "Cash (T4)",
-          width: 100,
+          width: 85,
           align: "right",
         },
-        { key: "routes", label: "Routes", width: 90, align: "right" },
+        { key: "routes", label: "Routes", width: 65, align: "right" },
         {
           key: "fleet",
           label: this.intelTier >= 3 ? "Capacity" : "Capacity (T3)",
-          width: 100,
+          width: 90,
           align: "right",
         },
-        { key: "status", label: "Status", width: 90, colorFn: statusColorFn },
+        { key: "status", label: "Status", width: 72, colorFn: statusColorFn },
       ],
       onRowSelect: (_rowIdx: number, rowData: Record<string, unknown>) => {
         this.updatePortraitForCompany(
@@ -251,8 +269,36 @@ export class CompetitionScene extends Phaser.Scene {
         );
       },
     });
+    // Create Show on Map BEFORE setRows(): setRows auto-selects row 0 and
+    // fires onRowSelect, which must be able to enable this button.
+    // Anchored to the bottom of the sidebar profile panel.
+    this.showOnMapButton = new Button(this, {
+      x: L.sidebarLeft + 12,
+      y: L.contentTop + L.contentHeight - 52,
+      autoWidth: true,
+      label: "Show on Map",
+      testId: "rivals-show-on-map",
+      disabled: true,
+      onClick: () => {
+        if (!this.selectedCompanyId || this.selectedIsPlayer) return;
+        (
+          this.scene.get("GameHUDScene") as unknown as {
+            switchContentScene: (
+              n: string,
+              d?: Record<string, unknown>,
+            ) => void;
+          }
+        ).switchContentScene("GalaxyMapScene", {
+          filterCompanyId: this.selectedCompanyId,
+        });
+      },
+    });
     tableFrame.setContent(this.table);
     this.table.setRows(rows);
+    // setRows fired onRowSelect for row 0; re-sync in case it raced creation.
+    this.showOnMapButton.setDisabled(
+      !this.selectedCompanyId || this.selectedIsPlayer,
+    );
 
     if (this.intelTier < 4) {
       const hint = getNextIntelUnlockDescription(this.intelTier) ?? "";
@@ -282,28 +328,6 @@ export class CompetitionScene extends Phaser.Scene {
         },
       });
     }
-    this.showOnMapButton = new Button(this, {
-      x: absX + 260,
-      y: viewTop + viewHeight + 24,
-      autoWidth: true,
-      label: "Show on Map",
-      testId: "rivals-show-on-map",
-      disabled: true,
-      onClick: () => {
-        if (!this.selectedCompanyId || this.selectedIsPlayer) return;
-        (
-          this.scene.get("GameHUDScene") as unknown as {
-            switchContentScene: (
-              n: string,
-              d?: Record<string, unknown>,
-            ) => void;
-          }
-        ).switchContentScene("GalaxyMapScene", {
-          filterCompanyId: this.selectedCompanyId,
-        });
-      },
-    });
-
     // Hook tab switches → toggle ScrollFrame vs StandingsGraph.
     const originalSetActiveTab = this.tabGroup.setActiveTab.bind(this.tabGroup);
     this.tabGroup.setActiveTab = (index: number) => {
@@ -363,7 +387,11 @@ export class CompetitionScene extends Phaser.Scene {
     const bannerY = viewTop + viewHeight + 4;
     this.intelBanner?.setPosition(absX, bannerY);
     this.researchButton?.setPosition(absX, bannerY + 20);
-    this.showOnMapButton?.setPosition(absX + 260, bannerY + 20);
+    // Show on Map lives in the sidebar profile panel, below the stats.
+    this.showOnMapButton?.setPosition(
+      L.sidebarLeft + 12,
+      contentTop + contentHeight - 52,
+    );
 
     // StandingsGraph: no setSize support. If visible during resize, destroy it
     // so openStandingsTab() rebuilds at the new size. Force back to Companies
@@ -417,7 +445,7 @@ export class CompetitionScene extends Phaser.Scene {
       const state = gameStore.getState();
       const rankings = rankCompanies(state);
       const player = rankings.find((r) => r.isPlayer);
-      const prevRank = state.rankHistory?.at(-1);
+      const prevRank = state.rankHistory?.at(-2);
       const delta =
         prevRank !== undefined && player
           ? formatRankDelta(prevRank, player.rank)
@@ -447,7 +475,9 @@ export class CompetitionScene extends Phaser.Scene {
       { label: "Company", value: company.name },
       { label: "Empire", value: empire?.name ?? "Unknown" },
       { label: "Style", value: personalityLabel(company.personality) },
-      { label: "Behaviour", value: personalitySummary(company.personality) },
+      // Full-width continuation row: the two-column value budget truncates
+      // behaviour summaries in the 240px sidebar.
+      { label: "", value: personalitySummary(company.personality) },
       {
         label: "Routes",
         value: String(view.routeCount ?? company.activeRoutes.length),

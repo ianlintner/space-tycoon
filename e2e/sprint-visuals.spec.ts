@@ -1378,21 +1378,65 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   });
   await waitScene("CompetitionScene");
   await page.waitForTimeout(500);
+  // Select a rival through the real DataTable (not the private profile
+  // method): find the first non-player row and select it by index.
   const selected = await page.evaluate(() => {
     const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "CompetitionScene",
     ) as unknown as {
-      updatePortraitForCompany: (id: string, companies: unknown[]) => void;
+      table: {
+        getSelectedRow: () => Record<string, unknown> | null;
+        selectRowByIndex: (i: number) => boolean;
+        rows?: Array<Record<string, unknown>>;
+      };
     };
-    const store = (window as unknown as QAWindow).__sft!.state<{
-      aiCompanies: Array<{ id: string }>;
-    }>();
-    const first = store.aiCompanies[0];
-    if (!first) return null;
-    scene.updatePortraitForCompany(first.id, store.aiCompanies);
-    return first.id;
+    const rows = (scene.table as unknown as { rows: Array<Record<string, unknown>> }).rows;
+    const idx = rows.findIndex((r) => r["companyId"] !== "player");
+    if (idx < 0 || !scene.table.selectRowByIndex(idx)) return null;
+    const row = scene.table.getSelectedRow();
+    return typeof row?.["companyId"] === "string" ? row["companyId"] : null;
   });
   expect(selected).toBeTruthy();
+  // Show on Map must now be enabled for the selected rival.
+  await page.waitForFunction(
+    () =>
+      (window as unknown as QAWindow).__sft
+        ?.list()
+        .some((w) => w.testId === "rivals-show-on-map" && w.enabled) ?? false,
+    undefined,
+    { timeout: 30_000 },
+  );
+  // Research CTA: jumps to TechTreeScene, then back to Rivals to reselect.
+  const researchPresent = await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft
+      ?.list()
+      .some((w) => w.testId === "rivals-research-intelligence" && w.enabled),
+  );
+  expect(researchPresent).toBe(true);
+  await page.evaluate(() =>
+    (window as unknown as QAWindow).__sft!.click("rivals-research-intelligence"),
+  );
+  await waitScene("TechTreeScene");
+  await page.evaluate(() => {
+    const hud = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "GameHUDScene",
+    ) as { switchContentScene: (k: string) => void };
+    hud.switchContentScene("CompetitionScene");
+  });
+  await waitScene("CompetitionScene");
+  // Reselect the same rival row after returning.
+  await page.evaluate((id: string) => {
+    const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
+      "CompetitionScene",
+    ) as unknown as {
+      table: {
+        selectRowByIndex: (i: number) => boolean;
+        rows: Array<Record<string, unknown>>;
+      };
+    };
+    const idx = scene.table.rows.findIndex((r) => r["companyId"] === id);
+    scene.table.selectRowByIndex(idx);
+  }, selected!);
   await page.waitForTimeout(400);
   await page.screenshot({
     path: path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
@@ -1404,10 +1448,14 @@ test("Ticket 4: Actionable Rivals Q5 + Show on Map handoff", async ({
   const filter = await page.evaluate(() => {
     const scene = (window as unknown as QAWindow).__SFT_GAME!.scene.getScene(
       "GalaxyMapScene",
-    ) as unknown as { companyFilter?: string | null };
-    return scene.companyFilter ?? null;
+    ) as unknown as {
+      companyFilter?: string | null;
+      view3D?: { routeCompanyFilter?: string | null };
+    };
+    return { filter: scene.companyFilter ?? null, view: scene.view3D?.routeCompanyFilter ?? null };
   });
-  expect(filter).toBe(selected);
+  expect(filter.filter).toBe(selected);
+  expect(filter.view).toBe(selected);
   fs.copyFileSync(
     path.join(screenshotDir, "st-sprint-t4-rivals-q5.png"),
     path.join(retainedDir, "st-sprint-t4-rivals-q5.png"),

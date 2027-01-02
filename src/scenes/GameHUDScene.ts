@@ -1956,7 +1956,10 @@ export class GameHUDScene extends Phaser.Scene {
       }
       if (
         sceneName === "GalaxyMapScene" &&
-        typeof data?.filterCompanyId === "string"
+        data !== undefined &&
+        "filterCompanyId" in data &&
+        (typeof data.filterCompanyId === "string" ||
+          data.filterCompanyId === null)
       ) {
         (
           this.scene.get("GalaxyMapScene") as unknown as {
