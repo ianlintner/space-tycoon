@@ -90,13 +90,28 @@ import type {
 } from "./routesFinderLayout.ts";
 
 function formatCash(n: number): string {
-  const sign = n < 0 ? "-" : "+";
+  const sign = n < 0 ? "-" : "";
   const abs = Math.abs(Math.round(n));
   return sign + "\u00A7" + abs.toLocaleString("en-US");
 }
 
 function formatCompact(n: number): string {
-  const sign = n < 0 ? "-" : "+";
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `§${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 10_000) return `§${(abs / 1_000).toFixed(0)}K`;
+  if (abs >= 1_000) return `§${(abs / 1_000).toFixed(1)}K`;
+  return `§${Math.round(abs)}`;
+}
+
+/** Signed forms reserved for profit/loss deltas: +>0, -<0, unsigned §0. */
+function formatSignedCash(n: number): string {
+  const r = Math.round(n);
+  return (
+    (r > 0 ? "+" : r < 0 ? "-" : "") + "§" + Math.abs(r).toLocaleString("en-US")
+  );
+}
+function formatSignedCompact(n: number): string {
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
   const abs = Math.abs(n);
   if (abs >= 1_000_000) return `${sign}§${(abs / 1_000_000).toFixed(1)}M`;
   if (abs >= 10_000) return `${sign}§${(abs / 1_000).toFixed(0)}K`;
@@ -640,7 +655,7 @@ export class RoutesScene extends Phaser.Scene {
           width: cw.profit,
           align: "right",
           sortable: true,
-          format: (v) => formatCompact(v as number),
+          format: (v) => formatSignedCompact(v as number),
           colorFn: (v) => {
             const t = getTheme();
             return (v as number) >= 0 ? t.colors.profit : t.colors.loss;
@@ -842,7 +857,7 @@ export class RoutesScene extends Phaser.Scene {
           format: (v) =>
             (v as string | number) === "\u2014"
               ? "\u2014"
-              : formatCash(v as number),
+              : formatSignedCash(v as number),
           colorFn: (v) => {
             const t = getTheme();
             if (typeof v !== "number") return t.colors.textDim;
@@ -1537,7 +1552,7 @@ export class RoutesScene extends Phaser.Scene {
         { label: "Cargo", value: getCargoLabel(opp.bestCargoType) },
         {
           label: "Profit/turn",
-          value: formatCompact(opp.estProfit),
+          value: formatSignedCompact(opp.estProfit),
         },
         {
           label: "Tariff",
@@ -2031,7 +2046,7 @@ export class RoutesScene extends Phaser.Scene {
     const profitLabel =
       profit == null
         ? "\u2014"
-        : `${profit >= 0 ? "profit" : "loss"} ${formatCash(profit)}`;
+        : `${profit >= 0 ? "profit" : "loss"} ${formatSignedCash(profit)}`;
     this.selectedRouteHint.setText(
       `Cargo: ${route.cargoType ?? "None"}. Current estimate: ${profitLabel}. Enter adjusts cargo.`,
     );

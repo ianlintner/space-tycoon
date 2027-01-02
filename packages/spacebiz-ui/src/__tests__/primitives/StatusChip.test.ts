@@ -134,6 +134,52 @@ describe("StatusChip.setSize", () => {
   });
 });
 
+describe("StatusChip bounds", () => {
+  it("expands background so label + glyph + value stays inside", () => {
+    const chip = new StatusChip(scene as unknown as Phaser.Scene, {
+      x: 0,
+      y: 0,
+      label: "Passengers",
+      value: "0 / 4",
+      variant: "accent",
+      width: 140,
+    }) as unknown as {
+      chipBg: { width: number };
+      labelText: { x: number; width: number };
+      valueText: { x: number; width: number; text: string };
+    };
+    expect(chip.valueText.text).toContain("i");
+    expect(chip.valueText.x + chip.valueText.width).toBeLessThanOrEqual(
+      chip.chipBg.width - 10,
+    );
+    expect(chip.chipBg.width).toBeGreaterThanOrEqual(
+      chip.valueText.x + chip.valueText.width + 10,
+    );
+  });
+
+  it("re-fits when setValue/setVariant grows the value", () => {
+    const chip = new StatusChip(scene as unknown as Phaser.Scene, {
+      x: 0,
+      y: 0,
+      label: "Passengers",
+      value: "0 / 4",
+      variant: "accent",
+      width: 140,
+    }) as unknown as {
+      chipBg: { width: number };
+      valueText: { x: number; width: number };
+      setVariant(v: string): any;
+      setValue(v: string): any;
+    };
+    const before = chip.chipBg.width;
+    chip.setVariant("success").setValue("12345 / 67890");
+    expect(chip.chipBg.width).toBeGreaterThan(before);
+    expect(chip.valueText.x + chip.valueText.width).toBeLessThanOrEqual(
+      chip.chipBg.width - 10,
+    );
+  });
+});
+
 describe("StatusChip glyphs", () => {
   it("prefixes semantic glyphs by default and omits with showIcon false", () => {
     const chip = new StatusChip(scene as never, {

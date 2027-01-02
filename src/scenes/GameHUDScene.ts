@@ -874,10 +874,10 @@ export class GameHUDScene extends Phaser.Scene {
       .rectangle(
         L.contentLeft + L.maxContentWidth - 8,
         promptY,
-        360,
+        ACTION_PROMPT_CHIP_WIDTH,
         28,
         theme.colors.background,
-        0.36,
+        0.88,
       )
       .setOrigin(1, 0.5)
       .setStrokeStyle(1, theme.colors.panelBorder, 0.22)

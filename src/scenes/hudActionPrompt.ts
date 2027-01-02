@@ -35,7 +35,9 @@ export function isQuarterReviewScene(sceneKey: string): boolean {
  * right-edge chip: the guide label wraps inside the space the CTA/dismiss
  * controls leave, never against the full content width.
  */
-export const ACTION_PROMPT_CHIP_WIDTH = 360;
+export const ACTION_PROMPT_CHIP_WIDTH = 480;
+/** Right-side map layer toolbar column reserved so the chip never collides. */
+export const ACTION_PROMPT_RIGHT_RESERVE = 120;
 
 /**
  * Horizontal room reserved on the right of the chip for the guide controls
@@ -71,7 +73,8 @@ export function guidePromptGeometry(
   dismissX: number;
   buttonSize: number;
 } {
-  const promptRight = contentLeft + maxContentWidth - 8;
+  const promptRight =
+    contentLeft + maxContentWidth - 8 - ACTION_PROMPT_RIGHT_RESERVE;
   const promptY = contentTop + 98;
   if (!guideActive) {
     return {
