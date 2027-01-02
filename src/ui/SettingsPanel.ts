@@ -1,5 +1,15 @@
 import * as Phaser from "phaser";
-import { Button, Label, Modal, Panel, getTheme, getLayout } from "./index.ts";
+import {
+  Button,
+  Label,
+  Modal,
+  Panel,
+  getTheme,
+  getLayout,
+  FocusManager,
+  createFocusRing,
+  type Focusable,
+} from "./index.ts";
 import { formatTurnShort } from "../utils/turnFormat.ts";
 import { getAudioDirector } from "../audio/AudioDirector.ts";
 
@@ -61,6 +71,15 @@ export class SettingsPanel {
   private onCloseCallback: (() => void) | null = null;
   private onTextScaleChangeCallback: ((scale: 1 | 1.15 | 1.3) => void) | null =
     null;
+  private tabFocusables: Focusable[] = [];
+  private focusedTabId: SettingsTabId | null = null;
+  private readonly tabKeyHandler = (event: KeyboardEvent): void => {
+    if (!this.isOpen || !this.focusedTabId) return;
+    if (event.code === "Enter" || event.code === "Space") {
+      this.setActiveTab(this.focusedTabId);
+      event.preventDefault();
+    }
+  };
 
   // Cached labels for live refresh.
   private musicVolumeValue: Label | null = null;
@@ -117,6 +136,14 @@ export class SettingsPanel {
   /** Close the panel and free its game objects. */
   close(): void {
     if (!this.isOpen) return;
+    this.scene.input.keyboard?.off("keydown", this.tabKeyHandler);
+    for (const f of this.tabFocusables) {
+      FocusManager.forScene(this.scene).unregister(f);
+      f.blur();
+    }
+    this.tabFocusables = [];
+    this.focusedTabId = null;
+    FocusManager.resumeAll(this);
     for (const obj of this.tracked) {
       if (obj.active) obj.destroy();
     }
@@ -257,6 +284,8 @@ export class SettingsPanel {
       title: "Game Settings",
     });
     this.tracked.push(panel);
+    FocusManager.suspendAll(this);
+    this.scene.input.keyboard?.on("keydown", this.tabKeyHandler);
 
     // Tab strip sits inside the panel content area (below title).
     const content = panel.getContentArea();
@@ -324,6 +353,27 @@ export class SettingsPanel {
       tabBg.on("pointerup", () => {
         this.setActiveTab(def.id);
       });
+      const tabRing = createFocusRing(
+        this.scene,
+        tabBtnW,
+        TAB_HEIGHT,
+        tx,
+        tabStripY,
+      ).setDepth(999);
+      this.tracked.push(tabRing);
+      const tabFocusable: Focusable = {
+        focus: () => {
+          this.focusedTabId = def.id;
+          tabRing.setVisible(true);
+        },
+        blur: () => {
+          if (this.focusedTabId === def.id) this.focusedTabId = null;
+          tabRing.setVisible(false);
+        },
+        isFocusable: () => this.isOpen,
+      };
+      this.tabFocusables.push(tabFocusable);
+      FocusManager.forScene(this.scene).register(tabFocusable);
 
       this.tracked.push(tabBg, tabText, indicator);
 

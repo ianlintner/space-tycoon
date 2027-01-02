@@ -151,7 +151,11 @@ export class SceneUiLayer {
   private overlaySuspended = false;
   private readonly layerKeyHandler = (event: KeyboardEvent) => {
     if (!this.overlaySuspended || event.code !== "Tab") return;
-    if (SceneUiLayer.overlayStack.at(-1) !== this) return;
+    if (
+      SceneUiLayer.overlayStack.at(-1) !== this ||
+      !FocusManager.isTopTrap(this)
+    )
+      return;
     const widgets = this.layerFocusables.filter((w) => w.isFocusable());
     if (widgets.length === 0) {
       event.preventDefault();
@@ -273,6 +277,7 @@ export class SceneUiLayer {
       .setOrigin(0, 0)
       .setDepth(DEPTH_MODAL - 1);
 
+    FocusManager.pushTrap(this);
     FocusManager.suspendAll(this);
     this.overlaySuspended = true;
     if (!SceneUiLayer.overlayStack.includes(this))
@@ -306,6 +311,7 @@ export class SceneUiLayer {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
     if (this.overlaySuspended) {
+      FocusManager.popTrap(this);
       this.overlaySuspended = false;
       SceneUiLayer.overlayStack = SceneUiLayer.overlayStack.filter(
         (l) => l !== this,

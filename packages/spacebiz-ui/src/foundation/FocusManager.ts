@@ -74,6 +74,17 @@ export class FocusManager {
   private static readonly allManagers = new Set<FocusManager>();
   private static readonly suspensionTokens = new Set<object>();
   private static readonly handledEvents = new WeakSet<object>();
+  private static readonly trapStack: object[] = [];
+  static pushTrap(token: object): void {
+    if (!FocusManager.trapStack.includes(token))
+      FocusManager.trapStack.push(token);
+  }
+  static popTrap(token: object): void {
+    FocusManager.trapStack.splice(FocusManager.trapStack.indexOf(token), 1);
+  }
+  static isTopTrap(token: object): boolean {
+    return FocusManager.trapStack.at(-1) === token;
+  }
   private savedFocus: Focusable | null = null;
 
   /** Pause all managers' Tab handling and hide their focused rings. */

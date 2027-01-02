@@ -160,7 +160,7 @@ export class DataTable
           Phaser.Geom.Rectangle.Contains,
         );
       wheelHitArea.on("pointerdown", () => {
-        this.focus();
+        this.focusManager?.setFocus(this);
       });
       this.addAt(wheelHitArea, 0);
       wheelHitArea.setData("consumesWheel", true);
@@ -218,7 +218,7 @@ export class DataTable
     if (this.keyboardNavigationEnabled) {
       this.scene.input.keyboard?.on("keydown", this.handleKeyDown, this);
       if (config.autoFocus) {
-        this.focus();
+        this.focusManager?.setFocus(this);
       }
     }
 
@@ -313,7 +313,7 @@ export class DataTable
         gameY >= matrix.ty &&
         gameY <= matrix.ty + this.tableConfig.height
       ) {
-        this.focus();
+        this.focusManager?.setFocus(this);
         this.handleWheel(e.deltaY);
       }
     };
@@ -475,7 +475,7 @@ export class DataTable
           hitArea.input.cursor = "pointer";
         }
         hitArea.on("pointerdown", () => {
-          this.focus();
+          this.focusManager?.setFocus(this);
           hitArea.setAlpha(0.75);
         });
         hitArea.on("pointerup", () => {
@@ -731,7 +731,7 @@ export class DataTable
         this.hideRowTooltip();
       });
       rowBg.on("pointerdown", () => {
-        this.focus();
+        this.focusManager?.setFocus(this);
         rowBg.setAlpha(rowAlpha * 0.75);
       });
       rowBg.on("pointerup", () => {

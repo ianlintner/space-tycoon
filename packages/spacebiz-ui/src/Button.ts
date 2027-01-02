@@ -427,6 +427,7 @@ export class Button extends Phaser.GameObjects.Container implements Focusable {
   }
 
   private handleKey(event: KeyboardEvent): void {
+    if (FocusManager.suspended) return;
     if (!this.isFocused || this.isDisabled || !this.visible) return;
     if (event.code === "Enter" || event.code === "Space") {
       playUiSfx("ui_click_primary");

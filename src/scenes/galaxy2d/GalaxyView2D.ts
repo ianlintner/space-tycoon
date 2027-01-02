@@ -888,6 +888,10 @@ export class GalaxyView2D {
         empireObstacles ??
           (empireObstacles = this.collectVisibleSystemLabelRects()),
       );
+      if (placedY === null) {
+        label.setVisible(false);
+        continue;
+      }
       label.setPosition(labelX, placedY);
       if (empireAlpha > 0.01) {
         empireObstacles.push({
@@ -1900,7 +1904,7 @@ export class GalaxyView2D {
     halfW: number,
     halfH: number,
     obstacles: readonly LabelRect[],
-  ): number {
+  ): number | null {
     const clear = (cy: number): boolean => {
       const x0 = x - halfW;
       const x1 = x + halfW;
@@ -1914,14 +1918,15 @@ export class GalaxyView2D {
     const minY = this.viewport.y + halfH + 2;
     const maxY = this.viewport.y + this.viewport.h - halfH - 2;
     const step = 4;
-    for (let k = 1; k <= 120; k++) {
+    for (let k = 1; k <= 400; k++) {
       for (const dir of [-1, 1]) {
         const cy = y + dir * k * step;
         if (cy < minY || cy > maxY) continue;
         if (clear(cy)) return cy;
       }
     }
-    return y;
+    // Boxed in: hide rather than print on top of a system label.
+    return null;
   }
 
   private rebuildEmpireLabels(empires: Empire[]): void {

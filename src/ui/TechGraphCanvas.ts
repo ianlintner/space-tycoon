@@ -194,7 +194,7 @@ export class TechGraphCanvas extends Phaser.GameObjects.Container {
       let fitScale = 1;
       if (nameText.width > maxNameW)
         fitScale = Math.min(fitScale, maxNameW / nameText.width);
-      const maxNameH = HALF_H + 6 - -8;
+      const maxNameH = HALF_H - 6 - -8;
       if (nameText.height > maxNameH)
         fitScale = Math.min(fitScale, maxNameH / nameText.height);
       if (fitScale < 1) nameText.setScale(fitScale);

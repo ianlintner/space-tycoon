@@ -241,6 +241,7 @@ export class GameHUDScene extends Phaser.Scene {
     /** "audio" | "save" — drives Y placement relative to bottom of sidebar. */
     role: "audio" | "save";
   }> = [];
+  private settingsFocusedRole: string | null = null;
   private readonly navIconButtonSize = 40;
   private readonly navIconSpacing = 8;
   private readonly navHitHeight = 46;
@@ -780,11 +781,10 @@ export class GameHUDScene extends Phaser.Scene {
           if (this.navFocusedScene === item.scene) this.navFocusedScene = null;
           navRing.setVisible(false);
         },
-        isFocusable: () => btnContainer.visible && btnContainer.active,
+        isFocusable: () =>
+          btnContainer.visible && btnContainer.active && !!hitRect.input,
       };
-      (
-        this.scene as unknown as { input?: Phaser.Input.InputPlugin }
-      ).input?.keyboard?.on(
+      this.input.keyboard?.on(
         "keydown",
         (event: KeyboardEvent) => {
           if (
@@ -841,7 +841,7 @@ export class GameHUDScene extends Phaser.Scene {
     // The map scene owns the two-line hint block from contentTop+10 to about
     // contentTop+40. Park the action chip below it (measured line height +
     // gutter) instead of dropping it into the same top-right corner.
-    const promptY = L.contentTop + 74;
+    const promptY = L.contentTop + 98;
 
     this.bottomBarBg = this.add
       .nineslice(
@@ -1223,17 +1223,37 @@ export class GameHUDScene extends Phaser.Scene {
     const rightEdge = L.contentLeft + L.maxContentWidth - 8;
     const cashRight = rightEdge - 10;
 
-    this.statusChipBg.setPosition(rightEdge, centerY);
-    this.statusChipBg.setSize(statusChipW, 34);
-    this.cashLabel.setPosition(cashRight, centerY);
+    const chipH =
+      Math.max(16, Math.ceil(getTheme().fonts.caption.size * 1.25) + 4) * 2 +
+      32;
+    const chipCenterY = Math.max(centerY, chipH / 2 + 2);
+    this.statusChipBg.setPosition(rightEdge, chipCenterY);
+    this.statusChipBg.setSize(statusChipW, chipH);
+    this.cashLabel.setPosition(cashRight, chipCenterY);
 
     const metricRight = cashRight - this.cashLabel.displayWidth - 12;
     const chipLeft = rightEdge - statusChipW;
     const metricWidth = Math.max(96, metricRight - chipLeft - 12);
-    this.routeSlotLabel.setPosition(metricRight, centerY - 8);
-    this.routeSlotLabel.setSize(metricWidth, 14);
-    this.researchLabel.setPosition(metricRight, centerY + 8);
-    this.researchLabel.setSize(metricWidth, 14);
+    // Single-line height from the (scaled) theme font; grow the chip
+    // around the pair so the two labels never overlap or escape it.
+    // Measure single-line heights (disable wrap first: the creation-time
+    // maxWidth wraps long summaries into two lines at larger text scales).
+    // Font-derived single-line height with generous margin (measured
+    // getBounds heights vary with wrap state across relayouts).
+    this.routeSlotLabel.setWordWrapWidth(400);
+    this.researchLabel.setWordWrapWidth(400);
+    const lineH = Math.max(
+      16,
+      Math.ceil(getTheme().fonts.caption.size * 1.25) + 4,
+    );
+    this.routeSlotLabel.setPosition(metricRight, chipCenterY - chipH / 4);
+    this.routeSlotLabel.setSize(metricWidth, lineH);
+    this.researchLabel.setPosition(metricRight, chipCenterY + chipH / 4);
+    this.researchLabel.setSize(metricWidth, lineH);
+    // Label.setSize resets wordWrapWidth to the display width; keep the
+    // generous single-line wrap so summaries never re-wrap on relayout.
+    this.routeSlotLabel.setWordWrapWidth(400);
+    this.researchLabel.setWordWrapWidth(400);
     this.routeSlotLabel.setVisible(!L.isCompact);
     this.researchLabel.setVisible(!L.isCompact);
   }
@@ -1383,7 +1403,7 @@ export class GameHUDScene extends Phaser.Scene {
     // Keep the prompt below the galaxy map's two-line hint block on resize.
     // The guide labels are repositioned by layoutPromptChip from the new
     // geometry (not from the stale pre-resize right edge).
-    const promptY = L.contentTop + 74;
+    const promptY = L.contentTop + 98;
     this.phaseLabel.setPosition(20, promptY);
     this.phaseLabel.setVisible(false);
     this.layoutPromptChip(Boolean(this.guideCtaLabel?.visible));
@@ -2310,6 +2330,40 @@ export class GameHUDScene extends Phaser.Scene {
       .setTint(theme.colors.textDim);
 
     container.add([hit, bg, icon]);
+    const settingsRing = createFocusRing(
+      this,
+      iconBtnSize,
+      iconBtnSize,
+      -iconBtnSize / 2,
+      -iconBtnSize / 2,
+    );
+    container.add(settingsRing);
+    const settingsFocusable: Focusable = {
+      focus: () => {
+        this.settingsFocusedRole = opts.tooltip;
+        settingsRing.setVisible(true);
+      },
+      blur: () => {
+        if (this.settingsFocusedRole === opts.tooltip)
+          this.settingsFocusedRole = null;
+        settingsRing.setVisible(false);
+      },
+      isFocusable: () => container.visible && container.active,
+    };
+    FocusManager.forScene(this).register(settingsFocusable);
+    this.input.keyboard?.on(
+      "keydown",
+      (event: KeyboardEvent) => {
+        if (
+          this.settingsFocusedRole === opts.tooltip &&
+          (event.code === "Enter" || event.code === "Space")
+        ) {
+          opts.onClick();
+          event.preventDefault();
+        }
+      },
+      this,
+    );
     this.navTooltip.attachTo(hit, opts.tooltip);
 
     hit.on("pointerover", () => {
@@ -2751,7 +2805,11 @@ export class GameHUDScene extends Phaser.Scene {
         icon.setAlpha(0);
         if (bg) bg.setAlpha(0);
         if (indicator) indicator.setVisible(false);
-        if (badge) badge.dot.setAlpha(0);
+        if (badge) {
+          badge.dot.setAlpha(0);
+          badge.dot.setVisible(false);
+          badge.glyph.setVisible(false);
+        }
         hitArea.disableInteractive();
       }
     }
@@ -2810,10 +2868,11 @@ export class GameHUDScene extends Phaser.Scene {
               hasSceneUrgency(k, state) &&
               this.urgencyColorForScene(k, theme) === badgeColor,
           ) ?? group.scenes[0];
+        if (!this.navHitAreas.get(primaryScene)?.input) continue; // locked groups show no stray marker
         badge.glyph.setText(this.urgencyGlyphForScene(worst));
         badge.glyph.setVisible(true);
         this.navTooltip?.attachTo(
-          badge.glyph,
+          this.navHitAreas.get(primaryScene)!,
           `${this.urgencyLabelForScene(worst)}: ${worst}`,
         );
       } else {

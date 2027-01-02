@@ -453,6 +453,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   show(): void {
+    FocusManager.pushTrap(this);
     FocusManager.suspendAll(this);
     if (!Modal.stack.includes(this)) Modal.stack.push(this);
     this.isShowing = true;
@@ -467,6 +468,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   hide(): void {
+    FocusManager.popTrap(this);
     Modal.stack = Modal.stack.filter((m) => m !== this);
     this.isShowing = false;
     this.setVisible(false);
@@ -505,7 +507,7 @@ export class Modal extends Phaser.GameObjects.Container {
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (!this.isShowing || !this.visible) return;
-    if (Modal.stack.at(-1) !== this) return;
+    if (Modal.stack.at(-1) !== this || !FocusManager.isTopTrap(this)) return;
 
     if (event.code === "Tab") {
       this.cycleFocus(event.shiftKey ? -1 : 1);
@@ -532,6 +534,7 @@ export class Modal extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    FocusManager.popTrap(this);
     Modal.stack = Modal.stack.filter((m) => m !== this);
     FocusManager.resumeAll(this);
     this.scene.input.keyboard?.off("keydown", this.handleKeyDown, this);

@@ -53,12 +53,11 @@ export interface GalaxySidebarPanelConfig {
 const HEADER_OFFSET_Y = 12;
 /** Gap between the measured heading height and the first stat line. */
 const STATS_GAP_AFTER_TITLE = 8;
-const STAT_LINE_HEIGHT = 16;
+const statLineHeight = (): number => getTheme().fonts.caption.size + 4;
 const STATS_TO_EMPIRES_GAP = 8;
 const EMPIRES_HEADER_TO_ROWS_GAP = 20;
 const COMPANIES_HEADER_TO_ROWS_GAP = 18;
 const COMPANY_ROW_HEIGHT = 16;
-const EMPIRE_ROW_HEIGHT = 32;
 const ROW_BOTTOM_PADDING = 24;
 const ROW_BOTTOM_MARGIN = 6;
 const ROW_LABEL_X = 28;
@@ -133,7 +132,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     for (let i = 0; i < 4; i++) {
       const t = scene.add.text(
         SWATCH_X,
-        this.statsOffsetY + i * STAT_LINE_HEIGHT,
+        this.statsOffsetY + i * statLineHeight(),
         "",
         {
           fontSize: `${theme.fonts.caption.size}px`,
@@ -149,7 +148,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     // "Player Empire:" caption so long generated names are never truncated.
     this.playerEmpireText = scene.add.text(
       SWATCH_X,
-      this.statsOffsetY + 4 * STAT_LINE_HEIGHT,
+      this.statsOffsetY + 4 * statLineHeight(),
       "",
       {
         fontSize: `${theme.fonts.caption.size}px`,
@@ -248,7 +247,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
   private companiesHeaderY(): number {
     return (
       this.statsOffsetY +
-      this.statLabels.length * STAT_LINE_HEIGHT +
+      this.statLabels.length * statLineHeight() +
       this.playerEmpireText.height +
       STATS_TO_EMPIRES_GAP
     );
@@ -274,31 +273,28 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
     this.companyRowObjects = [];
     const theme = getTheme();
     const rowTextWidth = this.panelWidth - ROW_LABEL_X - 8;
-    const charWidth = theme.fonts.caption.size * 0.6;
-    const maxNameChars = Math.max(4, Math.floor(rowTextWidth / charWidth) - 2);
     const startY = this.companiesHeaderY() + COMPANIES_HEADER_TO_ROWS_GAP;
     let cy = startY;
     const maxBottom = this.panelHeight - ROW_BOTTOM_MARGIN;
     for (const co of data.companies ?? []) {
       const active = data.activeCompanyId === co.id;
-      const displayName =
-        co.name.length > maxNameChars
-          ? co.name.slice(0, maxNameChars - 1) + "…"
-          : co.name;
       const rowText = this.scene.add
         .text(
           ROW_LABEL_X,
           cy,
-          `${co.isPlayer ? "★ " : "◆ "}${displayName}\n#${co.rank} · ${co.routeCount} ${co.routeCount === 1 ? "route" : "routes"}`,
+          `${co.isPlayer ? "★ " : "◆ "}${co.name}\n#${co.rank} · ${co.routeCount} ${co.routeCount === 1 ? "route" : "routes"}`,
           {
             fontSize: `${theme.fonts.caption.size}px`,
             fontFamily: theme.fonts.caption.family,
             color: colorToString(
               active ? theme.colors.accent : theme.colors.text,
             ),
+            wordWrap: { width: rowTextWidth },
           },
         )
         .setAlpha(active ? 1 : 0.85);
+      if (rowText.width > rowTextWidth)
+        rowText.setScale(rowTextWidth / rowText.width);
       // Two-line rows: check the whole row, or its second line hangs out of a
       // short panel.
       if (cy + rowText.height > maxBottom) {
@@ -338,38 +334,30 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
 
       const lockSuffix = emp.accessible ? "" : " 🔒";
       // Two separate nodes so stats always sit at a fixed offset regardless
-      // of name length. Name is truncated to one line instead of wrapping.
+      // of name length. Fit the full name to the column instead of
+      // truncating it with an ellipsis at larger text scales.
       const rowTextWidth = this.panelWidth - ROW_LABEL_X - 8;
-      // 12px monospace: ~7.2 px/char. Subtract lock suffix chars so the
-      // combined name + lock glyph never exceeds the available column.
-      const charWidth = theme.fonts.caption.size * 0.6;
-      const maxNameChars = Math.max(
-        4,
-        Math.floor(rowTextWidth / charWidth) - lockSuffix.length,
-      );
-      const displayName =
-        emp.name.length > maxNameChars
-          ? emp.name.slice(0, maxNameChars - 1) + "…"
-          : emp.name;
       const textColor = colorToString(
         emp.accessible ? theme.colors.text : theme.colors.textDim,
       );
       const alpha = emp.accessible ? 1 : 0.6;
 
       const nameText = this.scene.add
-        .text(ROW_LABEL_X, cy, `${displayName}${lockSuffix}`, {
+        .text(ROW_LABEL_X, cy, `${emp.name}${lockSuffix}`, {
           fontSize: `${theme.fonts.caption.size}px`,
           fontFamily: theme.fonts.caption.family,
           color: textColor,
         })
         .setAlpha(alpha);
+      if (nameText.width > rowTextWidth)
+        nameText.setScale(rowTextWidth / nameText.width);
       this.add(nameText);
       this.empireRowObjects.push(nameText);
 
       const statsText = this.scene.add
         .text(
           ROW_LABEL_X,
-          cy + 15,
+          cy + nameText.height + 2,
           `${emp.systemCount} systems · ${Math.round(emp.tariffRate * 100)}% tariff`,
           {
             fontSize: `${theme.fonts.caption.size}px`,
@@ -381,7 +369,7 @@ export class GalaxySidebarPanel extends Phaser.GameObjects.Container {
       this.add(statsText);
       this.empireRowObjects.push(statsText);
 
-      cy += EMPIRE_ROW_HEIGHT;
+      cy += nameText.height + statsText.height + 6;
     }
   }
 }

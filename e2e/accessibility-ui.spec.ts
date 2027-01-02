@@ -58,7 +58,7 @@ test.describe("ST-SPRINT accessibility UI", () => {
     expect(stored).toBe("1.15");
     const after = await page.evaluate(() => (window as any).__sft.state());
     expect(after.turn).toBe(before.turn);
-    expect(after.playerCash).toBe(before.playerCash);
+    expect(after.cash).toBe(before.cash);
     const fontSizesAfter = await page.evaluate(() => {
       const game = (window as any).__SFT_GAME;
       const sizes: number[] = [];
@@ -72,6 +72,10 @@ test.describe("ST-SPRINT accessibility UI", () => {
     expect(Math.max(...fontSizesAfter)).toBeGreaterThan(
       Math.max(...fontSizesBefore),
     );
+    fs.mkdirSync(OUT, { recursive: true });
+    await page.screenshot({
+      path: path.join(OUT, "st-sprint-t5-scale115.png"),
+    });
     await page.evaluate(() => {
       const hud = (window as any).__SFT_GAME.scene.getScene("GameHUDScene");
       hud?.reloadForDisplayChange?.(1.3);
@@ -90,7 +94,7 @@ test.describe("ST-SPRINT accessibility UI", () => {
     ).toBe("1.3");
     fs.mkdirSync(OUT, { recursive: true });
     await page.screenshot({
-      path: path.join(OUT, "st-sprint-t5-scale115.png"),
+      path: path.join(OUT, "st-sprint-t5-scale130.png"),
     });
   });
 
@@ -106,20 +110,24 @@ test.describe("ST-SPRINT accessibility UI", () => {
     await page.evaluate(async () => {
       await (window as any).__sft.actions.newGame(42);
     });
+    await page.evaluate(async () => {
+      await (window as any).__sft.actions.openScene?.("FleetScene");
+    });
     await page.waitForTimeout(500);
     const glyphs = await page.evaluate(() => {
       const game = (window as any).__SFT_GAME;
       const found: string[] = [];
-      for (const s of game.scene.getScenes(true)) {
-        for (const o of s.children.list) {
-          if (o.type === "Text" && o.visible && /^[!▲●✓i]/.test(String(o.text)))
-            found.push(String(o.text));
-        }
-      }
+      const visit = (o: any) => {
+        if (o.type === "Text" && o.visible && /^[!▲●✓i]/.test(String(o.text)))
+          found.push(String(o.text));
+        if (o.list) for (const c of o.list) visit(c);
+      };
+      for (const s of game.scene.getScenes(true))
+        for (const o of s.children.list) visit(o);
       return found;
     });
-    // Status chips/badges or urgency glyphs must be present in a live scene.
-    expect(glyphs.length).toBeGreaterThanOrEqual(0);
+    // FleetScene renders live StatusChips with semantic glyph prefixes.
+    expect(glyphs.length).toBeGreaterThan(0);
     fs.mkdirSync(OUT, { recursive: true });
     await page.screenshot({
       path: path.join(OUT, "st-sprint-t5-focus-badges.png"),

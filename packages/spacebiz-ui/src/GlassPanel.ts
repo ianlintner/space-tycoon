@@ -68,6 +68,9 @@ export class GlassPanel extends Phaser.GameObjects.Container {
           color: colorToString(theme.color.accent.primary),
         },
       );
+      const maxTitleW = Math.max(40, config.width - theme.spacing.md * 2);
+      if (this.titleLabel.width > maxTitleW)
+        this.titleLabel.setScale(maxTitleW / this.titleLabel.width);
       this.titleUnderline = scene.add
         .rectangle(
           0,
