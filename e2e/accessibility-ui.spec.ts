@@ -8,6 +8,16 @@ test.describe("ST-SPRINT accessibility UI", () => {
   test("text scale toggles live, preserves state, persists", async ({
     page,
   }) => {
+    // The `sft` fixture is lazy and only runs when destructured, so
+    // navigate explicitly BEFORE any evaluate (localStorage is denied
+    // on about:blank). Set the scale, then reload so Theme.ts picks it
+    // up at module init, as a real first load would.
+    await page.goto("/?debug=1");
+    await page.waitForFunction(
+      () => typeof (window as any).__sft !== "undefined",
+      undefined,
+      { timeout: 30000 },
+    );
     await page.evaluate(() => localStorage.setItem("sft-ui-text-scale", "1"));
     await page.goto("/?debug=1");
     await page.waitForFunction(
@@ -15,7 +25,9 @@ test.describe("ST-SPRINT accessibility UI", () => {
       undefined,
       { timeout: 30000 },
     );
-    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    await page.evaluate(async () => {
+      await (window as any).__sft.actions.newGame(42);
+    });
     const before = await page.evaluate(() => (window as any).__sft.state());
     const fontSizesBefore = await page.evaluate(() => {
       const game = (window as any).__SFT_GAME;
@@ -91,7 +103,9 @@ test.describe("ST-SPRINT accessibility UI", () => {
       undefined,
       { timeout: 30000 },
     );
-    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    await page.evaluate(async () => {
+      await (window as any).__sft.actions.newGame(42);
+    });
     await page.waitForTimeout(500);
     const glyphs = await page.evaluate(() => {
       const game = (window as any).__SFT_GAME;
@@ -119,7 +133,9 @@ test.describe("ST-SPRINT accessibility UI", () => {
       undefined,
       { timeout: 30000 },
     );
-    await page.evaluate(async () => { await (window as any).__sft.actions.newGame(42); });
+    await page.evaluate(async () => {
+      await (window as any).__sft.actions.newGame(42);
+    });
     await page.waitForTimeout(500);
     await page.keyboard.press("Tab");
     await page.waitForTimeout(200);
@@ -128,12 +144,9 @@ test.describe("ST-SPRINT accessibility UI", () => {
       let n = 0;
       const visit = (list: any[]) => {
         for (const o of list) {
-          if (
-            o.type === "Rectangle" &&
-            o.visible &&
-            o.strokeAlpha > 0 &&
-            o.fillAlpha === 0
-          )
+          // Only tagged focus rings count: many panel/border rectangles
+          // share visible + strokeAlpha>0 + fillAlpha 0.
+          if (o.type === "Rectangle" && o.visible && o.getData?.("focusRing"))
             n++;
           if (o.list) visit(o.list);
         }

@@ -19,17 +19,23 @@ export function createFocusRing(
 ): Phaser.GameObjects.Rectangle {
   const theme = getTheme();
   const offset = theme.focusRing.offset;
-  return scene.add
-    .rectangle(
-      originX - offset,
-      originY - offset,
-      width + offset * 2,
-      height + offset * 2,
-    )
-    .setOrigin(0, 0)
-    .setStrokeStyle(theme.focusRing.width, theme.focusRing.color)
-    .setFillStyle(0x000000, 0)
-    .setVisible(false);
+  return (
+    scene.add
+      .rectangle(
+        originX - offset,
+        originY - offset,
+        width + offset * 2,
+        height + offset * 2,
+      )
+      .setOrigin(0, 0)
+      .setStrokeStyle(theme.focusRing.width, theme.focusRing.color)
+      .setFillStyle(0x000000, 0)
+      .setVisible(false)
+      // Tag so callers/tests can distinguish a focus ring from ordinary
+      // stroked panel/border rectangles (which share fillAlpha 0 + stroke).
+      .setData("focusRing", true)
+      .setName("focus-ring")
+  );
 }
 
 /**
